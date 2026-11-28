@@ -6911,6 +6911,318 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "生成",
     en: "Generate",
   },
+  local_wasm_open: {
+    zh: "浏览器本地生成 3MF",
+    en: "Generate 3MF in browser",
+  },
+  local_wasm_open_hint: {
+    zh: "WASM 实验：图片、网格和 metadata 留在本机。",
+    en: "WASM experiment: image, mesh and metadata stay on this device.",
+  },
+  local_wasm_title: {
+    zh: "浏览器本地生成 Production 3MF",
+    en: "Browser-local Production 3MF",
+  },
+  local_wasm_experimental: {
+    zh: "实验",
+    en: "experimental",
+  },
+  local_wasm_frontend_mode: {
+    zh: "前端模式",
+    en: "Frontend mode",
+  },
+  local_wasm_frontend_mode_hint: {
+    zh: "打开浏览器本地生成 3MF",
+    en: "Open browser-local 3MF generation",
+  },
+  local_wasm_intro: {
+    zh: "在浏览器内运行 FatCat + neroued，用当前项目的图片与耗材生成可切片的四材料 3MF。图片、标签和网格不会上传到转换后端。",
+    en: "Runs FatCat + neroued in the browser and turns the current image and materials into a slicer-ready four-material 3MF. The image, labels and mesh are not uploaded to the conversion backend.",
+  },
+  local_wasm_close: {
+    zh: "关闭",
+    en: "Close",
+  },
+  local_wasm_size: {
+    zh: "成品尺寸",
+    en: "Physical size",
+  },
+  local_wasm_layers: {
+    zh: "层结构",
+    en: "Layer stack",
+  },
+  local_wasm_materials: {
+    zh: "耗材",
+    en: "Materials",
+  },
+  local_wasm_none: {
+    zh: "无",
+    en: "None",
+  },
+  local_wasm_backing: {
+    zh: "背板",
+    en: "Backing",
+  },
+  local_wasm_backing_inferred: {
+    zh: "自动推断",
+    en: "Inferred",
+  },
+  local_wasm_device: {
+    zh: "目标机型",
+    en: "Target device",
+  },
+  local_wasm_issues_title: {
+    zh: "当前项目还不能走本地路径",
+    en: "This project cannot use the local path yet",
+  },
+  local_wasm_progress_title: {
+    zh: "生成进度",
+    en: "Progress",
+  },
+  local_wasm_running: {
+    zh: "运行中…",
+    en: "Running…",
+  },
+  local_wasm_cancel: {
+    zh: "取消",
+    en: "Cancel",
+  },
+  local_wasm_cancelled: {
+    zh: "本地生成已取消。",
+    en: "Browser-local generation was cancelled.",
+  },
+  local_wasm_start: {
+    zh: "开始本地生成",
+    en: "Start local generation",
+  },
+  local_wasm_download: {
+    zh: "下载 3MF",
+    en: "Download 3MF",
+  },
+  local_wasm_generate_again: {
+    zh: "再生成一次",
+    en: "Generate again",
+  },
+  local_wasm_high_fidelity: {
+    zh: "高保真像素（0.2 mm/px）",
+    en: "High-fidelity pixels (0.2 mm/px)",
+  },
+  local_wasm_high_fidelity_hint: {
+    zh: "同一成品尺寸使用约 4 倍像素和三角形；生成更慢、3MF 更大。",
+    en: "Uses about 4× the pixels and triangles for the same physical size; generation is slower and the 3MF is larger.",
+  },
+  local_wasm_high_fidelity_note: {
+    zh: "标准为 0.4 mm/px；高保真适合细节较多的图。",
+    en: "Standard is 0.4 mm/px; high fidelity suits detailed artwork.",
+  },
+  local_wasm_result_production: {
+    zh: "Production 3MF 已生成",
+    en: "Production 3MF generated",
+  },
+  local_wasm_result_core: {
+    zh: "已生成基础 3MF（Production metadata 失败）",
+    en: "Core 3MF generated (Production metadata failed)",
+  },
+  local_wasm_result_file: {
+    zh: "文件",
+    en: "File",
+  },
+  local_wasm_result_mesh: {
+    zh: "网格",
+    en: "Mesh",
+  },
+  local_wasm_result_watertight: {
+    zh: "watertight",
+    en: "watertight",
+  },
+  local_wasm_result_not_watertight: {
+    zh: "非 watertight",
+    en: "not watertight",
+  },
+  local_wasm_result_metadata: {
+    zh: "Metadata",
+    en: "Metadata",
+  },
+  local_wasm_result_timing: {
+    zh: "耗时",
+    en: "Timing",
+  },
+  local_wasm_result_total: {
+    zh: "总计",
+    en: "total",
+  },
+  local_wasm_result_pipeline: {
+    zh: "管线",
+    en: "pipeline",
+  },
+  local_wasm_result_mesh_stage: {
+    zh: "网格",
+    en: "mesh",
+  },
+  local_wasm_result_write: {
+    zh: "写入",
+    en: "write",
+  },
+  local_wasm_result_note: {
+    zh: "这是浏览器本地输出；首次切片前请在 BambuStudio 或 OrcaSlicer 中检查机型、材料与擦料塔位置。",
+    en: "This file was produced locally in the browser. Before the first print, check the printer, materials and wipe-tower placement in BambuStudio or OrcaSlicer.",
+  },
+  local_wasm_progress_reading_materials: {
+    zh: "读取当前项目的耗材档案…",
+    en: "Reading the current project's material archives…",
+  },
+  local_wasm_progress_starting: {
+    zh: "启动本地 Pyodide / FatCat / neroued 运行时…",
+    en: "Starting the local Pyodide / FatCat / neroued runtime…",
+  },
+  local_wasm_progress_done: {
+    zh: "本地生成完成",
+    en: "Local generation complete",
+  },
+  local_wasm_materials_embedded: {
+    zh: "使用项目内嵌的材料包，不读取后端。",
+    en: "Uses the project's embedded material bundle; no backend read.",
+  },
+  local_wasm_materials_remote: {
+    zh: "项目未内嵌材料包：只读取所选耗材档案数据，生成仍在浏览器内完成。",
+    en: "No embedded material bundle: only the selected material data is fetched; generation still runs in the browser.",
+  },
+  local_wasm_warning_materials_fetch: {
+    zh: "项目未内嵌材料包，开始时会读取所选耗材档案。",
+    en: "The project has no embedded material bundle; the selected material archives are read when generation starts.",
+  },
+  local_wasm_warning_pla: {
+    zh: "材料类型读取自耗材档案；未识别类型回退 PLA Basic，使用前请核对切片结果。",
+    en: "Material types come from the material library; unknown types fall back to PLA Basic. Verify the slice before printing.",
+  },
+  local_wasm_issue_image: {
+    zh: "请先添加图片。",
+    en: "Add an image first.",
+  },
+  local_wasm_issue_svg: {
+    zh: "本地路径只支持位图；SVG 仍请使用服务端生成。",
+    en: "The local path supports raster images only; keep using the backend for SVG.",
+  },
+  local_wasm_issue_source: {
+    zh: "本地路径只支持材料档案来源。",
+    en: "The local path supports the material-archive source only.",
+  },
+  local_wasm_issue_materials: {
+    zh: "本地路径需要恰好 4 个耗材。",
+    en: "The local path needs exactly four materials.",
+  },
+  local_wasm_issue_color: {
+    zh: "本地路径只支持 4-Color (RYBW)。",
+    en: "The local path supports 4-Color (RYBW) only.",
+  },
+  local_wasm_issue_quantize: {
+    zh: "本地路径只支持 48 色量化。",
+    en: "The local path supports 48-colour quantization only.",
+  },
+  local_wasm_issue_layers: {
+    zh: "本地路径支持固定 5–10 个色层，暂不支持动态层数。",
+    en: "The local path supports a fixed 5–10 colour layers; dynamic layer count is not supported yet.",
+  },
+  local_wasm_issue_layer_height: {
+    zh: "本地路径固定为 0.08 mm 层高。",
+    en: "The local path is fixed to a 0.08 mm layer height.",
+  },
+  local_wasm_issue_backing_thickness: {
+    zh: "本地路径固定为 1.2 mm 背板厚度。",
+    en: "The local path is fixed to a 1.2 mm backing.",
+  },
+  local_wasm_issue_structure: {
+    zh: "本地路径只支持单面结构。",
+    en: "The local path supports single-sided structure only.",
+  },
+  local_wasm_issue_separate_backing: {
+    zh: "本地路径不支持独立背板输出。",
+    en: "The local path does not support separate backing output.",
+  },
+  local_wasm_issue_model_surface: {
+    zh: "本地路径不支持模型贴图。",
+    en: "The local path does not support model surfaces.",
+  },
+  local_wasm_issue_relief: {
+    zh: "本地路径不支持浮雕/模型高度。",
+    en: "The local path does not support relief/model height.",
+  },
+  local_wasm_issue_outline: {
+    zh: "本地路径不支持描边。",
+    en: "The local path does not support outlines.",
+  },
+  local_wasm_issue_cloisonne: {
+    zh: "本地路径不支持掐丝珐琅。",
+    en: "The local path does not support cloisonné.",
+  },
+  local_wasm_issue_coating: {
+    zh: "本地路径不支持涂层。",
+    en: "The local path does not support coating.",
+  },
+  local_wasm_issue_loop: {
+    zh: "本地路径不支持挂件环。",
+    en: "The local path does not support keychain loops.",
+  },
+  local_wasm_issue_fridge_magnet: {
+    zh: "本地路径不支持冰箱贴。",
+    en: "The local path does not support fridge magnets.",
+  },
+  local_wasm_issue_puzzle: {
+    zh: "本地路径不支持拼图。",
+    en: "The local path does not support puzzles.",
+  },
+  local_wasm_issue_large_format: {
+    zh: "本地路径不支持大画幅。",
+    en: "The local path does not support large format.",
+  },
+  local_wasm_issue_batch: {
+    zh: "本地路径不支持批量模式。",
+    en: "The local path does not support batch mode.",
+  },
+  local_wasm_issue_edits: {
+    zh: "本地路径不会复现局部改色、替换区域或自定义配方；请先清除这些编辑。",
+    en: "The local path does not reproduce local colour edits, replacement regions or custom recipes; clear them first.",
+  },
+  local_wasm_issue_backing_missing: {
+    zh: "所选背板材料不在当前 4 个耗材中。",
+    en: "The selected backing material is not one of the current four materials.",
+  },
+  local_wasm_issue_size: {
+    zh: "请先设置有效的成品尺寸。",
+    en: "Set a valid physical size first.",
+  },
+  local_wasm_issue_aspect: {
+    zh: "成品尺寸与图片比例不一致；请重新适配尺寸。",
+    en: "The physical size does not match the image aspect ratio; fit the dimensions again.",
+  },
+  local_wasm_issue_printer: {
+    zh: "本地路径目前只支持 Bambu Lab 机型；请先在设置中切换机型。",
+    en: "The local path currently supports Bambu Lab printers only; switch the printer in settings first.",
+  },
+  local_wasm_issue_slicer: {
+    zh: "本地 3MF 固定使用 BambuStudio。",
+    en: "The local 3MF is fixed to BambuStudio.",
+  },
+  local_wasm_issue_unavailable: {
+    zh: "当前项目不满足本地生成条件。",
+    en: "The current project does not meet the local generation requirements.",
+  },
+  local_wasm_issue_material_export_forbidden: {
+    zh: "当前页面无法读取本地耗材档案（材料库导出仅信任本地 4174/5174/5173/8000 端口）。请在 4174 开发页使用，或导入包含材料包的 .lum 项目。",
+    en: "This page cannot read the local material archives (the library export trusts local ports 4174, 5174, 5173 and 8000). Use the development page on 4174, or import a .lum project with an embedded material bundle.",
+  },
+  local_wasm_issue_material_missing: {
+    zh: "所选耗材缺少 material.json 或 stage_A_parameters.json，无法组成材料包。",
+    en: "A selected material is missing material.json or stage_A_parameters.json, so the bundle cannot be built.",
+  },
+  local_wasm_issue_material_fetch_failed: {
+    zh: "读取所选耗材文件失败，请检查材料库后重试。",
+    en: "Failed to read the selected material files. Check the material library and retry.",
+  },
+  local_wasm_issue_runtime_missing: {
+    zh: "本地 WASM 运行时未安装：请先运行 pnpm sync:wasm-local 再构建或启动。",
+    en: "The local WASM runtime is not installed: run pnpm sync:wasm-local before building or starting.",
+  },
   action_sync_editor_commit: {
     zh: "同步编辑提交状态",
     en: "Sync edit commit status",
@@ -12534,5 +12846,45 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   basic_material_gamut_button: {
     zh: "查看色域",
     en: "View gamut",
+  },
+  local_only_fixed_layer_height: {
+    zh: "层高固定为 0.08 mm（本地路径仅支持该层高）",
+    en: "Layer height is fixed at 0.08 mm (the local path supports only this height)",
+  },
+  local_only_fixed_backing_thickness: {
+    zh: "背板厚度固定为 1.2 mm（本地路径仅支持该厚度）",
+    en: "Backing thickness is fixed at 1.2 mm (the local path supports only this thickness)",
+  },
+  local_only_fixed_quantize: {
+    zh: "量化颜色固定为 48（本地路径仅支持该值）",
+    en: "Quantized colors are fixed at 48 (the local path supports only this value)",
+  },
+  local_only_color_mode_fixed: {
+    zh: "本地路径仅支持四色 RYBW，色彩模式不可更改。",
+    en: "The local path supports only 4-color RYBW; the color mode cannot be changed.",
+  },
+  local_only_no_materials: {
+    zh: "未找到离线耗材档案。请确认 /offline-materials/ 已随应用一起部署。",
+    en: "No offline material profiles were found. Check that /offline-materials/ is deployed with the app.",
+  },
+  local_only_no_matching_materials: {
+    zh: "没有匹配的离线耗材档案。",
+    en: "No offline material profiles match.",
+  },
+  local_only_material_limit: {
+    zh: "本地生成只支持 4 种耗材；请先取消一个再选择。",
+    en: "Local generation supports four materials only; deselect one before adding another.",
+  },
+  local_only_need_four_materials: {
+    zh: "本地生成需要恰好 4 种耗材。",
+    en: "Local generation needs exactly four materials.",
+  },
+  local_only_action_hint: {
+    zh: "上传图片并选择 4 种耗材后，在本机生成可切片的 3MF。",
+    en: "Upload an image and select four materials to build a slicer-ready 3MF on this device.",
+  },
+  local_only_action_note: {
+    zh: "生成过程不会上传图片、网格或耗材文件。",
+    en: "Generation does not upload the image, mesh or material files.",
   },
 };

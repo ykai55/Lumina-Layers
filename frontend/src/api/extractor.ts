@@ -3,6 +3,8 @@ import {
   createPreviewResource,
   type PreviewResourceUploadProgress,
 } from "./system";
+import { loadOfflineMaterialCatalog } from "../wasmLocal/localMaterials";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
 import type {
   ConfirmPaletteRequest,
   ExtractResponse,
@@ -615,6 +617,9 @@ export async function listGradientCardMaterials(options?: {
   includeFileUrls?: boolean;
   signal?: AbortSignal;
 }): Promise<GradientCardMaterialLibraryResponse> {
+  if (LOCAL_ONLY) {
+    return loadOfflineMaterialCatalog(options?.signal);
+  }
   const response = await apiClient.get<GradientCardMaterialLibraryResponse>(
     "/extractor/gradient-card-materials",
     {

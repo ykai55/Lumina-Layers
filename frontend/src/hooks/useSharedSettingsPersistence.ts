@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
 import { getSettings } from "../api/system";
 import { useSettingsStore } from "../stores/settingsStore";
 
@@ -14,6 +15,7 @@ const SETTINGS_SYNC_DEBOUNCE_MS = 150;
  */
 export function useSharedSettingsPersistence(): void {
   useEffect(() => {
+    if (LOCAL_ONLY) return;
     let cancelled = false;
     let unsubscribe: (() => void) | null = null;
     let timer: number | null = null;

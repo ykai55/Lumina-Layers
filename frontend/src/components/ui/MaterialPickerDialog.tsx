@@ -54,6 +54,7 @@ import {
   StatusBanner,
   workstationInputClass,
 } from "./panelPrimitives";
+import { LOCAL_ONLY } from "../../wasmLocal/localMode";
 
 interface MaterialPickerDialogProps {
   open: boolean;
@@ -246,8 +247,16 @@ export default function MaterialPickerDialog({
   const favoriteKeys = useMemo(() => typeFilter === "local" ? localPins : new Set(materials
     .filter((profile) => myActivity[references[profile.directory_name]?.resource_id]?.saved)
     .map(favoriteKeyForMaterial)), [materials, references, myActivity, typeFilter, localPins]);
-  useResourceActivity("materials", Object.values(references).map((row) => row.resource_id), open);
-  useEffect(() => { if (open) void useCommunityStore.getState().loadReferences("materials"); }, [open, materials]);
+  useResourceActivity(
+    "materials",
+    Object.values(references).map((row) => row.resource_id),
+    open && !LOCAL_ONLY,
+  );
+  useEffect(() => {
+    if (open && !LOCAL_ONLY) {
+      void useCommunityStore.getState().loadReferences("materials");
+    }
+  }, [open, materials]);
   const [showMixedConfirmation, setShowMixedConfirmation] = useState(false);
   const [selectionEffectDirectory, setSelectionEffectDirectory] =
     useState<string | null>(null);
@@ -399,6 +408,20 @@ export default function MaterialPickerDialog({
     group?: MaterialProductGroup,
   ) => {
     const isAlreadySelected = staged.includes(profile.directory_name);
+    const replacesSelectedInGroup = Boolean(
+      group?.productId &&
+      group.profiles.some((item) => staged.includes(item.directory_name)),
+    );
+    if (
+      LOCAL_ONLY &&
+      !isAlreadySelected &&
+      !replacesSelectedInGroup &&
+      staged.length >= 4
+    ) {
+      setSelectionError("local_only_material_limit");
+      return;
+    }
+    setSelectionError(null);
     setSelectionEffectDirectory(
       isAlreadySelected ? null : profile.directory_name,
     );
@@ -478,7 +501,9 @@ export default function MaterialPickerDialog({
     const key = favoriteKeyForMaterial(profile);
     const isFavorite = localPins.has(key);
     const reference = references[profile.directory_name];
-    if (reference && typeFilter !== "local") return <ResourceActivityActions kind="materials" resource={reference} favoriteOnly />;
+    if (reference && typeFilter !== "local" && !LOCAL_ONLY) {
+      return <ResourceActivityActions kind="materials" resource={reference} favoriteOnly />;
+    }
     const label = `${t(isFavorite ? "community_local_unpin" : "community_local_pin")} · ${materialName}（${profile.contributor_name?.trim() || t("basic_material_picker_unknown_author")}）`;
     const FavoriteIcon = isFavorite ? StarIcon : StarOutlineIcon;
     return (
@@ -736,10 +761,12 @@ export default function MaterialPickerDialog({
     !showEmptyFavorites &&
     visibleGroups.length === 0;
   const tabs: Array<{ key: MaterialTypeFilter | "local"; label: string }> = [
-    {
-      key: "favorites",
-      label: t("community_filter_saved"),
-    },
+    ...(LOCAL_ONLY
+      ? []
+      : [{
+          key: "favorites" as const,
+          label: t("community_filter_saved"),
+        }]),
     { key: "local", label: t("community_local_common") },
     { key: "all", label: t("basic_material_picker_tab_all") },
     { key: "pla", label: t("basic_material_picker_tab_pla") },
@@ -791,9 +818,9 @@ export default function MaterialPickerDialog({
               </p>
             </div>
             <div className="col-span-2 row-start-2 flex min-w-0 flex-wrap items-center gap-2 sm:col-span-1 sm:col-start-2 sm:row-start-1">
-              {!cloudOpen && materials.length > 0 && <Button label={t("resources_calibrate")} onClick={calibrate} />}
-              {cloudOpen ? <Button label={t("resources_back_to_picker")} onClick={returnToLocal} />
-                : materials.length > 0 && <Button label={t("resources_browse_public")} onClick={() => setCatalogSource("cloud")} />}
+              {!LOCAL_ONLY && !cloudOpen && materials.length > 0 && <Button label={t("resources_calibrate")} onClick={calibrate} />}
+              {!LOCAL_ONLY && (cloudOpen ? <Button label={t("resources_back_to_picker")} onClick={returnToLocal} />
+                : materials.length > 0 && <Button label={t("resources_browse_public")} onClick={() => setCatalogSource("cloud")} />)}
             </div>
             <div className="col-start-2 row-start-1 sm:col-start-3">
               <CloseButton label={t("basic_material_picker_close")} onClick={onCancel} />
@@ -1000,7 +1027,9 @@ export default function MaterialPickerDialog({
                 className="dock-scrollbar min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5"
                 data-tutorial="material-picker-cards"
               >
-                <CommunityNotice kind="materials" ids={Object.values(references).map((row) => row.resource_id)} />
+                {!LOCAL_ONLY && (
+                  <CommunityNotice kind="materials" ids={Object.values(references).map((row) => row.resource_id)} />
+                )}
                 {typeFilter === "local" && <p className="mb-3 text-xs text-slate-500">{t("community_local_hint")}</p>}
                 {operationError && <StatusBanner tone="error">{operationError}</StatusBanner>}
                 {loadError && materials.length > 0 && <StatusBanner tone="error" action={<Button label={t("resources_retry")} onClick={onRetry} />}>{t("basic_material_picker_load_error")}</StatusBanner>}
@@ -1027,8 +1056,22 @@ export default function MaterialPickerDialog({
                     )}
                   </div>
                 ) : showEmpty ? (
-                  <ResourceLibraryEmpty kind="materials" onBrowse={setCatalogSource} onImport={importResources}
-                    onCalibrate={calibrate} />
+                  LOCAL_ONLY ? (
+                    <div className="flex min-h-48 flex-col items-center justify-center gap-3 text-center text-sm text-slate-500 dark:text-slate-400">
+                      <p>{t("local_only_no_materials")}</p>
+                      {onRetry && (
+                        <Button
+                          label={t("basic_material_picker_retry")}
+                          onClick={onRetry}
+                          variant="secondary"
+                          size="sm"
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <ResourceLibraryEmpty kind="materials" onBrowse={setCatalogSource} onImport={importResources}
+                      onCalibrate={calibrate} />
+                  )
                 ) : showEmptyFavorites ? (
                   <div className="flex min-h-48 flex-col items-center justify-center gap-3 text-center text-sm text-slate-500 dark:text-slate-400">
                     {t("basic_material_picker_empty_favorites")}
@@ -1039,11 +1082,13 @@ export default function MaterialPickerDialog({
                     data-testid="material-picker-no-match"
                     className="flex min-h-48 flex-col items-center justify-center gap-3 text-center text-sm text-slate-500 dark:text-slate-400"
                   >
-                    <p>{t("basic_material_picker_no_match")}</p>
-                    <div className="flex flex-wrap justify-center gap-2">
-                      <Button label={t("resources_browse_materials")} onClick={() => setCatalogSource("cloud")} />
-                      <Button label={t("material_guide_create_missing")} onClick={calibrate} />
-                    </div>
+                    <p>{LOCAL_ONLY ? t("local_only_no_matching_materials") : t("basic_material_picker_no_match")}</p>
+                    {!LOCAL_ONLY && (
+                      <div className="flex flex-wrap justify-center gap-2">
+                        <Button label={t("resources_browse_materials")} onClick={() => setCatalogSource("cloud")} />
+                        <Button label={t("material_guide_create_missing")} onClick={calibrate} />
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div

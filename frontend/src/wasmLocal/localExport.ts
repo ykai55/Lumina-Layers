@@ -1,0 +1,807 @@
+/*
+ * Browser-local Production 3MF runner.
+ *
+ * This is the app-facing wrapper around the proven integration-app workers:
+ * Pyodide builds the project catalog, Rust/WASM searches it, the mesh worker
+ * builds the 4-material layers, FatCat composes BambuStudio metadata, and
+ * neroued writes the Production package.  No image, label map or mesh is sent
+ * to the conversion backend.
+ */
+
+const PIPELINE_WORKER_URL = "/wasm-local/pipeline-worker.js";
+const MESH_WORKER_URL = "/wasm-local/mesh-worker.js";
+const MESH_PIXEL_MM = 0.4;
+const MAX_MESH_EDGE = 600;
+const MIN_MESH_EDGE = 32;
+const RUN_TIMEOUT_MS = 15 * 60 * 1000;
+const IDLE_TERMINATE_MS = 5 * 60 * 1000;
+
+export interface LocalWasmInput {
+  title: string;
+  image: File;
+  materialsBytes: Uint8Array;
+  materialsFilename: string;
+  materialTypes: string[];
+  materialDirectories: string[];
+  backingIndex: number | null;
+  targetWidthMm: number;
+  targetHeightMm: number;
+  meshWidth: number;
+  meshHeight: number;
+  pixelScaleMm: number;
+  layerHeightMm: number;
+  colorLayers: number;
+  backingLayers: number;
+  machineUid: string;
+  nozzleUid: string;
+  buildPlateUid: string;
+}
+
+export interface LocalWasmProgress {
+  text: string;
+  phase: "prepare" | "catalog" | "mesh" | "metadata" | "write" | "done";
+}
+
+export interface LocalWasmFatCatSummary {
+  projectKeys: number;
+  customParts: number;
+  wallMs: number | null;
+  tower: { xMm: number; yMm: number; widthMm: number; depthMm: number } | null;
+}
+
+/** Top-layer material map, one RGBA pixel per mesh cell. */
+export interface LocalWasmPreview {
+  width: number;
+  height: number;
+  rgba: Uint8ClampedArray;
+}
+
+export interface LocalWasmResult {
+  bytes: Uint8Array;
+  sha256: string;
+  filename: string;
+  preview: LocalWasmPreview | null;
+  warnings: string[];
+  stats: {
+    production: boolean;
+    writer: string;
+    writerError: string | null;
+    archiveBytes: number;
+    vertices: number;
+    triangles: number;
+    volume: number;
+    allWatertight: boolean;
+    bbox: { min: [number, number, number]; max: [number, number, number] } | null;
+    widthPx: number;
+    heightPx: number;
+    pixelScaleMm: number;
+    layers: number;
+    catalogRows: number | null;
+    catalogCacheHit: boolean | null;
+    fatcat: LocalWasmFatCatSummary | null;
+  };
+  timings: {
+    totalMs: number;
+    pipelineMs: number | null;
+    catalogMs: number | null;
+    meshMs: number | null;
+    writeMs: number | null;
+    fatcatLoadMs: number | null;
+    fatcatComposeMs: number | null;
+  };
+}
+
+interface CatalogMaterialEntry {
+  directory_name?: string;
+  name?: string;
+  estimated_rgb?: number[] | null;
+}
+
+interface PipelinePayload {
+  runId: string;
+  paletteSource: string;
+  meshShape: { width: number; height: number };
+  meshLabels: Uint8Array;
+  meshRecipes: number[] | null;
+  settings: { quantizeColors: number; minCap: number; maxCap: number; capCount: number };
+  catalog: {
+    source: string;
+    rows: number | null;
+    cache_hit?: boolean;
+    material_palette?: CatalogMaterialEntry[];
+    material_palette_error?: string | null;
+  };
+  backingMaterial?: number | null;
+  stage: { worker_total_ms?: number };
+}
+
+interface MeshStats {
+  title: string;
+  writer: string;
+  production: boolean;
+  writer_error: string | null;
+  writer_meta: Record<string, unknown> | null;
+  width: number;
+  height: number;
+  pixelScaleMm: number;
+  layerHeightMm: number;
+  layers: number;
+  totalVertices: number;
+  totalTriangles: number;
+  totalVolume: number;
+  allWatertight: boolean;
+  bbox: { min: [number, number, number]; max: [number, number, number] } | null;
+  archiveBytes: number;
+}
+
+interface MeshStage {
+  build_ms?: number;
+  mesh_ms?: number;
+  validate_ms?: number;
+  write3mf_ms?: number;
+  worker_total_ms?: number;
+}
+
+interface MeshResultMessage {
+  type: "mesh-result";
+  runId: string;
+  stats: MeshStats;
+  archive: Uint8Array;
+  stage: MeshStage;
+}
+
+interface ProductionObject {
+  part_id: number;
+  material_index: number;
+  name: string;
+  color: string;
+  bbox_min: [number, number, number];
+  bbox_max: [number, number, number];
+  center: [number, number, number];
+  vertex_count: number;
+  triangle_count: number;
+  volume: number;
+}
+
+interface ProductionFacts {
+  assembly_id: number;
+  source_file: string;
+  objects: ProductionObject[];
+  total_vertices: number;
+  total_triangles: number;
+  total_volume: number;
+  bbox_min: [number, number, number];
+  bbox_max: [number, number, number];
+  layer_ranges: {
+    model_index: number;
+    ranges: Array<{
+      min_z: number;
+      max_z: number;
+      use_default_extruder: boolean;
+      layer_height_mm: number;
+    }>;
+  };
+}
+
+interface FatCatPart {
+  path: string;
+  content?: string;
+  content_base64?: string;
+  media_type?: string;
+  resource_role?: string;
+}
+
+interface FatCatResult {
+  model_metadata?: {
+    parts?: FatCatPart[];
+    root_model?: { metadata?: Array<{ name: string; value: string }>; namespaces?: Array<{ prefix: string; uri: string }> };
+  };
+  parts?: FatCatPart[];
+  root_model?: { metadata?: Array<{ name: string; value: string }>; namespaces?: Array<{ prefix: string; uri: string }> };
+  settings?: { project_settings?: Record<string, string> };
+  tower?: {
+    available?: boolean;
+    tower?: { x_mm: number; y_mm: number; width_mm: number; depth_mm: number };
+  } | null;
+  wall_ms?: number;
+  load_ms?: number;
+}
+
+interface ActiveRun {
+  runId: string;
+  input: LocalWasmInput;
+  title: string;
+  startedAt: number;
+  timeout: number;
+  progress: (event: LocalWasmProgress) => void;
+  resolve: (result: LocalWasmResult) => void;
+  reject: (error: Error) => void;
+  pipeline: PipelinePayload | null;
+  preview: LocalWasmPreview | null;
+  fatcat: FatCatResult | null;
+  fatcatError: string | null;
+  pipelineMs: number | null;
+  meshMs: number | null;
+  writeMs: number | null;
+  warnings: string[];
+  settled: boolean;
+}
+
+let pipelineWorker: Worker | null = null;
+let meshWorker: Worker | null = null;
+let active: ActiveRun | null = null;
+let lastImageKey: string | null = null;
+let lastMaterialsKey: string | null = null;
+let idleTimer: number | null = null;
+
+function clearIdleTimer(): void {
+  if (idleTimer != null) {
+    window.clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
+function terminateWorkers(): void {
+  pipelineWorker?.terminate();
+  meshWorker?.terminate();
+  pipelineWorker = null;
+  meshWorker = null;
+  lastImageKey = null;
+  lastMaterialsKey = null;
+}
+
+function scheduleIdleTermination(): void {
+  clearIdleTimer();
+  idleTimer = window.setTimeout(() => {
+    idleTimer = null;
+    if (!active) terminateWorkers();
+  }, IDLE_TERMINATE_MS);
+}
+
+function now(): number {
+  return performance.now();
+}
+
+function round(value: number, digits = 1): number {
+  return Math.round(value * 10 ** digits) / 10 ** digits;
+}
+
+function base64ToBytes(text: string): Uint8Array {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  if (!globalThis.crypto?.subtle) return "";
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function sendProgress(run: ActiveRun, text: string, phase: LocalWasmProgress["phase"]): void {
+  run.progress({ text, phase });
+}
+
+function fail(run: ActiveRun, error: unknown): void {
+  if (run.settled) return;
+  run.settled = true;
+  clearTimeout(run.timeout);
+  active = null;
+  // Force the next run to resend the image/materials: a failure may have
+  // happened after one was accepted and before the other was cached.
+  lastImageKey = null;
+  lastMaterialsKey = null;
+  scheduleIdleTermination();
+  run.reject(error instanceof Error ? error : new Error(String(error)));
+}
+
+function succeed(run: ActiveRun, message: MeshResultMessage, sha256: string): void {
+  if (run.settled) return;
+  run.settled = true;
+  clearTimeout(run.timeout);
+  active = null;
+  const stats = message.stats;
+  const writerError = stats.writer_error;
+  if (!stats.production) {
+    run.warnings.push(
+      writerError
+        ? `Production metadata failed; a core 3MF was produced instead: ${writerError}`
+        : "Production metadata was unavailable; a core 3MF was produced instead.",
+    );
+  }
+  if (stats.allWatertight === false) {
+    run.warnings.push("The mesh is not watertight; inspect it before printing.");
+  }
+  scheduleIdleTermination();
+  const fatcat = run.fatcat;
+  const projectKeys = fatcat?.settings?.project_settings
+    ? Object.keys(fatcat.settings.project_settings).length
+    : 0;
+  const parts = fatcat?.model_metadata?.parts || fatcat?.parts || [];
+  const tower = fatcat?.tower?.tower
+    ? {
+        xMm: fatcat.tower.tower.x_mm,
+        yMm: fatcat.tower.tower.y_mm,
+        widthMm: fatcat.tower.tower.width_mm,
+        depthMm: fatcat.tower.tower.depth_mm,
+      }
+    : null;
+  run.resolve({
+    bytes: message.archive,
+    sha256,
+    filename: `${stats.title || run.title}${stats.production ? "-production" : "-core"}.3mf`,
+    preview: run.preview,
+    warnings: run.warnings,
+    stats: {
+      production: stats.production,
+      writer: stats.writer,
+      writerError,
+      archiveBytes: stats.archiveBytes,
+      vertices: stats.totalVertices,
+      triangles: stats.totalTriangles,
+      volume: round(stats.totalVolume, 3),
+      allWatertight: stats.allWatertight,
+      bbox: stats.bbox,
+      widthPx: stats.width,
+      heightPx: stats.height,
+      pixelScaleMm: stats.pixelScaleMm,
+      layers: stats.layers,
+      catalogRows: run.pipeline?.catalog.rows ?? null,
+      catalogCacheHit: run.pipeline?.catalog.cache_hit ?? null,
+      fatcat: fatcat
+        ? {
+            projectKeys,
+            customParts: parts.length,
+            wallMs: fatcat.wall_ms ?? null,
+            tower,
+          }
+        : null,
+    },
+    timings: {
+      totalMs: round(now() - run.startedAt),
+      pipelineMs: run.pipelineMs,
+      catalogMs: run.pipeline?.stage.worker_total_ms ?? null,
+      meshMs: run.meshMs,
+      writeMs: run.writeMs,
+      fatcatLoadMs: fatcat?.load_ms ?? null,
+      fatcatComposeMs: fatcat?.wall_ms ?? null,
+    },
+  });
+}
+
+function meshMaterials(payload: PipelinePayload): Array<{ name: string; color: string }> {
+  const palette = payload.catalog.material_palette;
+  if (!Array.isArray(palette) || palette.length === 0) {
+    throw new Error("Project catalog returned no material palette");
+  }
+  return palette.map((item, index) => {
+    const rgb = item?.estimated_rgb;
+    const color =
+      Array.isArray(rgb) && rgb.length >= 3
+        ? `#${rgb
+            .slice(0, 3)
+            .map((value) => Math.max(0, Math.min(255, Number(value))).toString(16).padStart(2, "0"))
+            .join("")
+            .toUpperCase()}`
+        : "#FFFFFF";
+    return {
+      name: item?.name || item?.directory_name || `Material ${index + 1}`,
+      color,
+    };
+  });
+}
+
+const PREVIEW_FALLBACK_RGB: readonly [number, number, number] = [255, 255, 255];
+
+function previewRgb(entry: CatalogMaterialEntry | undefined): readonly [number, number, number] {
+  const rgb = entry?.estimated_rgb;
+  if (!Array.isArray(rgb) || rgb.length < 3) return PREVIEW_FALLBACK_RGB;
+  const channels = [Number(rgb[0]), Number(rgb[1]), Number(rgb[2])];
+  if (!channels.every(Number.isFinite)) return PREVIEW_FALLBACK_RGB;
+  return [
+    Math.max(0, Math.min(255, Math.round(channels[0]))),
+    Math.max(0, Math.min(255, Math.round(channels[1]))),
+    Math.max(0, Math.min(255, Math.round(channels[2]))),
+  ];
+}
+
+/**
+ * Paint each mesh cell with the material of its top colour layer. The labels
+ * are target indices, and the recipes store one material index per target and
+ * layer; both map directly to the catalog's user-ordered material palette.
+ */
+function buildMaterialPreview(payload: PipelinePayload, colorLayers: number): LocalWasmPreview | null {
+  const width = Math.round(Number(payload.meshShape?.width));
+  const height = Math.round(Number(payload.meshShape?.height));
+  const labels = payload.meshLabels;
+  const recipes = payload.meshRecipes;
+  const palette = payload.catalog.material_palette;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+  if (!(labels instanceof Uint8Array) || labels.length !== width * height) return null;
+  if (!Number.isInteger(colorLayers) || colorLayers <= 0) return null;
+  if (!recipes || recipes.length === 0) return null;
+  if (!Array.isArray(palette) || palette.length === 0) return null;
+  const colors = palette.map(previewRgb);
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  const topLayerOffset = colorLayers - 1;
+  for (let pixel = 0; pixel < labels.length; pixel += 1) {
+    const recipeIndex = labels[pixel] * colorLayers + topLayerOffset;
+    const material = recipeIndex >= 0 && recipeIndex < recipes.length ? recipes[recipeIndex] : -1;
+    const color = Number.isInteger(material) && material >= 0 && material < colors.length
+      ? colors[material]
+      : PREVIEW_FALLBACK_RGB;
+    const offset = pixel * 4;
+    rgba[offset] = color[0];
+    rgba[offset + 1] = color[1];
+    rgba[offset + 2] = color[2];
+    rgba[offset + 3] = 255;
+  }
+  return { width, height, rgba };
+}
+
+function fatcatMaterialType(raw: string | undefined): string {
+  const value = (raw || "").trim();
+  if (!value) return "PLA Basic";
+  const upper = value.toUpperCase();
+  if (upper === "PLA") return "PLA Basic";
+  if (upper === "PETG") return "PETG Basic";
+  if (upper === "ABS") return "ABS";
+  if (upper === "ASA") return "ASA";
+  if (upper === "TPU") return "TPU";
+  return value;
+}
+
+function buildProductionRequest(facts: ProductionFacts, input: LocalWasmInput): {
+  project: Record<string, unknown>;
+  model: Record<string, unknown>;
+  layer_ranges: ProductionFacts["layer_ranges"];
+} {
+  const project = {
+    project_source: "fatcat_native",
+    slicer_id: "BambuStudio",
+    application_version: "02.09.01.70",
+    machine_uid: input.machineUid,
+    nozzle_uid: input.nozzleUid,
+    build_plate_uid: input.buildPlateUid,
+    source_materials: facts.objects.map((object) => ({
+      name: object.name,
+      material_type: fatcatMaterialType(input.materialTypes[object.material_index]),
+      colour: object.color,
+    })),
+    enable_prime_tower: "0",
+    layer_height: String(input.layerHeightMm),
+  };
+  const parts = facts.objects.map((object) => ({
+    part_id: object.part_id,
+    name: object.name,
+    material_index: object.material_index,
+    source_object_id: object.part_id,
+    source_volume_id: 0,
+    matrix: `1 0 0 ${object.bbox_max[0]} 0 1 0 ${object.bbox_max[1]} 0 0 1 ${object.bbox_max[2]} 0 0 0 1`,
+    source_offset_x: String(object.center[0]),
+    source_offset_y: String(object.center[1]),
+    source_offset_z: String(object.center[2]),
+  }));
+  const model = {
+    slicer_id: "BambuStudio",
+    application_version: "02.09.01.70",
+    assembly_id: facts.assembly_id,
+    instance_id: "0",
+    source_file: facts.source_file,
+    face_count: facts.total_triangles,
+    part_face_counts: Object.fromEntries(
+      facts.objects.map((object) => [String(object.part_id), object.triangle_count]),
+    ),
+    mesh_height_mm: facts.bbox_max[2],
+    parts,
+    plate: {
+      plater_id: "1",
+      plater_name: input.title,
+      locked: false,
+      filament_map_mode: "Auto For Flush",
+    },
+    component_inputs: {
+      plate_summary: {
+        bbox_all: [facts.bbox_min[0], facts.bbox_min[1], facts.bbox_max[0], facts.bbox_max[1]],
+        name: input.title,
+      },
+      layer_config_ranges: facts.layer_ranges,
+    },
+    resource_roles: [],
+  };
+  return { project, model, layer_ranges: facts.layer_ranges };
+}
+
+function onPipelineMessage(event: MessageEvent): void {
+  const run = active;
+  if (!run) return;
+  const message = event.data as Record<string, unknown> | null;
+  if (!message || message.runId !== run.runId) return;
+  const type = String(message.type || "");
+  if (type === "progress") {
+    sendProgress(run, String(message.text || ""), "catalog");
+    return;
+  }
+  if (type === "error") {
+    fail(run, new Error(String(message.error || "pipeline worker failed")));
+    return;
+  }
+  if (type === "result") {
+    const payload = message as unknown as PipelinePayload;
+    run.pipeline = payload;
+    run.pipelineMs = payload.stage?.worker_total_ms ?? round(now() - run.startedAt);
+    const compatReason = !payload.meshRecipes || payload.meshRecipes.length === 0
+      ? "Project catalog did not provide 5-layer recipes"
+      : payload.catalog.source !== "project"
+        ? "Project catalog is unavailable"
+        : null;
+    if (compatReason) {
+      fail(run, new Error(compatReason));
+      return;
+    }
+    try {
+      const materials = meshMaterials(payload);
+      // Build the preview before the labels buffer is transferred to the mesh worker.
+      run.preview = buildMaterialPreview(payload, run.input.colorLayers);
+      sendProgress(run, "mesh: building 4-material layers…", "mesh");
+      meshWorker?.postMessage(
+        {
+          type: "mesh",
+          runId: run.runId,
+          title: run.input.title,
+          width: payload.meshShape.width,
+          height: payload.meshShape.height,
+          labels: payload.meshLabels,
+          paletteRecipes: payload.meshRecipes,
+          targetCount: payload.settings.quantizeColors,
+          materials,
+          colorLayers: run.input.colorLayers,
+          backingLayers: run.input.backingLayers,
+          backingMaterial: payload.backingMaterial ?? 3,
+          pixelScaleMm: run.input.pixelScaleMm,
+          layerHeightMm: run.input.layerHeightMm,
+          writerMode: "auto",
+          production: true,
+        },
+        [payload.meshLabels.buffer],
+      );
+    } catch (error) {
+      fail(run, error);
+    }
+    return;
+  }
+  if (type === "fatcat-result") {
+    const result = message.result as FatCatResult;
+    run.fatcat = result;
+    const parts = result.model_metadata?.parts || result.parts || [];
+    const rootModel = result.model_metadata?.root_model || result.root_model || {};
+    const encoder = new TextEncoder();
+    const customParts = parts.map((part) => ({
+      path: part.path,
+      data: part.content_base64
+        ? base64ToBytes(part.content_base64)
+        : encoder.encode(part.content || ""),
+      contentType: part.media_type || "text/xml",
+    }));
+    const projectSettings = result.settings?.project_settings || {};
+    sendProgress(run, `metadata: ${Object.keys(projectSettings).length} project keys · ${customParts.length} parts`, "metadata");
+    meshWorker?.postMessage(
+      {
+        type: "production-parts",
+        runId: run.runId,
+        customParts,
+        rootModel,
+        fatcat: {
+          project_keys: Object.keys(projectSettings).length,
+          tower: result.tower || null,
+        },
+      },
+      customParts.map((part) => part.data.buffer),
+    );
+    return;
+  }
+  if (type === "fatcat-error") {
+    run.fatcatError = String(message.error || "FatCat metadata failed");
+    run.warnings.push(`Production metadata failed: ${run.fatcatError}`);
+    sendProgress(run, "metadata: FatCat failed; writing core 3MF fallback…", "metadata");
+    meshWorker?.postMessage({ type: "production-skip", runId: run.runId, error: run.fatcatError });
+  }
+}
+
+function onMeshMessage(event: MessageEvent): void {
+  const run = active;
+  if (!run) return;
+  const message = event.data as Record<string, unknown> | null;
+  if (!message || message.runId !== run.runId) return;
+  const type = String(message.type || "");
+  if (type === "mesh-progress") {
+    sendProgress(run, String(message.text || ""), "write");
+    return;
+  }
+  if (type === "mesh-error") {
+    fail(run, new Error(String(message.error || "mesh worker failed")));
+    return;
+  }
+  if (type === "production-request") {
+    const facts = message.facts as ProductionFacts;
+    sendProgress(run, "metadata: composing BambuStudio Production data…", "metadata");
+    pipelineWorker?.postMessage({
+      type: "fatcat",
+      runId: run.runId,
+      request: buildProductionRequest(facts, run.input),
+      facts,
+    });
+    return;
+  }
+  if (type === "mesh-result") {
+    const result = message as unknown as MeshResultMessage;
+    if (!(result.archive instanceof Uint8Array) || result.archive.length !== result.stats.archiveBytes) {
+      fail(run, new Error("Mesh worker returned a missing or truncated 3MF archive"));
+      return;
+    }
+    run.meshMs = result.stage?.worker_total_ms ?? null;
+    run.writeMs = result.stage?.write3mf_ms ?? null;
+    sendProgress(run, "hashing and finishing…", "done");
+    sha256Hex(result.archive)
+      .then((sha256) => succeed(run, result, sha256))
+      .catch((error) => fail(run, error));
+  }
+}
+
+function wireWorkers(): void {
+  if (pipelineWorker && meshWorker) return;
+  pipelineWorker = new Worker(PIPELINE_WORKER_URL);
+  pipelineWorker.onmessage = onPipelineMessage;
+  pipelineWorker.onerror = (event) => {
+    if (active) fail(active, new Error(event.message || "pipeline worker failed to load"));
+  };
+  meshWorker = new Worker(MESH_WORKER_URL, { type: "module" });
+  meshWorker.onmessage = onMeshMessage;
+  meshWorker.onerror = (event) => {
+    if (active) fail(active, new Error(event.message || "mesh worker failed to load"));
+  };
+  lastImageKey = null;
+  lastMaterialsKey = null;
+}
+
+export function isLocalWasmRunning(): boolean {
+  return active !== null;
+}
+
+export function cancelLocalWasm(): void {
+  const run = active;
+  if (!run) return;
+  active = null;
+  run.settled = true;
+  clearTimeout(run.timeout);
+  clearIdleTimer();
+  terminateWorkers();
+  run.reject(new Error("local_wasm_cancelled"));
+}
+
+export function localWasmMeshSize(
+  targetWidthMm: number,
+  targetHeightMm: number,
+  requestedPixelMm = MESH_PIXEL_MM,
+): {
+  width: number;
+  height: number;
+  pixelScaleMm: number;
+} {
+  const pixelMm = Math.max(0.01, Number(requestedPixelMm) || MESH_PIXEL_MM);
+  const widthAtPixel = Math.max(1, Math.round(targetWidthMm / pixelMm));
+  const heightAtPixel = Math.max(1, Math.round(targetHeightMm / pixelMm));
+  const factor = Math.min(1, MAX_MESH_EDGE / Math.max(widthAtPixel, heightAtPixel));
+  const width = Math.max(MIN_MESH_EDGE, Math.round(widthAtPixel * factor));
+  const height = Math.max(MIN_MESH_EDGE, Math.round(heightAtPixel * factor));
+  return {
+    width,
+    height,
+    pixelScaleMm: Math.max(0.01, targetWidthMm / width),
+  };
+}
+
+export function generateLocalProduction3mf(
+  input: LocalWasmInput,
+  onProgress: (event: LocalWasmProgress) => void = () => {},
+): Promise<LocalWasmResult> {
+  if (active) {
+    return Promise.reject(new Error("A browser-local generation is already running"));
+  }
+  clearIdleTimer();
+  wireWorkers();
+  if (!pipelineWorker || !meshWorker) {
+    return Promise.reject(new Error("Browser-local workers are unavailable"));
+  }
+  const runId = globalThis.crypto?.randomUUID?.() || `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const mesh = {
+    width: Math.max(1, Math.round(input.meshWidth)),
+    height: Math.max(1, Math.round(input.meshHeight)),
+    pixelScaleMm: Math.max(0.01, input.pixelScaleMm || MESH_PIXEL_MM),
+  };
+  const imageKey = `${input.image.name}:${input.image.size}:${input.image.lastModified}`;
+  const materialsKey = `${input.materialsFilename}:${input.materialsBytes.length}:${input.materialDirectories.join("|")}`;
+  const sendImage = imageKey !== lastImageKey;
+  const sendMaterials = materialsKey !== lastMaterialsKey;
+  return new Promise((resolve, reject) => {
+    const run: ActiveRun = {
+      runId,
+      input,
+      title: input.title,
+      startedAt: now(),
+      timeout: 0,
+      progress: onProgress,
+      resolve,
+      reject,
+      pipeline: null,
+      preview: null,
+      fatcat: null,
+      fatcatError: null,
+      pipelineMs: null,
+      meshMs: null,
+      writeMs: null,
+      warnings: [],
+      settled: false,
+    };
+    active = run;
+    run.timeout = window.setTimeout(() => {
+      fail(run, new Error(`Browser-local generation timed out after ${Math.round(RUN_TIMEOUT_MS / 1000)} s`));
+    }, RUN_TIMEOUT_MS);
+    sendProgress(run, "fetching image + material archive…", "prepare");
+    void input.image.arrayBuffer().then((imageBytes) => {
+      const transfer: Transferable[] = [];
+      if (sendImage) transfer.push(imageBytes);
+      const materialsCopy = sendMaterials ? input.materialsBytes.slice() : null;
+      if (materialsCopy) transfer.push(materialsCopy.buffer);
+      if (sendImage) lastImageKey = imageKey;
+      if (sendMaterials) lastMaterialsKey = materialsKey;
+      sendProgress(run, "starting Pyodide catalog + WASM search…", "catalog");
+      pipelineWorker?.postMessage(
+        {
+          type: "run",
+          runId,
+          mode: "lumina-local",
+          config: {
+            paletteSource: "browser",
+            catalogSource: "project",
+            referenceAllowed: false,
+            imageKey,
+            imageMime: input.image.type || "image/png",
+            imageBytes: sendImage ? imageBytes : undefined,
+            materialsKey,
+            materialsBytes: materialsCopy ? materialsCopy.buffer : undefined,
+            selectedMaterialDirectories: input.materialDirectories,
+            backingIndex: input.backingIndex,
+            previewMaxWidth: 300,
+            previewMaxHeight: 375,
+            meshWidth: mesh.width,
+            meshHeight: mesh.height,
+            settings: {
+              quantizeColors: 48,
+              minLayerCount: input.colorLayers,
+              maxLayerCount: input.colorLayers,
+              colorLayers: input.colorLayers,
+              colorMode: "4-Color (RYBW)",
+              layerHeightMm: input.layerHeightMm,
+            },
+            project: {
+              name: input.title,
+              colorMode: "4-Color (RYBW)",
+              settings: {
+                quantizeColors: 48,
+                minLayerCount: input.colorLayers,
+                maxLayerCount: input.colorLayers,
+                colorLayers: input.colorLayers,
+                colorMode: "4-Color (RYBW)",
+                layerHeightMm: input.layerHeightMm,
+                selectedMaterialDirectories: input.materialDirectories,
+              },
+            },
+          },
+        },
+        transfer,
+      );
+    }).catch((error) => fail(run, error));
+  });
+}

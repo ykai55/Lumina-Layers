@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
 import {
   fetchMaterialSolverCacheStatus,
   type MaterialSolverCacheKey,
@@ -153,6 +154,7 @@ export function useAutoPreview(): void {
   const lastKeychainRefreshRef = useRef<{ image: File; width: number } | null>(null);
 
   useEffect(() => {
+    if (LOCAL_ONLY) return;
     if (timerRef.current !== null) {
       clearTimeout(timerRef.current);
       timerRef.current = null;

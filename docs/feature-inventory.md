@@ -1,0 +1,232 @@
+# Lumina Local Web Feature Inventory
+
+This document is the working map for moving Lumina toward a fully local
+browser build. It covers the current hybrid backend, the existing
+`VITE_LOCAL_ONLY=1` path, and the work needed to make every browser-capable
+feature run without a conversion backend.
+
+It is deliberately broader than the current local page. The local page is a
+narrow first slice, not the final feature set.
+
+## Status legend
+
+- **Local now**: already works in the `VITE_LOCAL_ONLY=1` page.
+- **Local possible, not wired**: the UI or algorithm is already browser-side,
+  or can run in the existing Pyodide/WASM runtime with modest work.
+- **Needs port**: currently implemented in backend Python or native C++/Rust;
+  it can become local only after porting, packaging or rebuilding.
+- **External / cloud**: depends on an external application or remote service;
+  keep it optional for offline use.
+
+Runtime labels:
+
+- **JS**: React/Zustand/browser APIs.
+- **Pyodide**: CPython in WebAssembly worker, currently NumPy/OpenCV/Pillow.
+- **Rust/WASM**: `neroued-3mf` writer and `lumina_search_kernel`.
+- **C++/native**: CPython extensions or native libraries, not currently WASM.
+- **Python backend**: FastAPI/worker process.
+- **External**: BambuStudio, OrcaSlicer, SSO, cloud HTTP services.
+
+Important distinction: the current local path uses Pyodide + Rust/WASM + JS.
+It does **not** mean the whole backend already runs in WASM. In particular,
+`core/vector_engine.py`, `core/puzzle.py`, `core/model_surface/` and the
+vectorizer are still backend Python/native code.
+
+## 1. Input and conversion core
+
+| Feature | Current state | Local-only? | Runtime | Cloud/external dependency |
+|---|---|---|---|---|
+| PNG/JPEG/WebP/GIF/BMP single image | Works in the local page | Local now | JS + Pyodide | None |
+| RAW (CR2/NEF/ARW and similar) | Backend `rawpy` | Needs port | Python/native; no browser libraw in the bundle | None |
+| SVG/vector input | Backend `core/vector_engine` | Needs port | Python + shapely/trimesh/cv2; native `lumina-svg-core` | None |
+| Crop and rotate | Browser canvas/JS | Local now | JS | None |
+| Multiple images / batch | Backend batch; local runs one image | Local possible, not wired | JS queue + Pyodide/WASM | None |
+| Width, height, aspect, pixel density | Works in the local page | Local now | JS + Pyodide | None |
+| `.lum` project import/export | Browser parser exists in integration-app; frontend project API is backend | Local possible, not wired | JS zip/fflate + backend project storage | Local project storage |
+| Production 3MF export | Works for the narrow four-material local path | Local now (narrow) | Rust/WASM `neroued-3mf` + Pyodide FatCat + JS mesher | None |
+| Custom 3MF template / project embed | Backend FatCat/3MF writer | Needs port | Python | None |
+| Slicer detection, open, GUI slicing | Backend/Electron and external applications | External only | BambuStudio / OrcaSlicer | External application |
+
+## 2. Materials, LUTs and color
+
+| Feature | Current state | Local-only? | Runtime | Cloud/external dependency |
+|---|---|---|---|---|
+| Offline material catalog | 82 profiles packaged for the local page | Local now | JS catalog + Pyodide | None; build-time snapshot |
+| Material import/export/delete/calibration | Backend `/extractor` | Needs port | Python/OpenCV; OPFS + Pyodide possible | None |
+| Material cloud sync / community | Backend registry | External only | HTTP | Material registry / GitHub |
+| LUT library, manager, merge, compare, details | React UI; data and merge come from `/lut/*`; LUT files live on the server | Needs port | JS UI + Python/NumPy; local file store possible | None for local files; cloud sync is separate |
+| LUT cloud sync | Backend registry | External only | HTTP | LUT registry / GitHub |
+| Five-color query, matching and swatches | UI is local; calculation is backend `core/five_color_combination.py` | Needs port | Python/NumPy + LUT; Pyodide possible | None |
+| Material recipe, Stage A, color checker, extractor | Backend `/extractor` | Needs port | Python/OpenCV | None |
+| Material gamut and solver cache | Backend/Python | Needs port | Python; IndexedDB cache possible | None |
+| 4-color RYBW/CMYW/BW | Local supports only RYBW | Partial | Pyodide/JS | None |
+| 5/6/8-color | Backend catalog and geometry | Needs port | Python catalog + 3MF metadata; local worker is partly generic | None |
+| LUT / predictive LUT / native material source | Backend | Needs port | Python | None |
+| Quantize colors, hue protection, precise matching, auto dynamic range | Local fixed or ignored | Local possible, not wired | Pyodide/JS | None |
+
+## 3. Layer structure, geometry and special processes
+
+| Feature | Current state | Local-only? | Runtime | Cloud/external dependency |
+|---|---|---|---|---|
+| 5–10 layers, 0.08 mm, 1.2 mm backing | Works in the local page | Local now | Pyodide/JS | None |
+| Dynamic layer count, 30-layer unlock | Backend; worker accepts min/max but the local app hardcodes the range | Local possible, not wired | Pyodide/JS | None |
+| Single-sided / double-sided structure, separate backing | Local is fixed single-sided; backend supports more | Needs port | Python/Pyodide | None |
+| Backing infill density | Local page shows the control, but the local generator does not pass it to the mesh worker | Local possible, not wired | JS/mesh worker | None |
+| Relief / height map | Backend `core/vector_engine` | Needs port | Python + shapely/trimesh/cv2 | None |
+| Outline, cloisonné, coating, keychain loop, fridge magnets | Backend geometry | Needs port | Python + shapely/trimesh/native | None |
+| Puzzle | Backend `core/puzzle.py` + 3MF assembly | Needs port | Python/NumPy/PIL + Rust/WASM | None |
+| Large format / tiling | Backend `core/vector_large_format` | Needs port | Python/native | None |
+| Model surface | Backend `core/model_surface`, trimesh/shapely booleans | Needs port | Python/native | None |
+| Vector modeling / SVG geometry | Backend `vector_engine` + `lumina-svg-core` | Needs port | C++ native + Python | None |
+
+## 4. Preview and editing
+
+| Feature | Current state | Local-only? | Runtime | Cloud/external dependency |
+|---|---|---|---|---|
+| Top-layer material preview after generation | Available in the local export dialog | Local now | JS | None |
+| Main 3D GLB preview | Not mounted in local mode; `Scene3D` expects backend `previewGlbUrl` | Local possible, not wired | Three.js + mesh worker; needs a local mesh/GLB bridge | None |
+| Pre-generation 2D preview | Not available; pipeline already produces 300×375 labels | Local possible, not wired | Pyodide/JS | None |
+| Layer thumbnails / layer viewer | Backend layer images | Local possible, not wired | Labels + recipes can produce PNGs locally | None |
+| Puzzle/model-surface/keychain overlay previews | Backend | Needs port | Python + Three.js | None |
+| High-precision 3D preview | Backend | Needs port | Python/GLB | None |
+| Local color replacement, selection, region detection | Backend editor APIs | Needs port | Python/OpenCV + JS editor | None |
+| Custom recipe / recipe override | Backend | Needs port | Python | None |
+
+## 5. Export, devices, projects and batch
+
+| Feature | Current state | Local-only? | Runtime | Cloud/external dependency |
+|---|---|---|---|---|
+| Bambu Production 3MF | Works for four materials in the local page | Local now | Rust/WASM + Pyodide | None |
+| Orca / other slicer targets | Backend/FatCat | Needs port | Python/FatCat | None |
+| Printer, nozzle and build-plate selection | Backend `/api/system`; local page has no picker | Local possible, not wired | Static machine_registry data can be bundled | None |
+| Batch / multiple images | Backend | Local possible, not wired | Sequential JS queue + workers | None |
+| Project save/load/revisions | Backend `/projects`; `.lum` parser can be reused | Local possible, not wired | JS + local project storage | Local backend |
+| Project sharing / contribution | Community/contribution service | External only | HTTP | Contribution service |
+| Custom 3MF template | Backend | Needs port | Python/FatCat | None |
+| Embedded project materials | Local can read embedded material archives, but project import is not wired | Local possible, not wired | JS zip + Pyodide | None |
+
+## 6. Pages, cloud and platform
+
+| Module | Current state | Local-only? | Runtime | Cloud/external dependency |
+|---|---|---|---|---|
+| LUT management page | UI is local; data and merge are backend | Needs port | JS + Python | None for local files; cloud sync separate |
+| Five-color page | UI is local; query is backend | Needs port | JS + Python/NumPy | None |
+| Vectorizer page | UI is local; `/vectorize` is backend | Needs port | Native `neroued-vectorizer` C++ | None |
+| Material cloud sync | Backend registry | External only | HTTP | Material registry |
+| LUT cloud sync | Backend registry | External only | HTTP | LUT registry |
+| Creative Workshop | Iframe modules + backend registry/local module process | External/partial | JS iframe + local Python + cloud registry | GitHub registry / mirror |
+| Calibration and extractor | Backend Python/OpenCV | Needs port | Python/OpenCV | None |
+| Settings, theme, i18n | Mostly frontend; server settings sync is disabled in local mode | Local now / partial | JS | None |
+| Announcements | Static frontend data | Local now | JS | None |
+| Analytics, feedback, error tickets | Optional cloud services | External/partial | HTTP | Umami / launcher |
+| SSO | Reverse proxy | External only | External | SSO |
+
+## Cloud services currently referenced
+
+| Service | Purpose | Address/config |
+|---|---|---|
+| Material/LUT registry | Cloud materials, LUT catalogs, community catalog | `https://materials.luminastudio.com.cn/api/material-registry/v1`; fallback `https://dan5.shmx.top/api/material-registry/v1`; GitHub raw fallback |
+| Workshop Registry | Signed module catalog and releases | GitHub signed registry; optional `LUMINA_WORKSHOP_MIRROR_URL` |
+| Feedback server | Bug reports and feedback | `https://launcher.luminastudio.com.cn` |
+| Umami | Optional analytics | `VITE_UMAMI_*` / runtime config |
+| SSO | Public login | Deployment reverse proxy, outside this repository |
+
+## Milestones and task grouping
+
+The target is **offline-capable local web**: the browser owns conversion,
+preview, editing, project state and file output. Network services remain
+optional enhancements, not prerequisites.
+
+### P0 — Offline foundation
+
+1. **Offline web shell and materials cache**
+   - Precache the app shell and `/offline-materials/*` in addition to
+     `/wasm-local/*`.
+   - Keep user images, project archives and generated 3MF out of the cache.
+   - Verify first online load, reload, and offline reload.
+2. **Local 2D preview and layer thumbnails**
+   - Expose the pipeline's preview labels and recipes to the main page.
+   - Add a pre-generation preview path and layer images without a backend
+     session.
+3. **Local device picker**
+   - Bundle machine/nozzle/plate data from `machine_registry` or emit a small
+     static profile set.
+   - Replace the backend-only `ProjectDeviceDialog` dependency for local mode.
+4. **Fix local no-op controls**
+   - Backing infill density must reach the mesh worker.
+   - Advanced settings that the local generator ignores must be hidden or
+     wired.
+5. **Local 3D preview**
+   - Return the mesh or a GLB from the mesh worker.
+   - Feed the existing Three.js scene without a backend `previewGlbUrl`.
+
+### P1 — Local feature expansion
+
+6. **6/8-color correctness first**
+   - Remove the app-layer four-material hardcode.
+   - Start with a limited layer range (for example 5–6 layers), then expand.
+   - Validate FatCat metadata, external filaments, assembly parts and
+     BambuStudio parsing.
+   - Treat catalog size and build time as optimization work after correctness.
+7. **Project import/export and embedded materials**
+   - Reuse the browser `.lum` parser.
+   - Map project documents, assets, LUTs, materials and settings into the
+     local converter.
+   - Add local project persistence and `.lum` export.
+8. **Batch and multi-image queue**
+   - Sequential runs with one worker pair.
+   - Per-file result summary and retry.
+9. **Local LUT management and five-color**
+   - Bundle or import LUT files into OPFS/IndexedDB.
+   - Port merge/compare/query math to Pyodide or JS.
+10. **Local Orca/other 3MF targets and custom templates**
+    - Extend FatCat/3MF metadata beyond BambuStudio.
+    - Add browser-side template parsing and merging.
+
+### P2 — Geometry and algorithm ports
+
+11. **Geometry features, one at a time**
+    - Relief, outline, coating, cloisonné, keychain loop, fridge magnets.
+    - Puzzle, large format, model surface.
+    - Each needs a WASM/JS port, local preview and 3MF validation.
+12. **Vector input and vector modeling**
+    - Port or replace `core/vector_engine.py` and `lumina-svg-core` needs.
+13. **Calibration, extractor and material recipes**
+    - Port the Pyodide-compatible parts; identify native-only dependencies.
+14. **Vectorizer**
+    - Build a WASM version of `neroued-vectorizer`, or adopt a browser/JS
+      vectorizer with equivalent quality.
+15. **Local editing**
+    - Selection, region detection, color replacement, recipe overrides and
+      undo/redo on top of local preview labels.
+
+### P3 — Optional online/external
+
+16. Cloud material/LUT catalogs, community, contributions and Workshop
+    registry.
+17. Feedback, analytics, SSO and desktop-only slicer integration.
+
+## Suggested first subagent split
+
+| Workstream | Scope | Priority | Depends on |
+|---|---|---|---|
+| `offline-web` | P0-1 offline shell/material cache + offline reload test | P0 | None |
+| `local-preview` | P0-2 and P0-5: 2D preview, layer thumbnails, then mesh/GLB bridge | P0 | None for 2D; 3D after mesh bridge |
+| `local-device` | P0-3 static device profiles and picker | P0 | None |
+| `local-fixes` | P0-4 backing infill/advanced no-op controls | P0 | None |
+| `local-colors` | P1-6 6/8 correctness with limited layers | P1 | Local preview/validation harness |
+| `local-project` | P1-7 project import/export | P1 | `.lum` parser + local persistence |
+| `local-lut` | P1-9 LUT management + five-color | P1 | LUT bundle/local storage |
+| `local-geometry` | P2-11 geometry ports | P2 | Preview/3MF validation |
+| `local-vector` | P2-12/14 vector input and vectorizer | P2 | Native/WASM build work |
+
+## Guardrails
+
+- Keep the original converter UI. Do not replace the page with a new studio.
+- Do not add backend calls to the local-only path.
+- Do not cache user images, project archives or generated 3MF in the service
+  worker.
+- Keep cloud services optional; local mode must remain usable with the network
+  disconnected.
+- Validate local 3MF output with the existing validator, trimesh and
+  BambuStudio CLI before claiming a feature works.

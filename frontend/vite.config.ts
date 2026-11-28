@@ -1,9 +1,16 @@
 import { defineConfig } from 'vitest/config'
+import { loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { readFileSync } from 'fs'
 import { resolveApiProxyTarget, resolveDevServerConfig } from './devServerConfig'
 
 const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'))
+// A local-only build has no conversion backend to proxy to. Keep the proxy in
+// the hybrid app so its existing development workflow is unchanged.
+const LOCAL_ONLY_BUILD =
+  process.env.VITE_LOCAL_ONLY === "1" ||
+  loadEnv(process.env.NODE_ENV || "development", process.cwd(), "VITE_")
+    .VITE_LOCAL_ONLY === "1"
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -76,12 +83,16 @@ export default defineConfig({
   server: {
     ...resolveDevServerConfig(process.env),
     watch: { ignored: ["**/__tests__/**", "**/*.test.*", "**/.scratch/**"] },
-    proxy: {
-      "/api": {
-        target: resolveApiProxyTarget(process.env),
-        changeOrigin: true,
-      },
-    },
+    ...(LOCAL_ONLY_BUILD
+      ? {}
+      : {
+          proxy: {
+            "/api": {
+              target: resolveApiProxyTarget(process.env),
+              changeOrigin: true,
+            },
+          },
+        }),
   },
   test: {
     environment: "jsdom",

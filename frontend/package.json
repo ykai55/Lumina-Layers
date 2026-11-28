@@ -7,6 +7,11 @@
   "packageManager": "pnpm@10.33.2",
   "scripts": {
     "dev": "vite",
+    "sync:offline-materials": "node scripts/sync-offline-materials.mjs",
+    "check:offline-materials": "node scripts/check-offline-materials.mjs",
+    "sync:wasm-local": "node scripts/sync-wasm-local.mjs",
+    "dev:local": "VITE_LOCAL_ONLY=1 vite",
+    "build:local": "node scripts/sync-wasm-local.mjs && node scripts/sync-offline-materials.mjs && VITE_LOCAL_ONLY=1 tsc -b && VITE_LOCAL_ONLY=1 vite build",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "lint:debt": "node scripts/token-debt-report.mjs",

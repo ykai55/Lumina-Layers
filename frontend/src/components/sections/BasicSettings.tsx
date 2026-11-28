@@ -10,7 +10,10 @@ import {
   inferDefaultMaterialBackingDirName,
   isValidImageType,
   hasOnlySvgInputs,
+  RAW_EXTENSIONS_CONVERTER,
 } from "../../stores/converter";
+import { LOCAL_ONLY } from "../../wasmLocal/localMode";
+import { localConverterStatePatch } from "../../wasmLocal/localState";
 import {
   ColorMode,
   ModelingMode,
@@ -116,6 +119,12 @@ const GENERIC_HTTP_STATUS_ERROR_RE =
   /(?:Request failed with status code|HTTP(?:\s+error)?|status(?:\s+code)?)\s*\d{3}\b/i;
 const STARTUP_LUT_RETRY_DELAY_MS = 5_000;
 const STARTUP_LUT_ATTEMPT_LIMIT = 2;
+const LOCAL_UPLOAD_ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.bmp";
+
+function isRawConverterFile(file: File): boolean {
+  const ext = file.name.toLowerCase().slice(file.name.lastIndexOf("."));
+  return RAW_EXTENSIONS_CONVERTER.has(ext);
+}
 
 function dimensionSliderStep(value: number): number {
   const normalized = value
@@ -550,9 +559,43 @@ export default function BasicSettings() {
   const isVectorModelingAvailable = useConverterStore(hasOnlySvgInputs);
   const disabledModelingModes = isVectorModelingAvailable ? [] : [ModelingMode.VECTOR];
 
+  useEffect(() => {
+    if (!LOCAL_ONLY) return;
+    const state = useConverterStore.getState();
+    if (state.source_version !== "material") {
+      setSourceVersion("material");
+    }
+    const patch = localConverterStatePatch(state);
+    if (Object.keys(patch).length > 0) {
+      useConverterStore.setState(patch);
+    }
+    const settings = useSettingsStore.getState();
+    if (!/^bambu-(?:lab-)?/.test(settings.printerModel)) {
+      settings.setPrinterModel("bambu-h2d");
+    }
+    if (!/^BambuStudio/i.test(settings.slicerSoftware)) {
+      settings.setSlicerSoftware("BambuStudio");
+    }
+  }, [setSourceVersion]);
+
+  const handleFilesSelectForShell = useCallback(
+    (files: File[]) => {
+      if (!LOCAL_ONLY) {
+        handleFilesSelect(files);
+        return;
+      }
+      // RAW decoding is a backend service; the local shell only accepts
+      // formats the browser can decode itself.
+      const browserFiles = files.filter((file) => !isRawConverterFile(file));
+      if (browserFiles.length > 0) handleFilesSelect(browserFiles);
+    },
+    [handleFilesSelect],
+  );
+
   const handleFileReplace = useCallback(
     (file: File) => {
       if (!isValidImageType(file.type, file.name)) return;
+      if (LOCAL_ONLY && isRawConverterFile(file)) return;
       setImageFile(file);
     },
     [setImageFile],
@@ -585,6 +628,7 @@ export default function BasicSettings() {
   }, [clearLegacyCatalogRetry, clearLutListRetry]);
 
   const startLegacyCatalogLoad = useCallback(() => {
+    if (LOCAL_ONLY) return;
     if (legacyCatalogLoadPendingRef.current) return;
     legacyCatalogLoadPendingRef.current = true;
     legacyCatalogStartupAttemptRef.current += 1;
@@ -616,6 +660,7 @@ export default function BasicSettings() {
   }, [fetchLegacyCatalog]);
 
   const startLutListLoad = useCallback(() => {
+    if (LOCAL_ONLY) return;
     if (lutListLoadPendingRef.current) return;
     lutListLoadPendingRef.current = true;
     lutListStartupAttemptRef.current += 1;
@@ -1228,11 +1273,15 @@ export default function BasicSettings() {
             singlePreview={imageThumbnailUrl ?? undefined}
             batchFiles={batchFiles}
             isBatchMode={batchMode}
-            onFilesSelect={handleFilesSelect}
+            onFilesSelect={handleFilesSelectForShell}
             onFileReplace={handleFileReplace}
             onBatchFileRemove={removeBatchFile}
-            accept={ACCEPT_IMAGE_FORMATS}
-            onShareCardDetected={(file) => void handleShareCardDetected(file)}
+            accept={LOCAL_ONLY ? LOCAL_UPLOAD_ACCEPT : ACCEPT_IMAGE_FORMATS}
+            onShareCardDetected={
+              LOCAL_ONLY
+                ? undefined
+                : (file) => void handleShareCardDetected(file)
+            }
           />
         </div>
         {!uploaderExpanded && (
@@ -1301,7 +1350,7 @@ export default function BasicSettings() {
         />
       </Block>
 
-      <ConversionPresets />
+      {!LOCAL_ONLY && <ConversionPresets />}
 
       <Block label={t("basic_group_color_source")} tutorial="color-source" className="gap-5">
         <MaterialPickerDialog
@@ -1331,16 +1380,18 @@ export default function BasicSettings() {
           operationError={materialImportError}
         />
         <input ref={materialImportRef} type="file" accept=".zip" className="hidden" onChange={(event) => void handleMaterialImport(event)} />
-        <div data-tutorial="color-source-mode" className="min-w-0">
-          <RadioGroup
-            label={t("basic_source_version_label")}
-            tooltip={t("basic_source_version_hint")}
-            wikiPath={WIKI_DOCS.sourceType}
-            value={source_version}
-            options={sourceVersionOptions}
-            onChange={(value) => setSourceVersion(value as "legacy" | "material")}
-          />
-        </div>
+        {!LOCAL_ONLY && (
+          <div data-tutorial="color-source-mode" className="min-w-0">
+            <RadioGroup
+              label={t("basic_source_version_label")}
+              tooltip={t("basic_source_version_hint")}
+              wikiPath={WIKI_DOCS.sourceType}
+              value={source_version}
+              options={sourceVersionOptions}
+              onChange={(value) => setSourceVersion(value as "legacy" | "material")}
+            />
+          </div>
+        )}
 
         {source_version === "material" ? (
           <div className="flex min-w-0 flex-col gap-5">
@@ -1409,26 +1460,34 @@ export default function BasicSettings() {
             </div>
             <div className="flex min-w-0 flex-col gap-3">
               <div data-tutorial="material-layer-height" className="min-w-0">
-                <Dropdown
-                  label={t("basic_material_layer_height_label")}
-                  tooltip={t("basic_material_layer_height_hint")}
-                  wikiPath={WIKI_DOCS.materialArchiveSource}
-                  value={String(materialLayerHeightMm)}
-                  options={materialLayerHeightOptions}
-                  onChange={(v) => setMaterialLayerHeightMm(Number(v))}
-                />
+                {LOCAL_ONLY ? (
+                  <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
+                    {t("local_only_fixed_layer_height")}
+                  </p>
+                ) : (
+                  <Dropdown
+                    label={t("basic_material_layer_height_label")}
+                    tooltip={t("basic_material_layer_height_hint")}
+                    wikiPath={WIKI_DOCS.materialArchiveSource}
+                    value={String(materialLayerHeightMm)}
+                    options={materialLayerHeightOptions}
+                    onChange={(v) => setMaterialLayerHeightMm(Number(v))}
+                  />
+                )}
               </div>
 
               <div data-tutorial="material-layer-count" className="flex min-w-0 flex-col gap-3">
-                <Checkbox
-                  label={t("basic_material_dynamic_layer_count_label")}
-                  tooltip={t("basic_material_dynamic_layer_count_hint")}
-                  wikiPath={WIKI_DOCS.materialArchiveSource}
-                  checked={materialDynamicLayerCountEnabled}
-                  onChange={setMaterialDynamicLayerCountEnabled}
-                />
+                {!LOCAL_ONLY && (
+                  <Checkbox
+                    label={t("basic_material_dynamic_layer_count_label")}
+                    tooltip={t("basic_material_dynamic_layer_count_hint")}
+                    wikiPath={WIKI_DOCS.materialArchiveSource}
+                    checked={materialDynamicLayerCountEnabled}
+                    onChange={setMaterialDynamicLayerCountEnabled}
+                  />
+                )}
 
-                {materialDynamicLayerCountEnabled ? (
+                {!LOCAL_ONLY && materialDynamicLayerCountEnabled ? (
                   <>
                     <Slider
                       label={t("basic_material_min_layer_count_label")}
@@ -1479,10 +1538,24 @@ export default function BasicSettings() {
                 />
               </div>
 
-              <MaterialCacheStatusLine />
+              {!LOCAL_ONLY && <MaterialCacheStatusLine />}
             </div>
+            {LOCAL_ONLY && (
+              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-700/70 dark:bg-slate-900/40">
+                <p className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                  <span>{t("basic_color_mode_label")}</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <ColorModeDots mode={ColorMode.FOUR_COLOR_RYBW} />
+                    <span>{t("basic_lut_color_mode_4color_rybw")}</span>
+                  </span>
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
+                  {t("local_only_color_mode_fixed")}
+                </p>
+              </div>
+            )}
           </div>
-        ) : source_version === "legacy" && !isPredictiveLutSource(selectedLutInfo?.source_kind) ? (
+        ) : !LOCAL_ONLY && source_version === "legacy" && !isPredictiveLutSource(selectedLutInfo?.source_kind) ? (
           <div className="flex min-w-0 flex-col gap-5">
             <LegacyLutSelector
               manufacturer={selectedLegacyManufacturer}
@@ -1591,7 +1664,13 @@ export default function BasicSettings() {
           </div>
         ) : null}
 
-        <QuantizeColorsControl />
+        {LOCAL_ONLY ? (
+          <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
+            {t("local_only_fixed_quantize")}
+          </p>
+        ) : (
+          <QuantizeColorsControl />
+        )}
       </Block>
 
       <Block label={t("basic_block_size_and_base_plate")} className="gap-y-4">
@@ -1629,19 +1708,25 @@ export default function BasicSettings() {
               />
             </div>
 
-            <Slider
-              className="gap-y-1"
-              label={t("basic_thickness")}
-              tooltip={t("basic_thickness_hint")}
-              wikiPath={WIKI_DOCS.backingThickness}
-              value={spacer_thick}
-              min={THICKNESS_SLIDER_MIN_MM}
-              max={THICKNESS_SLIDER_MAX_MM}
-              step={THICKNESS_LAYER_STEP_MM}
-              unit="mm"
-              onChange={setSpacerThick}
-              normalizeTextValue={snapThicknessToLayerGrid}
-            />
+            {LOCAL_ONLY ? (
+              <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
+                {t("local_only_fixed_backing_thickness")}
+              </p>
+            ) : (
+              <Slider
+                className="gap-y-1"
+                label={t("basic_thickness")}
+                tooltip={t("basic_thickness_hint")}
+                wikiPath={WIKI_DOCS.backingThickness}
+                value={spacer_thick}
+                min={THICKNESS_SLIDER_MIN_MM}
+                max={THICKNESS_SLIDER_MAX_MM}
+                step={THICKNESS_LAYER_STEP_MM}
+                unit="mm"
+                onChange={setSpacerThick}
+                normalizeTextValue={snapThicknessToLayerGrid}
+              />
+            )}
 
             <Slider
               className="gap-y-1"
@@ -1663,16 +1748,18 @@ export default function BasicSettings() {
             )}
           </div>
 
-          <div className="[&>div]:py-1">
-            <Checkbox
-              label={t("basic_large_format")}
-              checked={largeFormatEnabled}
-              onChange={setLargeFormatEnabled}
-              disabled={puzzleEnabled || enable_fridge_magnet || (modelSurfaceEnabled && !largeFormatEnabled)}
-              tooltip={t("basic_large_format_hint")}
-              wikiPath={WIKI_DOCS.largeFormat}
-            />
-          </div>
+          {!LOCAL_ONLY && (
+            <div className="[&>div]:py-1">
+              <Checkbox
+                label={t("basic_large_format")}
+                checked={largeFormatEnabled}
+                onChange={setLargeFormatEnabled}
+                disabled={puzzleEnabled || enable_fridge_magnet || (modelSurfaceEnabled && !largeFormatEnabled)}
+                tooltip={t("basic_large_format_hint")}
+                wikiPath={WIKI_DOCS.largeFormat}
+              />
+            </div>
+          )}
         </div>
 
         {puzzleEnabled && !largeFormatEnabled && (
@@ -1705,7 +1792,7 @@ export default function BasicSettings() {
           </StatusBanner>
         ) : null}
 
-        {largeFormatEnabled && (
+        {!LOCAL_ONLY && largeFormatEnabled && (
           <div className={dependentGroupClass}>
             <Slider
               label={t("basic_tile_width")}
@@ -1749,42 +1836,46 @@ export default function BasicSettings() {
         )}
       </Block>
 
-      <Block>
-        <RadioGroup
-          label={t("basic_structure_mode")}
-          tooltip={t("basic_structure_mode_hint")}
-          wikiPath={WIKI_DOCS.structureMode}
-          value={structure_mode}
-          options={structureModeOptions}
-          columns={2}
-          onChange={(v) => setStructureMode(v as StructureMode)}
-          disabled={structureModeDisabledReason !== null}
-          disabledValues={isFiveColorExt ? [StructureMode.DOUBLE_SIDED] : []}
-        />
-        {structureModeDisabledReason && (
-          <p className="-mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
-            {structureModeDisabledReason}
-          </p>
-        )}
-        {isFiveColorExt && (
-          <p className="-mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
-            {t("basic_structure_mode_five_color_hint")}
-          </p>
-        )}
-      </Block>
+      {!LOCAL_ONLY && (
+        <Block>
+          <RadioGroup
+            label={t("basic_structure_mode")}
+            tooltip={t("basic_structure_mode_hint")}
+            wikiPath={WIKI_DOCS.structureMode}
+            value={structure_mode}
+            options={structureModeOptions}
+            columns={2}
+            onChange={(v) => setStructureMode(v as StructureMode)}
+            disabled={structureModeDisabledReason !== null}
+            disabledValues={isFiveColorExt ? [StructureMode.DOUBLE_SIDED] : []}
+          />
+          {structureModeDisabledReason && (
+            <p className="-mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
+              {structureModeDisabledReason}
+            </p>
+          )}
+          {isFiveColorExt && (
+            <p className="-mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
+              {t("basic_structure_mode_five_color_hint")}
+            </p>
+          )}
+        </Block>
+      )}
 
-      <Block>
-        <RadioGroup
-          label={t("basic_modeling_mode")}
-          tooltip={t("basic_modeling_mode_hint")}
-          wikiPath={WIKI_DOCS.modelingMode}
-          value={modeling_mode}
-          options={modelingModeOptions}
-          columns={2}
-          onChange={(v) => setModelingMode(v as ModelingMode)}
-          disabledValues={disabledModelingModes}
-        />
-      </Block>
+      {!LOCAL_ONLY && (
+        <Block>
+          <RadioGroup
+            label={t("basic_modeling_mode")}
+            tooltip={t("basic_modeling_mode_hint")}
+            wikiPath={WIKI_DOCS.modelingMode}
+            value={modeling_mode}
+            options={modelingModeOptions}
+            columns={2}
+            onChange={(v) => setModelingMode(v as ModelingMode)}
+            disabledValues={disabledModelingModes}
+          />
+        </Block>
+      )}
 
       <ImportConfirmDialog
         open={importDialogOpen}

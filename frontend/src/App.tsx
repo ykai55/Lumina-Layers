@@ -24,6 +24,9 @@ import ExtractorCanvas from "./components/ExtractorCanvas";
 import LoadingSpinner from "./components/LoadingSpinner";
 import AnnouncementDialog from "./components/ui/AnnouncementDialog";
 import NativeMaterialSelectionDialog from "./components/ui/NativeMaterialSelectionDialog";
+import LocalWasmExportDialog from "./components/sections/LocalWasmExportDialog";
+import { LOCAL_ONLY } from "./wasmLocal/localMode";
+import { useLocalWasmUi } from "./wasmLocal/uiStore";
 import { I18nProvider, useI18n } from "./i18n/context";
 import { BugReportModal } from "./components/BugReportModal";
 import { ErrorTicketPrompt } from "./components/ErrorTicketPrompt";
@@ -341,6 +344,9 @@ function AppContent({ connected }: { connected: boolean | null }) {
     setBugReportPreset("");
   }, [dismissErrorTicketPrompt]);
   const activeTab = useWidgetStore((s) => s.activeTab);
+  const localWasmOpen = useLocalWasmUi((s) => s.open);
+  const localWasmAutoStart = useLocalWasmUi((s) => s.autoStart);
+  const closeLocalWasm = useLocalWasmUi((s) => s.closeDialog);
   useDynamicMaterialCatalog(connected === true && activeTab === "converter" && !projectOpening);
   useEffect(() => {
     if (activeTab === "workshop") useWorkshopProjectRuntime.setState({ mounted: true });
@@ -503,32 +509,42 @@ function AppContent({ connected }: { connected: boolean | null }) {
           ref={headerToolsRef}
           className="desktop-titlebar-controls col-start-3 row-start-1 flex w-max items-center gap-2 justify-self-end"
         >
-          <WidgetToggles />
-          <HeaderMenu
-            backendStatus={connected === null ? "checking" : connected ? "ok" : "fail"}
-            reproTicketId={reproMode.enabled ? reproMode.ticketId : null}
-            onReportBug={() => openBugReport("")}
-            onOpenAbout={openAbout}
-          />
+          {LOCAL_ONLY ? (
+            <>
+              <LanguageToggle />
+              <ThemeToggle />
+            </>
+          ) : (
+            <>
+              <WidgetToggles />
+              <HeaderMenu
+                backendStatus={connected === null ? "checking" : connected ? "ok" : "fail"}
+                reproTicketId={reproMode.enabled ? reproMode.ticketId : null}
+                onReportBug={() => openBugReport("")}
+                onOpenAbout={openAbout}
+              />
+            </>
+          )}
         </div>
 
-        {/* Primary tabs: same row as brand and tools when they fit */}
-        <div className={primaryTabsCellClass(headerNavAlignment, headerNavFit.singleRow)}>
-          <AlignedNavStrip
-            alignment={headerNavAlignment}
-            centerShift={primaryTabsCellShift(headerNavFit)}
-          >
-            <TabNavBar
-              navRef={primaryTabsRef}
-              activeTab={activeTab}
-              onTabChange={handleTabChange}
-              onIndicatorAnimationComplete={handleIndicatorAnimationComplete}
-              compact={workspace.isCompact}
-            />
-          </AlignedNavStrip>
-        </div>
+        {!LOCAL_ONLY && (
+          <div className={primaryTabsCellClass(headerNavAlignment, headerNavFit.singleRow)}>
+            <AlignedNavStrip
+              alignment={headerNavAlignment}
+              centerShift={primaryTabsCellShift(headerNavFit)}
+            >
+              <TabNavBar
+                navRef={primaryTabsRef}
+                activeTab={activeTab}
+                onTabChange={handleTabChange}
+                onIndicatorAnimationComplete={handleIndicatorAnimationComplete}
+                compact={workspace.isCompact}
+              />
+            </AlignedNavStrip>
+          </div>
+        )}
       </header>
-      {!reproMode.enabled && <div inert={infoOpen} aria-hidden={infoOpen || undefined} className="shrink-0">
+      {!LOCAL_ONLY && !reproMode.enabled && <div inert={infoOpen} aria-hidden={infoOpen || undefined} className="shrink-0">
         <ProjectWorkspace className={headerPaddingXClass} style={
           headerNavAlignment === "left"
             ? { paddingLeft: headerNavFit.primaryTabsInsetPx }
@@ -558,17 +574,25 @@ function AppContent({ connected }: { connected: boolean | null }) {
         {activeTab === 'converter' && (
           <div className="h-full min-h-0">
             <WidgetWorkspace>
-              <SceneErrorBoundary
-                fallback={
-                  <div className="absolute inset-0 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
-                    <p className="text-red-400 text-sm">{t("app_3d_scene_error")}</p>
+              {LOCAL_ONLY ? (
+                <div className="absolute inset-0 flex items-center justify-center p-6">
+                  <div className="max-w-md rounded-2xl border border-slate-200/70 bg-white/80 px-5 py-4 text-center text-sm text-slate-600 shadow-sm backdrop-blur dark:border-slate-700/70 dark:bg-slate-900/70 dark:text-slate-300">
+                    {t("local_only_action_hint")}
                   </div>
-                }
-              >
-                <Suspense fallback={<LoadingSpinner />}>
-                  <Scene3D deferInitialization={deferredConverterEntry !== null} suspended={infoOpen} />
-                </Suspense>
-              </SceneErrorBoundary>
+                </div>
+              ) : (
+                <SceneErrorBoundary
+                  fallback={
+                    <div className="absolute inset-0 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
+                      <p className="text-red-400 text-sm">{t("app_3d_scene_error")}</p>
+                    </div>
+                  }
+                >
+                  <Suspense fallback={<LoadingSpinner />}>
+                    <Scene3D deferInitialization={deferredConverterEntry !== null} suspended={infoOpen} />
+                  </Suspense>
+                </SceneErrorBoundary>
+              )}
             </WidgetWorkspace>
           </div>
         )}
@@ -606,23 +630,32 @@ function AppContent({ connected }: { connected: boolean | null }) {
         {activeTab === 'settings' && <SettingsPanel />}
         </div>
       </main>
+      {activeTab === "converter" && !reproMode.enabled && !infoOpen && (
+        <LocalWasmExportDialog
+          open={localWasmOpen}
+          autoStart={localWasmAutoStart}
+          onClose={closeLocalWasm}
+        />
+      )}
       {infoPage && <Suspense fallback={<LoadingSpinner />}><AboutDialog page={infoPage} onNavigate={setInfoPage} onClose={closeAbout} /></Suspense>}
-      <AnnouncementDialog
-        open={!infoOpen && announcementReady && announcement.visible}
-        entries={announcement.entries}
-        entry={announcement.entry}
-        onClose={announcement.close}
-        onDismissVersion={announcement.dismissThisVersion}
-      />
+      {!LOCAL_ONLY && (
+        <AnnouncementDialog
+          open={!infoOpen && announcementReady && announcement.visible}
+          entries={announcement.entries}
+          entry={announcement.entry}
+          onClose={announcement.close}
+          onDismissVersion={announcement.dismissThisVersion}
+        />
+      )}
       <BugReportModal
-        open={bugReportOpen}
+        open={!LOCAL_ONLY && bugReportOpen}
         onClose={closeBugReport}
         presetDescription={bugReportPreset}
       />
       {/* Ask whether to file a ticket after an unexpected error; hidden while
           the report form is open and during bug-report reproduction runs. */}
       <ErrorTicketPrompt
-        info={bugReportOpen || reproMode.enabled ? null : errorTicketPrompt}
+        info={LOCAL_ONLY || bugReportOpen || reproMode.enabled ? null : errorTicketPrompt}
         onReport={() => {
           if (errorTicketPrompt) {
             openBugReport(buildErrorTicketDescription(errorTicketPrompt, t));
@@ -634,7 +667,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
       {/* Beginner tutorial: offered once after the release announcement is
           gone, and never during bug-report reproduction sessions. */}
       <TutorialHost
-        canAutoOffer={!infoOpen && announcementReady && !announcement.visible && !reproMode.enabled}
+        canAutoOffer={!LOCAL_ONLY && !infoOpen && announcementReady && !announcement.visible && !reproMode.enabled}
       />
       {/* Extractor ColorChecker calibration popup. Mounted at the app root so
           it appears regardless of whether the extractor is opened as the
@@ -643,8 +676,8 @@ function AppContent({ connected }: { connected: boolean | null }) {
       {/* 提取器 ColorChecker 校色弹窗：挂载在应用根部，无论提取器是以整页标签
           还是可停靠 widget 形式打开都能弹出；其显隐由提取器 store 的
           colorchecker 阶段自行控制。 */}
-      <ColorcheckerConfirmDialogExtractor />
-      <NativeMaterialSelectionDialog />
+      {!LOCAL_ONLY && <ColorcheckerConfirmDialogExtractor />}
+      {!LOCAL_ONLY && <NativeMaterialSelectionDialog />}
     </div>
   );
 }
@@ -704,10 +737,20 @@ function AppReadiness() {
   );
 }
 
+function LocalAppEntry() {
+  const activeTab = useWidgetStore((s) => s.activeTab);
+  const setActiveTab = useWidgetStore((s) => s.setActiveTab);
+  useEffect(() => {
+    if (activeTab !== "converter") setActiveTab("converter");
+  }, [activeTab, setActiveTab]);
+  if (activeTab !== "converter") return <LoadingSpinner />;
+  return <AppContent connected={false} />;
+}
+
 function App() {
   return (
     <I18nProvider>
-      <AppReadiness />
+      {LOCAL_ONLY ? <LocalAppEntry /> : <AppReadiness />}
     </I18nProvider>
   );
 }

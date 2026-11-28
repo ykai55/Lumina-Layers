@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { LOCAL_ONLY } from '../wasmLocal/localMode';
 import { useConverterStore } from '../stores/converter';
 import { boundProjectResources } from '../stores/converter/project';
 
@@ -18,11 +19,13 @@ export function useConverterDataInit() {
   const lutSessionId = useConverterStore((s) => boundProjectResources(s).lut ? s.sessionId : null);
 
   useEffect(() => {
+    if (LOCAL_ONLY) return;
     void fetchLutCatalog();
     void fetchBedSizes();
   }, [fetchLutCatalog, fetchBedSizes]);
 
   useEffect(() => {
+    if (LOCAL_ONLY) return;
     // Restore and undo bypass source pickers. Rebind the palette when the
     // private session changes, even if its LUT has the same display name.
     const controller = new AbortController();

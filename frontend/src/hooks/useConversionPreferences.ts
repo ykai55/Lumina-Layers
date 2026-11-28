@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useConverterStore, converterDocumentHistory } from "../stores/converter";
 import { useSettingsStore } from "../stores/settingsStore";
 import { captureConversionParameters, presetMatchesCurrent } from "../stores/conversionPreferences";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
 
 export function bindConversionPreferences(): () => void {
   let adjustingImageSize = false;
@@ -44,5 +45,8 @@ export function bindConversionPreferences(): () => void {
 }
 
 export function useConversionPreferences(): void {
-  useEffect(bindConversionPreferences, []);
+  useEffect(() => {
+    if (LOCAL_ONLY) return;
+    return bindConversionPreferences();
+  }, []);
 }

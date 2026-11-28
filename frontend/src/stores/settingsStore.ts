@@ -54,9 +54,9 @@ export const MATERIAL_DELTA_E00_TOLERANCE_MIN = 0.0;
 export const MATERIAL_DELTA_E00_TOLERANCE_MAX = 5.0;
 export const MATERIAL_DELTA_E00_TOLERANCE_STEP = 0.1;
 
-export type NozzleSize = "0.2" | "0.25" | "0.4";
+export type NozzleSize = "0.2" | "0.25" | "0.4" | "0.6" | "0.8";
 
-const NOZZLE_SIZES: readonly NozzleSize[] = ["0.2", "0.25", "0.4"];
+const NOZZLE_SIZES: readonly NozzleSize[] = ["0.2", "0.25", "0.4", "0.6", "0.8"];
 
 function isNozzleSize(value: unknown): value is NozzleSize {
   return typeof value === "string" && NOZZLE_SIZES.includes(value as NozzleSize);

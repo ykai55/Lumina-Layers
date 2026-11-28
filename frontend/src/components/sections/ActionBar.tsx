@@ -13,6 +13,8 @@ import { StatusBanner } from "../ui/panelPrimitives"
 import { useI18n } from "../../i18n/context"
 import { useProjectExportStore } from "../../project/generationExport"
 import { useWorkspaceMode } from "../../hooks/useWorkspaceMode"
+import { LOCAL_ONLY } from "../../wasmLocal/localMode"
+import { openLocalWasmDialog } from "../../wasmLocal/uiStore"
 
 const EMPTY_LAYER_IMAGES: { layer_index: number; name: string; url: string }[] = []
 
@@ -192,6 +194,36 @@ export default function ActionBar() {
       return activeLayerImages[previous] ? previous : null
     })
   }, [activeLayerImages])
+
+  if (LOCAL_ONLY) {
+    const localMaterialCount = selectedMaterialDirNames.length;
+    const localMaterialsReady = localMaterialCount === 4;
+    return (
+      <div className="flex flex-col gap-3">
+        <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
+          {t("local_only_action_hint")}
+        </p>
+        {!canSubmit && (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {localMaterialCount > 0 && !localMaterialsReady
+              ? t("local_only_need_four_materials")
+              : singleSubmitHintKey ? t(singleSubmitHintKey) : null}
+          </p>
+        )}
+        <Button
+          label={t("slicer_generate_download_3mf")}
+          variant="primary"
+          onClick={() => openLocalWasmDialog(true)}
+          disabled={!canSubmit || !localMaterialsReady || isLoading || isGenerating}
+          className="w-full min-h-9 px-4 py-2"
+          data-testid="local-wasm-open"
+        />
+        <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
+          {t("local_only_action_note")}
+        </p>
+      </div>
+    )
+  }
 
   return (
     <div className="flex flex-col gap-3">

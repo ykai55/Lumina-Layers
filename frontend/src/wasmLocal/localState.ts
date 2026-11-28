@@ -1,0 +1,62 @@
+import { ColorMode, StructureMode } from "../api/types";
+import type { ConverterState } from "../stores/converter/types";
+
+/**
+ * Fields the browser-local pipeline cannot reproduce. The local build keeps
+ * the original converter page, so persisted hybrid settings must be reduced
+ * to the supported subset before the user reaches the action bar.
+ */
+export function localConverterStatePatch(
+  state: ConverterState,
+): Partial<ConverterState> {
+  const patch: Partial<ConverterState> = {};
+
+  if (state.projectSettings !== null) patch.projectSettings = null;
+  if (state.projectLutFile !== null) patch.projectLutFile = null;
+  if (state.projectMaterialArchiveFile !== null) patch.projectMaterialArchiveFile = null;
+  if (state.projectSourceKey !== null) patch.projectSourceKey = null;
+  if (state.projectResourceSessionIds.length > 0) patch.projectResourceSessionIds = [];
+
+  if (state.color_mode !== ColorMode.FOUR_COLOR_RYBW) {
+    patch.color_mode = ColorMode.FOUR_COLOR_RYBW;
+  }
+  if (state.quantize_colors !== 48) patch.quantize_colors = 48;
+  if (Math.abs(Number(state.materialLayerHeightMm) - 0.08) > 1e-6) {
+    patch.materialLayerHeightMm = 0.08;
+  }
+  if (state.materialDynamicLayerCountEnabled) {
+    patch.materialDynamicLayerCountEnabled = false;
+  }
+  const layers = Number(state.materialLayerCount);
+  if (!Number.isInteger(layers) || layers < 5 || layers > 10) {
+    patch.materialLayerCount = 5;
+  }
+  if (Math.abs(Number(state.spacer_thick) - 1.2) > 1e-6) {
+    patch.spacer_thick = 1.2;
+  }
+  if (state.structure_mode !== StructureMode.SINGLE_SIDED) {
+    patch.structure_mode = StructureMode.SINGLE_SIDED;
+  }
+  if (state.separate_backing) patch.separate_backing = false;
+  if (state.backingOutput !== "same_project") patch.backingOutput = "same_project";
+
+  if (state.modelSurfaceEnabled) patch.modelSurfaceEnabled = false;
+  if (state.model_enable) patch.model_enable = false;
+  if (state.enable_relief) patch.enable_relief = false;
+  if (state.enable_outline) patch.enable_outline = false;
+  if (state.enable_cloisonne) patch.enable_cloisonne = false;
+  if (state.enable_coating) patch.enable_coating = false;
+  if (state.add_loop) patch.add_loop = false;
+  if (state.enable_fridge_magnet) patch.enable_fridge_magnet = false;
+  if (state.fridge_magnets.length > 0) patch.fridge_magnets = [];
+  if (state.puzzleEnabled) patch.puzzleEnabled = false;
+  if (state.largeFormatEnabled) patch.largeFormatEnabled = false;
+  if (state.batchMode) patch.batchMode = false;
+
+  if (state.replacement_regions.length > 0) patch.replacement_regions = [];
+  if (state.recipe_overrides.length > 0) patch.recipe_overrides = [];
+  if (state.free_color_set.size > 0) patch.free_color_set = new Set();
+  if (Object.keys(state.colorRemapMap).length > 0) patch.colorRemapMap = {};
+
+  return patch;
+}
