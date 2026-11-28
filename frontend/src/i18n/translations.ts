@@ -7227,6 +7227,42 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "本地 WASM 运行时未安装：请先运行 pnpm sync:wasm-local 再构建或启动。",
     en: "The local WASM runtime is not installed: run pnpm sync:wasm-local before building or starting.",
   },
+  local_preview_result_title: {
+    zh: "本地生成结果预览",
+    en: "Local result preview",
+  },
+  local_preview_top_layer: {
+    zh: "顶层耗材 2D 预览（非 3D）",
+    en: "Top-layer material 2D preview (not 3D)",
+  },
+  local_preview_no_material_map: {
+    zh: "该结果没有顶层耗材图。",
+    en: "This result has no top-layer material map.",
+  },
+  local_preview_color_layers: {
+    zh: "色层",
+    en: "Color layers",
+  },
+  local_preview_pixels: {
+    zh: "像素",
+    en: "px",
+  },
+  local_preview_file_size: {
+    zh: "3MF 大小",
+    en: "3MF size",
+  },
+  local_preview_view_result: {
+    zh: "再次查看结果",
+    en: "View result",
+  },
+  local_preview_image_hint: {
+    zh: "本地图片预览；生成不会上传图片、网格或耗材文件。",
+    en: "Local image preview; generation does not upload the image, mesh or material files.",
+  },
+  local_preview_image_alt: {
+    zh: "已上传的图片",
+    en: "Uploaded image",
+  },
   action_sync_editor_commit: {
     zh: "同步编辑提交状态",
     en: "Sync edit commit status",

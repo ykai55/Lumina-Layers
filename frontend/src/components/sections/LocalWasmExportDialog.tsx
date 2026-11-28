@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../../i18n/context";
 import { useConverterStore } from "../../stores/converter";
@@ -8,16 +8,16 @@ import Checkbox from "../ui/Checkbox";
 import CloseButton from "../ui/CloseButton";
 import {
   buildLocalWasmInput,
-  inspectLocalWasm,
   type LocalWasmIssue,
 } from "../../wasmLocal/prepareLocalExport";
 import {
   cancelLocalWasm,
   generateLocalProduction3mf,
   isLocalWasmRunning,
-  type LocalWasmPreview,
   type LocalWasmProgress,
 } from "../../wasmLocal/localExport";
+import LocalWasmPreviewCanvas from "../../wasmLocal/LocalWasmPreviewCanvas";
+import { useLocalWasmPlan } from "../../wasmLocal/useLocalWasmPlan";
 import { useLocalWasmUi } from "../../wasmLocal/uiStore";
 import { registerLocalServiceWorker } from "../../wasmLocal/localServiceWorker";
 
@@ -36,37 +36,6 @@ function formatBytes(bytes: number): string {
 function issueText(issue: LocalWasmIssue, t: (key: string) => string): string {
   const text = t(issue.key);
   return issue.detail ? `${text} (${issue.detail})` : text;
-}
-
-function fileIdentity(file: File | null): string {
-  return file ? `${file.name}:${file.size}:${file.lastModified}` : "";
-}
-
-function MaterialPreview({ preview, label }: { preview: LocalWasmPreview; label: string }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
-    if (!canvas || !context) return;
-    if (preview.width <= 0 || preview.height <= 0) return;
-    if (preview.rgba.length !== preview.width * preview.height * 4) return;
-    const image = context.createImageData(preview.width, preview.height);
-    image.data.set(preview.rgba);
-    context.putImageData(image, 0, 0);
-  }, [preview]);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      width={preview.width}
-      height={preview.height}
-      role="img"
-      aria-label={label}
-      className="block h-44 w-full rounded-lg border border-emerald-900/10 bg-white object-contain dark:border-emerald-200/10"
-      style={{ imageRendering: "pixelated" }}
-    />
-  );
 }
 
 const PRINTER_LABELS: Record<string, string> = {
@@ -94,58 +63,20 @@ function printerLabel(id: string): string {
 
 export default function LocalWasmExportDialog({ open, onClose, autoStart = false }: LocalWasmExportDialogProps) {
   const { t } = useI18n();
-  const converter = useConverterStore();
-  const settings = useSettingsStore();
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<LocalWasmProgress[]>([]);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const lastResult = useLocalWasmUi((state) => state.lastResult);
+  const { plan, planKey, result } = useLocalWasmPlan();
   const setLastResult = useLocalWasmUi((state) => state.setLastResult);
+  const highFidelity = useLocalWasmUi((state) => state.highFidelity);
+  const setHighFidelity = useLocalWasmUi((state) => state.setHighFidelity);
   const [runtimeReady, setRuntimeReady] = useState<boolean | null>(null);
-  const [highFidelity, setHighFidelity] = useState(() => {
-    try {
-      return localStorage.getItem("lumina_localWasmHighFidelity") === "1";
-    } catch {
-      return false;
-    }
-  });
   const dialogRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   const autoStarted = useRef(false);
 
   const pixelScaleMm = highFidelity ? 0.2 : 0.4;
-  const plan = useMemo(
-    () => inspectLocalWasm(converter, settings, pixelScaleMm),
-    [converter, settings, pixelScaleMm],
-  );
-  const planKey = useMemo(
-    () => JSON.stringify([
-      converter.projectSourceKey,
-      fileIdentity(converter.imageFile),
-      fileIdentity(converter.projectMaterialArchiveFile),
-      plan.title,
-      plan.targetWidthMm,
-      plan.targetHeightMm,
-      plan.meshWidth,
-      plan.meshHeight,
-      plan.pixelScaleMm,
-      plan.colorLayers,
-      plan.backingLayers,
-      plan.layerHeightMm,
-      plan.backingIndex,
-      plan.materialDirectories,
-      plan.printerModel,
-      plan.nozzleSize,
-      plan.buildPlateId,
-    ]),
-    [converter, plan],
-  );
-  const result = lastResult?.planKey === planKey ? lastResult.result : null;
-
-  useEffect(() => {
-    if (lastResult && lastResult.planKey !== planKey) setLastResult(null);
-  }, [lastResult, planKey, setLastResult]);
 
   useEffect(() => {
     mounted.current = true;
@@ -207,12 +138,7 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
 
   const updateHighFidelity = useCallback((value: boolean) => {
     setHighFidelity(value);
-    try {
-      localStorage.setItem("lumina_localWasmHighFidelity", value ? "1" : "0");
-    } catch {
-      // localStorage is best-effort.
-    }
-  }, []);
+  }, [setHighFidelity]);
 
   const start = useCallback(async () => {
     if (busy || !plan.available || runtimeReady !== true) return;
@@ -412,9 +338,10 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
               <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-start">
                 {result.preview && (
                   <figure className="w-full max-w-[180px] shrink-0">
-                    <MaterialPreview
+                    <LocalWasmPreviewCanvas
                       preview={result.preview}
                       label={`${t("local_wasm_materials")} · ${result.preview.width} × ${result.preview.height} px`}
+                      className="block h-44 w-full rounded-lg border border-emerald-900/10 bg-white object-contain dark:border-emerald-200/10"
                     />
                     <figcaption className="mt-1 text-[11px] text-emerald-800/70 dark:text-emerald-300/70">
                       {t("local_wasm_materials")} · {result.preview.width} × {result.preview.height} px

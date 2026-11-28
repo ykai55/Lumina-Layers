@@ -25,6 +25,7 @@ import LoadingSpinner from "./components/LoadingSpinner";
 import AnnouncementDialog from "./components/ui/AnnouncementDialog";
 import NativeMaterialSelectionDialog from "./components/ui/NativeMaterialSelectionDialog";
 import LocalWasmExportDialog from "./components/sections/LocalWasmExportDialog";
+import LocalPreviewPanel from "./wasmLocal/LocalPreviewPanel";
 import { LOCAL_ONLY } from "./wasmLocal/localMode";
 import { useLocalWasmUi } from "./wasmLocal/uiStore";
 import { I18nProvider, useI18n } from "./i18n/context";
@@ -575,11 +576,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
           <div className="h-full min-h-0">
             <WidgetWorkspace>
               {LOCAL_ONLY ? (
-                <div className="absolute inset-0 flex items-center justify-center p-6">
-                  <div className="max-w-md rounded-2xl border border-slate-200/70 bg-white/80 px-5 py-4 text-center text-sm text-slate-600 shadow-sm backdrop-blur dark:border-slate-700/70 dark:bg-slate-900/70 dark:text-slate-300">
-                    {t("local_only_action_hint")}
-                  </div>
-                </div>
+                <LocalPreviewPanel />
               ) : (
                 <SceneErrorBoundary
                   fallback={

@@ -83,9 +83,9 @@ vectorizer are still backend Python/native code.
 
 | Feature | Current state | Local-only? | Runtime | Cloud/external dependency |
 |---|---|---|---|---|
-| Top-layer material preview after generation | Available in the local export dialog | Local now | JS | None |
+| Top-layer material preview after generation | Available in the local export dialog and the main center panel | Local now | JS | None |
 | Main 3D GLB preview | Not mounted in local mode; `Scene3D` expects backend `previewGlbUrl` | Local possible, not wired | Three.js + mesh worker; needs a local mesh/GLB bridge | None |
-| Pre-generation 2D preview | Not available; pipeline already produces 300×375 labels | Local possible, not wired | Pyodide/JS | None |
+| Pre-generation 2D preview | The main center panel shows the uploaded image; a converted material preview before generation is not available; pipeline already produces 300×375 labels | Local possible, not wired | Pyodide/JS | None |
 | Layer thumbnails / layer viewer | Backend layer images | Local possible, not wired | Labels + recipes can produce PNGs locally | None |
 | Puzzle/model-surface/keychain overlay previews | Backend | Needs port | Python + Three.js | None |
 | High-precision 3D preview | Backend | Needs port | Python/GLB | None |
@@ -146,8 +146,10 @@ optional enhancements, not prerequisites.
    - Verify first online load, reload, and offline reload.
 2. **Local 2D preview and layer thumbnails**
    - Expose the pipeline's preview labels and recipes to the main page.
-   - Add a pre-generation preview path and layer images without a backend
-     session.
+     Post-generation top-layer maps are shown in the main center panel; layer
+     images are still missing.
+   - Add a pre-generation converted preview path and layer images without a
+     backend session.
 3. **Local device picker**
    - Bundle machine/nozzle/plate data from `machine_registry` or emit a small
      static profile set.
