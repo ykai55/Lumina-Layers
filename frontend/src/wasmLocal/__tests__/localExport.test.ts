@@ -89,6 +89,10 @@ function input(overrides: Partial<LocalWasmInput> = {}): LocalWasmInput {
 
 interface RequestProject {
   source_materials: Array<{ name: string; material_type: string; colour: string }>;
+  process_settings?: {
+    initial_layer_height?: string;
+    initial_layer_print_height?: string;
+  };
 }
 
 interface RequestModel {
@@ -154,6 +158,34 @@ describe("buildProductionRequest", () => {
     expect(() => buildProductionRequest(facts({ materials: [] }), input())).toThrow(
       /material palette/,
     );
+  });
+
+  it("pins the first layer to the color-layer height for six materials", () => {
+    const { project } = request(facts());
+
+    expect(project.process_settings).toEqual({
+      initial_layer_height: "0.08",
+      initial_layer_print_height: "0.08",
+    });
+  });
+
+  it("keeps the 4-color baseline process unchanged", () => {
+    const fourMaterials = MATERIALS.slice(0, 4);
+    const fourMaterialInput = input({
+      materialDirectories: fourMaterials.map((material) => `brand/${material.id}`),
+      materialTypes: ["PLA", "PLA", "PLA", "PLA"],
+      materialsFilename: "lumina_materials_4.zip",
+    });
+    const built = buildProductionRequest(
+      facts({
+        assembly_id: 5,
+        materials: fourMaterials,
+        objects: fourMaterials.map((_, index) => productionObject(index + 1, index)),
+      }),
+      fourMaterialInput,
+    );
+
+    expect((built.project as unknown as RequestProject).process_settings).toBeUndefined();
   });
 });
 
