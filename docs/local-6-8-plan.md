@@ -1,10 +1,12 @@
 # Local 6-color / 8-color generation: correctness-first implementation plan
 
-Status: Phase 1 implemented on `ykai55/feat/local-6-color` (commits
-`569b21e` and `2f75952`). Six-color at five layers is validated end to end;
-eight-color remains planned. The sections below preserve the plan that led to
-the implementation, so some "current behavior" rows describe the pre-fix
-state.
+Status: Phase 1 and the 8-color part of Phase 3 are implemented. Six-color at
+five layers landed on `ykai55/feat/local-6-color` (commits `569b21e` and
+`2f75952`); eight-color at five layers landed on `ykai55/feat/local-8-color`.
+Both are validated end to end. Six-color 6–7 layers, eight-color 6 layers and
+the larger catalog extensions remain planned. The sections below preserve the
+plan that led to the implementation, so some "current behavior" rows describe
+the pre-fix state.
 
 Scope: the `VITE_LOCAL_ONLY=1` browser path that builds a BambuStudio
 Production 3MF from a raster image and a material archive, using
@@ -181,8 +183,8 @@ export const LOCAL_MATERIAL_COUNTS = [4, 6, 8] as const;
 
 export const LOCAL_MAX_COLOR_LAYERS: Record<number, number> = {
   4: 10, // current exact budget: 4^10 = 1,048,576
-  6: 7,  // 6^7 = 279,936
-  8: 6,  // 8^6 = 262,144
+  6: 5,  // validated; exact budget would allow 6x7
+  8: 5,  // validated; exact budget would allow 8x6
 };
 
 export function localColorModeForMaterialCount(count: number): ColorMode | null;
@@ -340,10 +342,10 @@ Add/update keys in all supported UI languages:
 Extend `frontend/src/wasmLocal/__tests__/prepareLocalExport.test.ts`:
 
 - accepts 4 materials at 5 and 10 layers (regression);
-- accepts 6 materials at 5, 6, 7 layers;
-- rejects 6 materials at 8 layers with `local_wasm_issue_layer_cap`;
-- accepts 8 materials at 5, 6 layers;
-- rejects 8 materials at 7 layers;
+- accepts 6 materials at five layers;
+- rejects 6 materials at six layers with `local_wasm_issue_layer_cap`;
+- accepts 8 materials at five layers;
+- rejects 8 materials at six layers with `local_wasm_issue_layer_cap`;
 - rejects 5 and 7 materials with `local_wasm_issue_materials`;
 - derives `SIX_COLOR` for 6 and `EIGHT_COLOR` for 8;
 - still rejects dynamic layer count, non-0.08 height, non-1.2 backing,
@@ -397,7 +399,8 @@ mapping logic untested.
 - 4-color baseline with all four materials used is unchanged. The 4-color
   case with an unused material intentionally changes: it now keeps four
   filament slots instead of compacting to the used meshes.
-- 8-color is still rejected with a clear Phase 3 message.
+- 8-color at five layers is accepted; 8x6 is rejected with the layer-cap
+  message.
 - Metadata completeness: either the wrapper-owned pieces (`plate_1.json`,
   `<assemble>`, `face_count`) are ported and present, or the BambuStudio CLI
   validation explicitly records that BambuStudio accepts their absence for
@@ -512,7 +515,7 @@ Checks:
 | 6 materials, 5 layers, all used | success; 6 filaments; assembly 7; parts 1..6; extruders 1..6 |
 | 6 materials, one unused | success; 6 filaments; assembly 6; parts 1..5 compact; each part's `extruder` matches its palette slot (e.g. 2..6 if slot 1 is unused) |
 | 8 materials, 5 layers | success; 8 filaments; assembly 9; parts 1..8 |
-| 8 materials, 6 layers | success; catalog 262,144 rows; monitor memory/time |
+| 8 materials, 6 layers | rejected with layer-cap until the 6.2 catalog extension is validated |
 | 8 materials, 7 layers | app rejects with layer-cap issue before worker |
 | 6 materials, 8 layers | app rejects with layer-cap issue before worker |
 | Dynamic layer range (min<max) | app rejects; if forced, `buildMeshRecipes` throws "needs X layers" |
@@ -528,15 +531,20 @@ Checks:
 
 ### 6.1 8-color 5 layers
 
-Same code path as 6-color 5 layers. Only the capability table, UI strings,
-and tests differ. Validate:
+Implemented on `ykai55/feat/local-8-color`. Same code path as 6-color 5 layers;
+only the capability table, UI strings, and tests differ. Validated:
 
 - 8 `basematerials`, 8 `source_materials`, assembly 9, parts 1..8,
   extruders 1..8;
 - 8-material palette with one unused material: assembly 8, parts 1..7,
   source_materials 8;
 - preview uses the correct top-layer material for all 8;
-- Bambu CLI with H2D / 2 AMS; record A1 mini slot-limit behavior separately.
+- Bambu CLI with H2D / 2 AMS; the sliced G-code lists filaments 1–8 and every
+  filament reports positive `main_used_g`.
+
+A1 mini has one four-slot AMS. It can parse and slice an eight-filament file,
+but it cannot feed eight slots without manual spool changes. This is a
+hardware constraint; the generated 3MF remains valid.
 
 ### 6.2 6-color 6-7 layers and 8-color 6 layers
 

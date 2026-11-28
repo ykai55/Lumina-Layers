@@ -60,7 +60,7 @@ vectorizer are still backend Python/native code.
 | Material recipe, Stage A, color checker, extractor | Backend `/extractor` | Needs port | Python/OpenCV | None |
 | Material gamut and solver cache | Backend/Python | Needs port | Python; IndexedDB cache possible | None |
 | 4-color RYBW/CMYW/BW | Local supports 4-color RYBW; CMYW/BW are not wired | Partial | Pyodide/JS | None |
-| 5/6/8-color | 6-color at five layers is local; 8-color is still backend/planned | Partial | Pyodide + tracked runtime overrides | None |
+| 5/6/8-color | 4/6/8-color are local; 6- and 8-color at five layers are validated | Local now | Pyodide + tracked runtime overrides | None |
 | LUT / predictive LUT / native material source | Backend | Needs port | Python | None |
 | Quantize colors, hue protection, precise matching, auto dynamic range | Local fixed or ignored | Local possible, not wired | Pyodide/JS | None |
 
@@ -164,9 +164,12 @@ optional enhancements, not prerequisites.
 
 6. **6/8-color correctness first**
    - Detailed plan: [`docs/local-6-8-plan.md`](local-6-8-plan.md).
-   - 6-color at five layers is implemented and validated on
-     `ykai55/feat/local-6-color` (production mapping, first-layer alignment and
-     sliced-filament validation). 8-color remains the next phase.
+   - 6-color and 8-color at five layers are implemented and validated on
+     `ykai55/feat/local-8-color` (production mapping, first-layer alignment and
+     sliced-filament validation). Six and eight materials cap at five colour
+     layers. Eight filaments need two AMS units or manual spool changes; A1
+     mini has only one four-slot AMS, so generation and slicing work but the
+     hardware cannot supply all eight slots automatically.
    - Remove the app-layer four-material hardcode.
    - Start with a limited layer range (for example 5–6 layers), then expand.
    - Validate FatCat metadata, external filaments, assembly parts and

@@ -47,22 +47,30 @@ are gitignored. The offline material catalog is served from
 `/offline-materials/catalog.json`; `listGradientCardMaterials` uses it instead of
 the backend when LOCAL_ONLY is true.
 
-The local converter supports a single raster image, four or six offline
-materials, one backing, 4-Color RYBW for four materials or six-color palette
-metadata for six, 48 colours, 0.08 mm colour layers, 1.2 mm backing, standard
+The local converter supports a single raster image, four, six, or eight offline
+materials, one backing, 4-Color RYBW / six-color / 8-Color Max palette metadata
+for those counts, 48 colours, 0.08 mm colour layers, 1.2 mm backing, standard
 0.4 mm/px or high-fidelity 0.2 mm/px, and the persisted/default Bambu Lab
-machine profile. Four materials keep the validated 5–10 layer range; six
-materials are validated at five layers. For six materials the exported process
-pins the first layer to 0.08 mm so bottom-only colour layers are not merged by
-BambuStudio. The picker accepts up to eight materials so 8-color gets a clear
-unsupported message; generation is enabled for four or six. On mount it
-normalizes persisted hybrid settings to this subset. It generates a Production
-3MF entirely in the browser. Unsupported modes (8-color, dynamic layers, relief,
-outline, cloisonné, coating, loop, magnets, puzzle, large format, model surface,
-batch) are not exposed. The hybrid Settings tab and its printer picker are not
-mounted, so machine changes happen in the hybrid build, not this page. The
-four-material process keeps its existing first layer; arbitrary four-color
-palettes with a bottom-only material are the next correctness fix.
+machine profile. Four materials keep the validated 5–10 layer range; six and
+eight materials are validated at five layers, and six or more layers are
+rejected with a layer-cap message. For more than four materials the exported
+process pins the first layer to 0.08 mm so bottom-only colour layers are not
+merged by BambuStudio. The picker accepts up to eight materials; generation is
+enabled for four, six, or eight, while five or seven materials stay rejected.
+On mount it normalizes persisted hybrid settings to this subset. It generates a
+Production 3MF entirely in the browser. Unsupported modes (dynamic layers,
+relief, outline, cloisonné, coating, loop, magnets, puzzle, large format, model
+surface, batch) are not exposed.
+
+An eight-filament project exceeds a single four-slot AMS: A1 mini needs manual
+spool changes mid-print, while H2D/X1/P1 reach eight colours with two AMS units.
+Generation and CLI slicing are still validated; the physical slot count is a
+printer limitation, not a file-format one.
+
+The hybrid Settings tab and its printer picker are not mounted, so machine
+changes happen in the hybrid build, not this page. The four-material process
+keeps its existing first layer; arbitrary four-color palettes with a bottom-only
+material are the next correctness fix.
 
 The service worker `/sw.js` makes the build offline-capable after one
 successful online load. Its cache strategy:
