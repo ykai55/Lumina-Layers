@@ -207,9 +207,7 @@ export default function ActionBar() {
         {!canSubmit && (
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {localMaterialCount > 0 && !localMaterialsReady
-              ? t(localMaterialCount === 8
-                  ? "local_only_eight_color_unsupported"
-                  : "local_only_need_materials")
+              ? t("local_only_need_materials")
               : singleSubmitHintKey ? t(singleSubmitHintKey) : null}
           </p>
         )}

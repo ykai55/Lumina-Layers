@@ -135,9 +135,7 @@ export function inspectLocalWasm(
   }
   if (!localSupportsMaterialCount(materialCount)) {
     issues.push({
-      key: materialCount === 8
-        ? "local_wasm_issue_materials_8"
-        : "local_wasm_issue_materials",
+      key: "local_wasm_issue_materials",
       detail: String(materialCount),
     });
   }

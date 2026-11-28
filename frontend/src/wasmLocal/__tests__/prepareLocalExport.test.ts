@@ -115,16 +115,29 @@ describe("inspectLocalWasm", () => {
     });
   });
 
-  it("rejects eight materials with the 8-color capability message", () => {
+  it("accepts eight materials at five layers and derives the eight-color mode", () => {
     const plan = inspectLocalWasm(
       state({ selectedMaterialDirNames: eightMaterials(), materialLayerCount: 5 }),
       settings(),
     );
+    expect(plan.available).toBe(true);
+    expect(plan.issues).toEqual([]);
+    expect(plan.materialCount).toBe(8);
+    expect(plan.colorMode).toBe(ColorMode.EIGHT_COLOR);
+    expect(plan.maxColorLayers).toBe(5);
+    expect(plan.colorLayers).toBe(5);
+  });
+
+  it("rejects eight materials above the validated five-layer cap", () => {
+    const plan = inspectLocalWasm(
+      state({ selectedMaterialDirNames: eightMaterials(), materialLayerCount: 6 }),
+      settings(),
+    );
     expect(plan.available).toBe(false);
-    expect(plan.colorMode).toBeNull();
+    expect(plan.colorMode).toBe(ColorMode.EIGHT_COLOR);
     expect(plan.issues).toContainEqual({
-      key: "local_wasm_issue_materials_8",
-      detail: "8",
+      key: "local_wasm_issue_layer_cap",
+      detail: "8x6",
     });
   });
 

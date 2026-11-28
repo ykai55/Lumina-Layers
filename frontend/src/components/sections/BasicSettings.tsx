@@ -1573,15 +1573,13 @@ export default function BasicSettings() {
                         <span>
                           {localColorMode === ColorMode.FOUR_COLOR_RYBW
                             ? t("basic_lut_color_mode_4color_rybw")
-                            : t("basic_lut_color_mode_6color_cmywgk")}
+                            : localColorMode === ColorMode.SIX_COLOR
+                              ? t("basic_lut_color_mode_6color_cmywgk")
+                              : t("basic_lut_color_mode_8color_max")}
                         </span>
                       </>
                     ) : (
-                      <span>
-                        {t(selectedMaterialCount === 8
-                          ? "local_only_eight_color_unsupported"
-                          : "local_only_need_materials")}
-                      </span>
+                      <span>{t("local_only_need_materials")}</span>
                     )}
                   </span>
                 </p>

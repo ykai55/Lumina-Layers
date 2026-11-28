@@ -14,7 +14,12 @@ const MATERIALS = [
   { id: 3, name: "Bambu PLA Basic 蓝色", color: "#2349B1" },
   { id: 4, name: "Bambu PLA Basic 绿色", color: "#0FAB5A" },
   { id: 5, name: "Bambu PLA Basic 黑色", color: "#413F3F" },
+  { id: 6, name: "Bambu PLA Basic 青色", color: "#0086D6" },
+  { id: 7, name: "Bambu PLA Basic 品红", color: "#FE36A2" },
 ];
+
+const SIX_MATERIALS = MATERIALS.slice(0, 6);
+const EIGHT_MATERIALS = MATERIALS.slice(0, 8);
 
 function productionObject(partId: number, materialIndex: number) {
   return {
@@ -35,7 +40,7 @@ function facts(overrides: Partial<ProductionFacts> = {}): ProductionFacts {
   return {
     assembly_id: 6,
     source_file: "art-production.3mf",
-    materials: MATERIALS.map((material) => ({ ...material })),
+    materials: SIX_MATERIALS.map((material) => ({ ...material })),
     // Palette slot 1 (red) has no triangles; the other five are used.
     objects: [
       productionObject(1, 0),
@@ -69,7 +74,7 @@ function input(overrides: Partial<LocalWasmInput> = {}): LocalWasmInput {
     materialsBytes: new Uint8Array(),
     materialsFilename: "lumina_materials_6.zip",
     materialTypes: ["PLA", "PLA", "PETG", "ABS", "ASA", "TPU"],
-    materialDirectories: MATERIALS.map((material) => `brand/${material.id}`),
+    materialDirectories: SIX_MATERIALS.map((material) => `brand/${material.id}`),
     backingIndex: 0,
     targetWidthMm: 48,
     targetHeightMm: 60,
@@ -120,7 +125,7 @@ describe("buildProductionRequest", () => {
 
     expect(project.source_materials).toHaveLength(6);
     expect(project.source_materials.map((material) => material.colour)).toEqual(
-      MATERIALS.map((material) => material.color),
+      SIX_MATERIALS.map((material) => material.color),
     );
     expect(project.source_materials.map((material) => material.material_type)).toEqual([
       "PLA Basic",
@@ -141,8 +146,37 @@ describe("buildProductionRequest", () => {
     expect(Object.keys(model.part_face_counts)).toEqual(["1", "2", "3", "4", "5"]);
   });
 
+  it("builds eight filament slots with compact part ids and process alignment", () => {
+    const built = buildProductionRequest(
+      facts({
+        assembly_id: 9,
+        materials: EIGHT_MATERIALS.map((material) => ({ ...material })),
+        objects: EIGHT_MATERIALS.map((_, index) => productionObject(index + 1, index)),
+      }),
+      input({
+        materialDirectories: EIGHT_MATERIALS.map((material) => `brand/${material.id}`),
+        materialTypes: new Array(8).fill("PLA"),
+        materialsFilename: "lumina_materials_8.zip",
+      }),
+    );
+    const project = built.project as unknown as RequestProject;
+    const model = built.model as unknown as RequestModel;
+
+    expect(project.source_materials).toHaveLength(8);
+    expect(project.source_materials.map((material) => material.colour)).toEqual(
+      EIGHT_MATERIALS.map((material) => material.color),
+    );
+    expect(model.parts.map((part) => part.part_id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(model.parts.map((part) => part.material_index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(model.assembly_id).toBe(9);
+    expect(project.process_settings).toEqual({
+      initial_layer_height: "0.08",
+      initial_layer_print_height: "0.08",
+    });
+  });
+
   it("disambiguates duplicate material names by palette slot", () => {
-    const duplicate = MATERIALS.map((material, index) => ({
+    const duplicate = SIX_MATERIALS.map((material, index) => ({
       ...material,
       name: index === 0 || index === 1 ? "Bambu PLA Basic" : material.name,
     }));
