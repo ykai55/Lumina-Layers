@@ -87,21 +87,25 @@ async function main() {
   // Count the copied tree exactly once so the log is useful when the runtime
   // grows (Pyodide and FatCat dominate).
   const { readdir } = await import("node:fs/promises");
-  async function walk(dir) {
+  async function walk(dir, prefix = "") {
     let total = 0;
     let files = 0;
+    const paths = [];
     for (const entry of await readdir(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
-        const child = await walk(full);
+        const child = await walk(full, relative);
         total += child.bytes;
         files += child.files;
+        paths.push(...child.paths);
       } else {
         total += await fileSize(full);
         files += 1;
+        paths.push(relative);
       }
     }
-    return { bytes: total, files };
+    return { bytes: total, files, paths };
   }
   const tree = await walk(DEST);
   await writeFile(
@@ -112,6 +116,9 @@ async function main() {
         source: path.basename(SOURCE),
         syncedAt: new Date().toISOString(),
         files: tree.files,
+        // Relative to /wasm-local/. The service worker prefetches this list so
+        // the local export can run offline after one online load.
+        fileList: tree.paths.sort(),
         bytes: tree.bytes,
       },
       null,

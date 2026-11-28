@@ -19,6 +19,7 @@ import {
   type LocalWasmProgress,
 } from "../../wasmLocal/localExport";
 import { useLocalWasmUi } from "../../wasmLocal/uiStore";
+import { registerLocalServiceWorker } from "../../wasmLocal/localServiceWorker";
 
 interface LocalWasmExportDialogProps {
   open: boolean;
@@ -167,14 +168,7 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
       .then((manifest) => {
         const ready = manifest?.schema === "lumina-wasm-local-v1";
         if (active) setRuntimeReady(ready);
-        if (ready && "serviceWorker" in navigator) {
-          const version = manifest?.syncedAt || "v1";
-          navigator.serviceWorker
-            .register(`/sw.js?runtime=${encodeURIComponent(version)}`, { scope: "/" })
-            .catch(() => {
-              // Runtime caching is best-effort; the local path still works online.
-            });
-        }
+        if (ready) void registerLocalServiceWorker(manifest?.syncedAt || "v1");
       })
       .catch(() => { if (active) setRuntimeReady(false); });
     return () => { active = false; };

@@ -58,10 +58,28 @@ puzzle, large format, model surface, batch) are not exposed. The hybrid Settings
 tab and its printer picker are not mounted, so machine changes happen in the
 hybrid build, not this page.
 
-The service worker `/sw.js` caches only `/wasm-local/` runtime assets; it does
-not cache the app shell, user images, material archives or generated 3MF. The
-manifest is network-first and its `syncedAt` keys the runtime cache. Offline
-material files are ordinary static files, not SW-cached.
+The service worker `/sw.js` makes the build offline-capable after one
+successful online load. Its cache strategy:
+
+- **App shell**: navigations are network-first with a cached fallback, so the
+  next online load picks up a new deploy instead of being pinned to an old
+  shell. On install it caches `index.html`, the entry JS/CSS it references, and
+  the fonts those files use. Hashed `/assets/*` files are cache-first because a
+  content hash makes them immutable; `/fonts/*` is stale-while-revalidate.
+- **Offline materials**: install precaches `catalog.json` plus every
+  `material.json` / `stage_A_parameters.json` URL it lists. Requests are
+  network-first with a cached fallback, so updated archives are picked up
+  online and the last snapshot keeps working offline.
+- **Local runtime**: `/wasm-local/manifest.json` stays network-first with a
+  cached fallback, and its `syncedAt` value keys the runtime cache. The
+  generated manifest lists the runtime files, which install prefetches into
+  that cache; any other runtime file is cached on demand. A new runtime
+  snapshot therefore invalidates and replaces the previous runtime cache.
+
+The worker never intercepts `/api/*`, `/health`, `/convert*`, `/extractor*`,
+cross-origin requests, user images, `.lum` archives, or generated 3MF/ZIP
+downloads. Service worker registration and precaching are skipped in
+development (`import.meta.env.PROD`), so `pnpm dev` is unaffected.
 
 A pure-frontend build still needs a static HTTP host for `dist`; it no longer
 needs the Python conversion API. The current deployment at `18742` uses the
