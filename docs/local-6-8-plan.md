@@ -1,6 +1,10 @@
 # Local 6-color / 8-color generation: correctness-first implementation plan
 
-Status: research/design only. No production code was changed.
+Status: Phase 1 implemented on `ykai55/feat/local-6-color` (commits
+`569b21e` and `2f75952`). Six-color at five layers is validated end to end;
+eight-color remains planned. The sections below preserve the plan that led to
+the implementation, so some "current behavior" rows describe the pre-fix
+state.
 
 Scope: the `VITE_LOCAL_ONLY=1` browser path that builds a BambuStudio
 Production 3MF from a raster image and a material archive, using

@@ -59,8 +59,8 @@ vectorizer are still backend Python/native code.
 | Five-color query, matching and swatches | UI is local; calculation is backend `core/five_color_combination.py` | Needs port | Python/NumPy + LUT; Pyodide possible | None |
 | Material recipe, Stage A, color checker, extractor | Backend `/extractor` | Needs port | Python/OpenCV | None |
 | Material gamut and solver cache | Backend/Python | Needs port | Python; IndexedDB cache possible | None |
-| 4-color RYBW/CMYW/BW | Local supports only RYBW | Partial | Pyodide/JS | None |
-| 5/6/8-color | Backend catalog and geometry | Needs port | Python catalog + 3MF metadata; local worker is partly generic | None |
+| 4-color RYBW/CMYW/BW | Local supports 4-color RYBW; CMYW/BW are not wired | Partial | Pyodide/JS | None |
+| 5/6/8-color | 6-color at five layers is local; 8-color is still backend/planned | Partial | Pyodide + tracked runtime overrides | None |
 | LUT / predictive LUT / native material source | Backend | Needs port | Python | None |
 | Quantize colors, hue protection, precise matching, auto dynamic range | Local fixed or ignored | Local possible, not wired | Pyodide/JS | None |
 
@@ -164,6 +164,9 @@ optional enhancements, not prerequisites.
 
 6. **6/8-color correctness first**
    - Detailed plan: [`docs/local-6-8-plan.md`](local-6-8-plan.md).
+   - 6-color at five layers is implemented and validated on
+     `ykai55/feat/local-6-color` (production mapping, first-layer alignment and
+     sliced-filament validation). 8-color remains the next phase.
    - Remove the app-layer four-material hardcode.
    - Start with a limited layer range (for example 5–6 layers), then expand.
    - Validate FatCat metadata, external filaments, assembly parts and

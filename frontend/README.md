@@ -47,16 +47,22 @@ are gitignored. The offline material catalog is served from
 `/offline-materials/catalog.json`; `listGradientCardMaterials` uses it instead of
 the backend when LOCAL_ONLY is true.
 
-The local converter supports a single raster image, exactly four offline
-materials, one backing, 4-Color RYBW / 48 colours, 5–10 fixed colour layers at
-0.08 mm, 1.2 mm backing, standard 0.4 mm/px or high-fidelity 0.2 mm/px, and the
-persisted/default Bambu Lab machine profile. On mount it normalizes persisted
-hybrid settings to this subset and the material picker stops at four selections.
-It generates a Production 3MF entirely in the browser. Unsupported modes (6/8
-colours, dynamic layers, relief, outline, cloisonné, coating, loop, magnets,
-puzzle, large format, model surface, batch) are not exposed. The hybrid Settings
-tab and its printer picker are not mounted, so machine changes happen in the
-hybrid build, not this page.
+The local converter supports a single raster image, four or six offline
+materials, one backing, 4-Color RYBW for four materials or six-color palette
+metadata for six, 48 colours, 0.08 mm colour layers, 1.2 mm backing, standard
+0.4 mm/px or high-fidelity 0.2 mm/px, and the persisted/default Bambu Lab
+machine profile. Four materials keep the validated 5–10 layer range; six
+materials are validated at five layers. For six materials the exported process
+pins the first layer to 0.08 mm so bottom-only colour layers are not merged by
+BambuStudio. The picker accepts up to eight materials so 8-color gets a clear
+unsupported message; generation is enabled for four or six. On mount it
+normalizes persisted hybrid settings to this subset. It generates a Production
+3MF entirely in the browser. Unsupported modes (8-color, dynamic layers, relief,
+outline, cloisonné, coating, loop, magnets, puzzle, large format, model surface,
+batch) are not exposed. The hybrid Settings tab and its printer picker are not
+mounted, so machine changes happen in the hybrid build, not this page. The
+four-material process keeps its existing first layer; arbitrary four-color
+palettes with a bottom-only material are the next correctness fix.
 
 The service worker `/sw.js` makes the build offline-capable after one
 successful online load. Its cache strategy:
