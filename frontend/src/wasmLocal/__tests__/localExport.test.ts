@@ -203,7 +203,7 @@ describe("buildProductionRequest", () => {
     });
   });
 
-  it("keeps the 4-color baseline process unchanged", () => {
+  it("pins the first layer for four materials like six and eight", () => {
     const fourMaterials = MATERIALS.slice(0, 4);
     const fourMaterialInput = input({
       materialDirectories: fourMaterials.map((material) => `brand/${material.id}`),
@@ -219,7 +219,10 @@ describe("buildProductionRequest", () => {
       fourMaterialInput,
     );
 
-    expect((built.project as unknown as RequestProject).process_settings).toBeUndefined();
+    expect((built.project as unknown as RequestProject).process_settings).toEqual({
+      initial_layer_height: "0.08",
+      initial_layer_print_height: "0.08",
+    });
   });
 });
 

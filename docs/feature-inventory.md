@@ -43,7 +43,7 @@ vectorizer are still backend Python/native code.
 | Multiple images / batch | Backend batch; local runs one image | Local possible, not wired | JS queue + Pyodide/WASM | None |
 | Width, height, aspect, pixel density | Works in the local page | Local now | JS + Pyodide | None |
 | `.lum` project import/export | Browser parser exists in integration-app; frontend project API is backend | Local possible, not wired | JS zip/fflate + backend project storage | Local project storage |
-| Production 3MF export | Works for the narrow four-material local path | Local now (narrow) | Rust/WASM `neroued-3mf` + Pyodide FatCat + JS mesher | None |
+| Production 3MF export | Works for the local four-, six-, and eight-material paths | Local now | Rust/WASM `neroued-3mf` + Pyodide FatCat + JS mesher | None |
 | Custom 3MF template / project embed | Backend FatCat/3MF writer | Needs port | Python | None |
 | Slicer detection, open, GUI slicing | Backend/Electron and external applications | External only | BambuStudio / OrcaSlicer | External application |
 
@@ -60,7 +60,7 @@ vectorizer are still backend Python/native code.
 | Material recipe, Stage A, color checker, extractor | Backend `/extractor` | Needs port | Python/OpenCV | None |
 | Material gamut and solver cache | Backend/Python | Needs port | Python; IndexedDB cache possible | None |
 | 4-color RYBW/CMYW/BW | Local supports 4-color RYBW; CMYW/BW are not wired | Partial | Pyodide/JS | None |
-| 5/6/8-color | 4/6/8-color are local; 6- and 8-color at five layers are validated | Local now | Pyodide + tracked runtime overrides | None |
+| 5/6/8-color | 4/6/8-color are local; 6- and 8-color at five layers and the 0.08 mm first-layer alignment for every local palette are validated | Local now | Pyodide + tracked runtime overrides | None |
 | LUT / predictive LUT / native material source | Backend | Needs port | Python | None |
 | Quantize colors, hue protection, precise matching, auto dynamic range | Local fixed or ignored | Local possible, not wired | Pyodide/JS | None |
 
@@ -96,7 +96,7 @@ vectorizer are still backend Python/native code.
 
 | Feature | Current state | Local-only? | Runtime | Cloud/external dependency |
 |---|---|---|---|---|
-| Bambu Production 3MF | Works for four materials in the local page | Local now | Rust/WASM + Pyodide | None |
+| Bambu Production 3MF | Works for four, six, and eight materials in the local page | Local now | Rust/WASM + Pyodide | None |
 | Orca / other slicer targets | Backend/FatCat | Needs port | Python/FatCat | None |
 | Printer, nozzle and build-plate selection | Backend `/api/system`; local page has no picker | Local possible, not wired | Static machine_registry data can be bundled | None |
 | Batch / multiple images | Backend | Local possible, not wired | Sequential JS queue + workers | None |
@@ -170,7 +170,10 @@ optional enhancements, not prerequisites.
      layers. Eight filaments need two AMS units or manual spool changes; A1
      mini has only one four-slot AMS, so generation and slicing work but the
      hardware cannot supply all eight slots automatically.
-   - Remove the app-layer four-material hardcode.
+   - All local palettes pin the first layer to 0.08 mm. A non-baseline
+     four-color palette with a material that appears only in the bottom colour
+     layer slices all four filaments with positive usage.
+   - The app-layer four-material hardcode is removed.
    - Start with a limited layer range (for example 5–6 layers), then expand.
    - Validate FatCat metadata, external filaments, assembly parts and
      BambuStudio parsing.

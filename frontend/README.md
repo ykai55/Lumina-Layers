@@ -53,10 +53,11 @@ for those counts, 48 colours, 0.08 mm colour layers, 1.2 mm backing, standard
 0.4 mm/px or high-fidelity 0.2 mm/px, and the persisted/default Bambu Lab
 machine profile. Four materials keep the validated 5–10 layer range; six and
 eight materials are validated at five layers, and six or more layers are
-rejected with a layer-cap message. For more than four materials the exported
-process pins the first layer to 0.08 mm so bottom-only colour layers are not
-merged by BambuStudio. The picker accepts up to eight materials; generation is
-enabled for four, six, or eight, while five or seven materials stay rejected.
+rejected with a layer-cap message. Every local palette pins the first layer to
+0.08 mm so a material that appears only in the bottom colour layer is not
+merged into the layer above by BambuStudio. The picker accepts up to eight
+materials; generation is enabled for four, six, or eight, while five or seven
+materials stay rejected.
 On mount it normalizes persisted hybrid settings to this subset. It generates a
 Production 3MF entirely in the browser. Unsupported modes (dynamic layers,
 relief, outline, cloisonné, coating, loop, magnets, puzzle, large format, model
@@ -68,9 +69,7 @@ Generation and CLI slicing are still validated; the physical slot count is a
 printer limitation, not a file-format one.
 
 The hybrid Settings tab and its printer picker are not mounted, so machine
-changes happen in the hybrid build, not this page. The four-material process
-keeps its existing first layer; arbitrary four-color palettes with a bottom-only
-material are the next correctness fix.
+changes happen in the hybrid build, not this page.
 
 The service worker `/sw.js` makes the build offline-capable after one
 successful online load. Its cache strategy:

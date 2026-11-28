@@ -509,14 +509,12 @@ export function buildProductionRequest(facts: ProductionFacts, input: LocalWasmI
   // The color band is five 0.08 mm layers. A palette can use a material only
   // in the bottom-most color layer; the profile's 0.2 mm first layer would
   // merge that layer into the one above it and BambuStudio drops the material
-  // from the toolpath. Pin the first layer to the color layer height for
-  // multi-material palettes. The 4-color baseline keeps its existing process.
-  const processSettings = facts.materials.length > 4
-    ? {
-        initial_layer_height: String(input.layerHeightMm),
-        initial_layer_print_height: String(input.layerHeightMm),
-      }
-    : null;
+  // from the toolpath. Pin the first layer to the color layer height for every
+  // local palette, including the four-color baseline.
+  const processSettings = {
+    initial_layer_height: String(input.layerHeightMm),
+    initial_layer_print_height: String(input.layerHeightMm),
+  };
   const project = {
     project_source: "fatcat_native",
     slicer_id: "BambuStudio",
@@ -534,7 +532,7 @@ export function buildProductionRequest(facts: ProductionFacts, input: LocalWasmI
     })),
     enable_prime_tower: "0",
     layer_height: String(input.layerHeightMm),
-    ...(processSettings ? { process_settings: processSettings } : {}),
+    process_settings: processSettings,
   };
   const parts = facts.objects.map((object) => ({
     part_id: object.part_id,

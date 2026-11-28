@@ -3,10 +3,12 @@
 Status: Phase 1 and the 8-color part of Phase 3 are implemented. Six-color at
 five layers landed on `ykai55/feat/local-6-color` (commits `569b21e` and
 `2f75952`); eight-color at five layers landed on `ykai55/feat/local-8-color`.
-Both are validated end to end. Six-color 6–7 layers, eight-color 6 layers and
-the larger catalog extensions remain planned. The sections below preserve the
-plan that led to the implementation, so some "current behavior" rows describe
-the pre-fix state.
+Both are validated end to end. Four-color first-layer alignment is validated
+too: every local palette now pins the first layer to 0.08 mm, so a non-baseline
+four-color palette with a bottom-only material keeps all four tools. Six-color
+6–7 layers, eight-color 6 layers and the larger catalog extensions remain
+planned. The sections below preserve the plan that led to the implementation, so
+some "current behavior" rows describe the pre-fix state.
 
 Scope: the `VITE_LOCAL_ONLY=1` browser path that builds a BambuStudio
 Production 3MF from a raster image and a material archive, using
@@ -396,9 +398,12 @@ mapping logic untested.
     `max_z = 1.6`, backing range layer height 0.2;
   - watertight, winding consistent, total volume 4,608 mm^3 for a full
     48x60 rectangle at 1.6 mm.
-- 4-color baseline with all four materials used is unchanged. The 4-color
-  case with an unused material intentionally changes: it now keeps four
-  filament slots instead of compacting to the used meshes.
+- 4-color baseline still slices all four filaments with positive `main_used_g`.
+  Every local palette now pins the first layer to the 0.08 mm colour-layer
+  height, so an arbitrary four-color palette whose material appears only in the
+  bottom colour layer also keeps that material's toolpath. The 4-color case with
+  an unused material intentionally keeps four filament slots instead of
+  compacting to the used meshes.
 - 8-color at five layers is accepted; 8x6 is rejected with the layer-cap
   message.
 - Metadata completeness: either the wrapper-owned pieces (`plate_1.json`,
