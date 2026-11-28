@@ -55,6 +55,7 @@ import {
   workstationInputClass,
 } from "./panelPrimitives";
 import { LOCAL_ONLY } from "../../wasmLocal/localMode";
+import { LOCAL_MAX_SELECTABLE_MATERIALS } from "../../wasmLocal/localCapabilities";
 
 interface MaterialPickerDialogProps {
   open: boolean;
@@ -416,7 +417,7 @@ export default function MaterialPickerDialog({
       LOCAL_ONLY &&
       !isAlreadySelected &&
       !replacesSelectedInGroup &&
-      staged.length >= 4
+      staged.length >= LOCAL_MAX_SELECTABLE_MATERIALS
     ) {
       setSelectionError("local_only_material_limit");
       return;

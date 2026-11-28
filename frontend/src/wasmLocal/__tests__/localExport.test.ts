@@ -1,0 +1,172 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildProductionRequest,
+  localProductionFallbackError,
+  type LocalWasmInput,
+  type ProductionFacts,
+} from "../localExport";
+
+const MATERIALS = [
+  { id: 0, name: "Bambu PLA Basic 白色", color: "#FFFFFF" },
+  { id: 1, name: "Bambu PLA Basic 红色", color: "#FE3D36" },
+  { id: 2, name: "Bambu PLA Basic 黄色", color: "#F4EE2A" },
+  { id: 3, name: "Bambu PLA Basic 蓝色", color: "#2349B1" },
+  { id: 4, name: "Bambu PLA Basic 绿色", color: "#0FAB5A" },
+  { id: 5, name: "Bambu PLA Basic 黑色", color: "#413F3F" },
+];
+
+function productionObject(partId: number, materialIndex: number) {
+  return {
+    part_id: partId,
+    material_index: materialIndex,
+    name: MATERIALS[materialIndex].name,
+    color: MATERIALS[materialIndex].color,
+    bbox_min: [0, 0, 0] as [number, number, number],
+    bbox_max: [48, 60, 1.6] as [number, number, number],
+    center: [24, 30, 0.8] as [number, number, number],
+    vertex_count: 100 * partId,
+    triangle_count: 200 * partId,
+    volume: 1000 + partId,
+  };
+}
+
+function facts(overrides: Partial<ProductionFacts> = {}): ProductionFacts {
+  return {
+    assembly_id: 6,
+    source_file: "art-production.3mf",
+    materials: MATERIALS.map((material) => ({ ...material })),
+    // Palette slot 1 (red) has no triangles; the other five are used.
+    objects: [
+      productionObject(1, 0),
+      productionObject(2, 2),
+      productionObject(3, 3),
+      productionObject(4, 4),
+      productionObject(5, 5),
+    ],
+    total_vertices: 1500,
+    total_triangles: 3000,
+    total_volume: 5015,
+    bbox_min: [0, 0, 0],
+    bbox_max: [48, 60, 1.6],
+    layer_ranges: {
+      model_index: 1,
+      ranges: [{
+        min_z: 0.4,
+        max_z: 1.6,
+        use_default_extruder: true,
+        layer_height_mm: 0.2,
+      }],
+    },
+    ...overrides,
+  };
+}
+
+function input(overrides: Partial<LocalWasmInput> = {}): LocalWasmInput {
+  return {
+    title: "art",
+    image: new File([new Uint8Array([1])], "art.png", { type: "image/png" }),
+    materialsBytes: new Uint8Array(),
+    materialsFilename: "lumina_materials_6.zip",
+    materialTypes: ["PLA", "PLA", "PETG", "ABS", "ASA", "TPU"],
+    materialDirectories: MATERIALS.map((material) => `brand/${material.id}`),
+    backingIndex: 0,
+    targetWidthMm: 48,
+    targetHeightMm: 60,
+    meshWidth: 120,
+    meshHeight: 150,
+    pixelScaleMm: 0.4,
+    layerHeightMm: 0.08,
+    colorLayers: 5,
+    backingLayers: 15,
+    colorMode: "6-Color (CMYWGK 1296)",
+    machineUid: "bambu-lab:x2d",
+    nozzleUid: "nozzle:0.4mm",
+    buildPlateUid: "plate:textured-pei",
+    ...overrides,
+  };
+}
+
+interface RequestProject {
+  source_materials: Array<{ name: string; material_type: string; colour: string }>;
+}
+
+interface RequestModel {
+  assembly_id: number;
+  face_count: number;
+  part_face_counts: Record<string, number>;
+  parts: Array<{
+    part_id: number;
+    material_index: number;
+    source_object_id: number;
+  }>;
+}
+
+function request(factsValue: ProductionFacts) {
+  const built = buildProductionRequest(factsValue, input());
+  return {
+    project: built.project as unknown as RequestProject,
+    model: built.model as unknown as RequestModel,
+  };
+}
+
+describe("buildProductionRequest", () => {
+  it("keeps every selected material even when one has no geometry", () => {
+    const { project, model } = request(facts());
+
+    expect(project.source_materials).toHaveLength(6);
+    expect(project.source_materials.map((material) => material.colour)).toEqual(
+      MATERIALS.map((material) => material.color),
+    );
+    expect(project.source_materials.map((material) => material.material_type)).toEqual([
+      "PLA Basic",
+      "PLA Basic",
+      "PETG Basic",
+      "ABS",
+      "ASA",
+      "TPU",
+    ]);
+
+    expect(model.parts).toHaveLength(5);
+    expect(model.parts.map((part) => part.part_id)).toEqual([1, 2, 3, 4, 5]);
+    expect(model.parts.map((part) => part.source_object_id)).toEqual([1, 2, 3, 4, 5]);
+    // Palette slots survive the compact part ids: red (slot 1) is absent.
+    expect(model.parts.map((part) => part.material_index)).toEqual([0, 2, 3, 4, 5]);
+    expect(model.assembly_id).toBe(6);
+    expect(model.face_count).toBe(3000);
+    expect(Object.keys(model.part_face_counts)).toEqual(["1", "2", "3", "4", "5"]);
+  });
+
+  it("disambiguates duplicate material names by palette slot", () => {
+    const duplicate = MATERIALS.map((material, index) => ({
+      ...material,
+      name: index === 0 || index === 1 ? "Bambu PLA Basic" : material.name,
+    }));
+    const { project } = request(facts({ materials: duplicate }));
+    const names = project.source_materials.map((material) => material.name);
+
+    expect(new Set(names).size).toBe(names.length);
+    expect(names[0]).toBe("Bambu PLA Basic (slot 1)");
+    expect(names[1]).toBe("Bambu PLA Basic (slot 2)");
+  });
+
+  it("rejects facts without the selected material palette", () => {
+    expect(() => buildProductionRequest(facts({ materials: [] }), input())).toThrow(
+      /material palette/,
+    );
+  });
+});
+
+describe("localProductionFallbackError", () => {
+  it("fails closed for 6 and 8 materials without Production metadata", () => {
+    expect(localProductionFallbackError(6, false)).toMatch(/6-color/);
+    expect(localProductionFallbackError(8, false)).toMatch(/8-color/);
+    expect(localProductionFallbackError(6, true)).toBeNull();
+    expect(localProductionFallbackError(8, true)).toBeNull();
+  });
+
+  it("keeps the warned core fallback for the 4-color baseline", () => {
+    expect(localProductionFallbackError(4, false)).toBeNull();
+    expect(localProductionFallbackError(4, true)).toBeNull();
+  });
+});

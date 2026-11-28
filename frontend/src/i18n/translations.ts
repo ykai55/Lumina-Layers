@@ -6936,8 +6936,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Open browser-local 3MF generation",
   },
   local_wasm_intro: {
-    zh: "在浏览器内运行 FatCat + neroued，用当前项目的图片与耗材生成可切片的四材料 3MF。图片、标签和网格不会上传到转换后端。",
-    en: "Runs FatCat + neroued in the browser and turns the current image and materials into a slicer-ready four-material 3MF. The image, labels and mesh are not uploaded to the conversion backend.",
+    zh: "在浏览器内运行 FatCat + neroued，用当前项目的图片与耗材生成可切片的 4 色或 6 色 3MF。图片、标签和网格不会上传到转换后端。",
+    en: "Runs FatCat + neroued in the browser and turns the current image and materials into a slicer-ready 4- or 6-color 3MF. The image, labels and mesh are not uploaded to the conversion backend.",
   },
   local_wasm_close: {
     zh: "关闭",
@@ -7108,20 +7108,28 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "The local path supports the material-archive source only.",
   },
   local_wasm_issue_materials: {
-    zh: "本地路径需要恰好 4 个耗材。",
-    en: "The local path needs exactly four materials.",
+    zh: "本地路径需要 4 或 6 种耗材。",
+    en: "The local path needs 4 or 6 materials.",
   },
-  local_wasm_issue_color: {
-    zh: "本地路径只支持 4-Color (RYBW)。",
-    en: "The local path supports 4-Color (RYBW) only.",
+  local_wasm_issue_materials_8: {
+    zh: "本地路径暂不支持 8 色生成，请先选择 4 或 6 种耗材。",
+    en: "8-color local generation is not supported yet; select 4 or 6 materials.",
   },
   local_wasm_issue_quantize: {
-    zh: "本地路径只支持 48 色量化。",
-    en: "The local path supports 48-colour quantization only.",
+    zh: "本地路径当前只支持 48 色量化。",
+    en: "The local path currently supports 48-colour quantization only.",
   },
   local_wasm_issue_layers: {
-    zh: "本地路径支持固定 5–10 个色层，暂不支持动态层数。",
-    en: "The local path supports a fixed 5–10 colour layers; dynamic layer count is not supported yet.",
+    zh: "本地路径只支持固定色层数，暂不支持动态层数。",
+    en: "The local path supports a fixed colour-layer count; dynamic layer count is not supported.",
+  },
+  local_wasm_issue_layer_cap: {
+    zh: "当前耗材数量下，本地目录不支持这么多色层（详情为耗材数×色层数）。",
+    en: "The local catalog does not support this many colour layers for the selected material count (detail is materials×layers).",
+  },
+  local_wasm_issue_production_required: {
+    zh: "多色生成本地 Production 元数据失败，未保留核心 3MF；请重试或改用 4 色。",
+    en: "Production metadata failed for this material count, so no core 3MF was kept; retry or fall back to four materials.",
   },
   local_wasm_issue_layer_height: {
     zh: "本地路径固定为 0.08 mm 层高。",
@@ -7184,8 +7192,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "The local path does not reproduce local colour edits, replacement regions or custom recipes; clear them first.",
   },
   local_wasm_issue_backing_missing: {
-    zh: "所选背板材料不在当前 4 个耗材中。",
-    en: "The selected backing material is not one of the current four materials.",
+    zh: "所选背板材料不在当前选中的耗材中。",
+    en: "The selected backing material is not one of the selected materials.",
   },
   local_wasm_issue_size: {
     zh: "请先设置有效的成品尺寸。",
@@ -12860,8 +12868,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Quantized colors are fixed at 48 (the local path supports only this value)",
   },
   local_only_color_mode_fixed: {
-    zh: "本地路径仅支持四色 RYBW，色彩模式不可更改。",
-    en: "The local path supports only 4-color RYBW; the color mode cannot be changed.",
+    zh: "本地路径支持 4 色和 6 色生成，色彩模式随所选耗材数量变化；暂不支持 8 色。",
+    en: "The local path supports 4- and 6-color generation; the color mode follows the selected material count. 8-color is not supported yet.",
   },
   local_only_no_materials: {
     zh: "未找到离线耗材档案。请确认 /offline-materials/ 已随应用一起部署。",
@@ -12872,16 +12880,20 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "No offline material profiles match.",
   },
   local_only_material_limit: {
-    zh: "本地生成只支持 4 种耗材；请先取消一个再选择。",
-    en: "Local generation supports four materials only; deselect one before adding another.",
+    zh: "本地生成最多接受 8 种耗材；请选择 4 或 6 种后生成。",
+    en: "Local generation accepts up to 8 materials; select 4 or 6 to generate.",
   },
-  local_only_need_four_materials: {
-    zh: "本地生成需要恰好 4 种耗材。",
-    en: "Local generation needs exactly four materials.",
+  local_only_need_materials: {
+    zh: "本地生成需要 4 或 6 种耗材。",
+    en: "Local generation needs 4 or 6 materials.",
+  },
+  local_only_eight_color_unsupported: {
+    zh: "本地路径暂不支持 8 色生成。",
+    en: "8-color local generation is not supported yet.",
   },
   local_only_action_hint: {
-    zh: "上传图片并选择 4 种耗材后，在本机生成可切片的 3MF。",
-    en: "Upload an image and select four materials to build a slicer-ready 3MF on this device.",
+    zh: "上传图片并选择 4 或 6 种耗材后，在本机生成可切片的 3MF。",
+    en: "Upload an image and select 4 or 6 materials to build a slicer-ready 3MF on this device.",
   },
   local_only_action_note: {
     zh: "生成过程不会上传图片、网格或耗材文件。",

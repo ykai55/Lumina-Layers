@@ -15,6 +15,10 @@ import {
 import { LOCAL_ONLY } from "../../wasmLocal/localMode";
 import { localConverterStatePatch } from "../../wasmLocal/localState";
 import {
+  localColorModeForMaterialCount,
+  localMaxColorLayers,
+} from "../../wasmLocal/localCapabilities";
+import {
   ColorMode,
   ModelingMode,
   StructureMode,
@@ -1048,6 +1052,24 @@ export default function BasicSettings() {
   // Fixed layers need the advanced unlock; dynamic sliders always allow 30.
   // 固定层数需要高级解锁，动态层数滑块始终允许最高 30 层。
   const materialLayerMax = materialLayerCountLimit(materialLayersUnlocked);
+  const selectedMaterialCount = selectedMaterialDirNames.length;
+  const localLayerMax = localMaxColorLayers(selectedMaterialCount) ?? materialLayerMax;
+  const localColorMode = localColorModeForMaterialCount(selectedMaterialCount);
+
+  // The material dialog is the authoritative gate; this keeps the persisted
+  // slider value inside the validated catalog envelope when the palette
+  // changes (for example 8 layers with 4 materials, then a sixth material).
+  useEffect(() => {
+    if (!LOCAL_ONLY) return;
+    const maxLayers = localMaxColorLayers(selectedMaterialCount);
+    if (maxLayers == null) return;
+    if (materialLayerCount > maxLayers) {
+      setMaterialLayerCount(maxLayers);
+    } else if (materialLayerCount < 5) {
+      setMaterialLayerCount(5);
+    }
+  }, [materialLayerCount, selectedMaterialCount, setMaterialLayerCount]);
+
 
   const materialSummary = useMemo(() => {
     if (selectedMaterialDirNames.length === 0) {
@@ -1517,7 +1539,7 @@ export default function BasicSettings() {
                     wikiPath={WIKI_DOCS.materialArchiveSource}
                     value={materialLayerCount}
                     min={5}
-                    max={materialLayerMax}
+                    max={LOCAL_ONLY ? localLayerMax : materialLayerMax}
                     step={1}
                     onChange={(v) => setMaterialLayerCount(Math.round(v))}
                   />
@@ -1545,8 +1567,22 @@ export default function BasicSettings() {
                 <p className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
                   <span>{t("basic_color_mode_label")}</span>
                   <span className="inline-flex items-center gap-1.5">
-                    <ColorModeDots mode={ColorMode.FOUR_COLOR_RYBW} />
-                    <span>{t("basic_lut_color_mode_4color_rybw")}</span>
+                    {localColorMode ? (
+                      <>
+                        <ColorModeDots mode={localColorMode} />
+                        <span>
+                          {localColorMode === ColorMode.FOUR_COLOR_RYBW
+                            ? t("basic_lut_color_mode_4color_rybw")
+                            : t("basic_lut_color_mode_6color_cmywgk")}
+                        </span>
+                      </>
+                    ) : (
+                      <span>
+                        {t(selectedMaterialCount === 8
+                          ? "local_only_eight_color_unsupported"
+                          : "local_only_need_materials")}
+                      </span>
+                    )}
                   </span>
                 </p>
                 <p className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">

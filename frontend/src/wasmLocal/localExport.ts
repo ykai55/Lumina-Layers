@@ -32,6 +32,7 @@ export interface LocalWasmInput {
   layerHeightMm: number;
   colorLayers: number;
   backingLayers: number;
+  colorMode: string;
   machineUid: string;
   nozzleUid: string;
   buildPlateUid: string;
@@ -163,9 +164,16 @@ interface ProductionObject {
   volume: number;
 }
 
-interface ProductionFacts {
+export interface ProductionMaterial {
+  id: number;
+  name: string;
+  color: string;
+}
+
+export interface ProductionFacts {
   assembly_id: number;
   source_file: string;
+  materials: ProductionMaterial[];
   objects: ProductionObject[];
   total_vertices: number;
   total_triangles: number;
@@ -296,8 +304,29 @@ function fail(run: ActiveRun, error: unknown): void {
   run.reject(error instanceof Error ? error : new Error(String(error)));
 }
 
+/**
+ * Four colors may still fall back to a core 3MF with a warning. A multi-color
+ * file without Production metadata has no filament slot mapping, so 6+
+ * materials fail closed instead of shipping an unvalidated file.
+ */
+export function localProductionFallbackError(
+  materialCount: number,
+  production: boolean,
+): string | null {
+  if (production || materialCount <= 4) return null;
+  return `${materialCount}-color generation requires Production metadata; the core 3MF fallback is disabled.`;
+}
+
 function succeed(run: ActiveRun, message: MeshResultMessage, sha256: string): void {
   if (run.settled) return;
+  const fallbackError = localProductionFallbackError(
+    run.input.materialDirectories.length,
+    message.stats.production,
+  );
+  if (fallbackError) {
+    fail(run, new Error(fallbackError));
+    return;
+  }
   run.settled = true;
   clearTimeout(run.timeout);
   active = null;
@@ -452,11 +481,31 @@ function fatcatMaterialType(raw: string | undefined): string {
   return value;
 }
 
-function buildProductionRequest(facts: ProductionFacts, input: LocalWasmInput): {
+/**
+ * FatCat writes one filament_settings_id per source material, so duplicate
+ * display names would produce duplicate slot identities. Keep the palette
+ * order and make every duplicate unambiguous with its 1-based slot.
+ */
+function uniqueSourceMaterialNames(materials: ProductionMaterial[]): string[] {
+  const counts = new Map<string, number>();
+  for (const material of materials) {
+    counts.set(material.name, (counts.get(material.name) ?? 0) + 1);
+  }
+  return materials.map((material, index) =>
+    (counts.get(material.name) ?? 0) > 1
+      ? `${material.name} (slot ${index + 1})`
+      : material.name);
+}
+
+export function buildProductionRequest(facts: ProductionFacts, input: LocalWasmInput): {
   project: Record<string, unknown>;
   model: Record<string, unknown>;
   layer_ranges: ProductionFacts["layer_ranges"];
 } {
+  if (!Array.isArray(facts.materials) || facts.materials.length === 0) {
+    throw new Error("Production facts did not include the selected material palette");
+  }
+  const sourceNames = uniqueSourceMaterialNames(facts.materials);
   const project = {
     project_source: "fatcat_native",
     slicer_id: "BambuStudio",
@@ -464,10 +513,13 @@ function buildProductionRequest(facts: ProductionFacts, input: LocalWasmInput): 
     machine_uid: input.machineUid,
     nozzle_uid: input.nozzleUid,
     build_plate_uid: input.buildPlateUid,
-    source_materials: facts.objects.map((object) => ({
-      name: object.name,
-      material_type: fatcatMaterialType(input.materialTypes[object.material_index]),
-      colour: object.color,
+    // The full selected palette, not only the meshes that produced geometry:
+    // an unused material still owns a filament slot and every material_index
+    // in `parts` refers to this array.
+    source_materials: facts.materials.map((material, index) => ({
+      name: sourceNames[index],
+      material_type: fatcatMaterialType(input.materialTypes[material.id]),
+      colour: material.color,
     })),
     enable_prime_tower: "0",
     layer_height: String(input.layerHeightMm),
@@ -532,7 +584,7 @@ function onPipelineMessage(event: MessageEvent): void {
     run.pipeline = payload;
     run.pipelineMs = payload.stage?.worker_total_ms ?? round(now() - run.startedAt);
     const compatReason = !payload.meshRecipes || payload.meshRecipes.length === 0
-      ? "Project catalog did not provide 5-layer recipes"
+      ? `Project catalog did not provide ${run.input.colorLayers}-layer recipes`
       : payload.catalog.source !== "project"
         ? "Project catalog is unavailable"
         : null;
@@ -544,7 +596,15 @@ function onPipelineMessage(event: MessageEvent): void {
       const materials = meshMaterials(payload);
       // Build the preview before the labels buffer is transferred to the mesh worker.
       run.preview = buildMaterialPreview(payload, run.input.colorLayers);
-      sendProgress(run, "mesh: building 4-material layers…", "mesh");
+      const backingMaterial = payload.backingMaterial ?? run.input.backingIndex;
+      if (backingMaterial == null) {
+        throw new Error("Project catalog did not provide a backing material index");
+      }
+      sendProgress(
+        run,
+        `mesh: building ${run.input.materialDirectories.length}-material layers…`,
+        "mesh",
+      );
       meshWorker?.postMessage(
         {
           type: "mesh",
@@ -558,7 +618,7 @@ function onPipelineMessage(event: MessageEvent): void {
           materials,
           colorLayers: run.input.colorLayers,
           backingLayers: run.input.backingLayers,
-          backingMaterial: payload.backingMaterial ?? 3,
+          backingMaterial,
           pixelScaleMm: run.input.pixelScaleMm,
           layerHeightMm: run.input.layerHeightMm,
           writerMode: "auto",
@@ -604,7 +664,13 @@ function onPipelineMessage(event: MessageEvent): void {
   if (type === "fatcat-error") {
     run.fatcatError = String(message.error || "FatCat metadata failed");
     run.warnings.push(`Production metadata failed: ${run.fatcatError}`);
-    sendProgress(run, "metadata: FatCat failed; writing core 3MF fallback…", "metadata");
+    sendProgress(
+      run,
+      run.input.materialDirectories.length > 4
+        ? "metadata: FatCat failed; multi-color generation will stop…"
+        : "metadata: FatCat failed; writing core 3MF fallback…",
+      "metadata",
+    );
     meshWorker?.postMessage({ type: "production-skip", runId: run.runId, error: run.fatcatError });
   }
 }
@@ -626,10 +692,17 @@ function onMeshMessage(event: MessageEvent): void {
   if (type === "production-request") {
     const facts = message.facts as ProductionFacts;
     sendProgress(run, "metadata: composing BambuStudio Production data…", "metadata");
+    let request: ReturnType<typeof buildProductionRequest>;
+    try {
+      request = buildProductionRequest(facts, run.input);
+    } catch (error) {
+      fail(run, error);
+      return;
+    }
     pipelineWorker?.postMessage({
       type: "fatcat",
       runId: run.runId,
-      request: buildProductionRequest(facts, run.input),
+      request,
       facts,
     });
     return;
@@ -782,18 +855,18 @@ export function generateLocalProduction3mf(
               minLayerCount: input.colorLayers,
               maxLayerCount: input.colorLayers,
               colorLayers: input.colorLayers,
-              colorMode: "4-Color (RYBW)",
+              colorMode: input.colorMode,
               layerHeightMm: input.layerHeightMm,
             },
             project: {
               name: input.title,
-              colorMode: "4-Color (RYBW)",
+              colorMode: input.colorMode,
               settings: {
                 quantizeColors: 48,
                 minLayerCount: input.colorLayers,
                 maxLayerCount: input.colorLayers,
                 colorLayers: input.colorLayers,
-                colorMode: "4-Color (RYBW)",
+                colorMode: input.colorMode,
                 layerHeightMm: input.layerHeightMm,
                 selectedMaterialDirectories: input.materialDirectories,
               },

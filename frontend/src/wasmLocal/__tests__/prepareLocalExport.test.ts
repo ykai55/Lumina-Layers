@@ -5,7 +5,24 @@ import type { ConverterState } from "../../stores/converter/types";
 import type { SettingsState } from "../../stores/settingsStore";
 import { inspectLocalWasm } from "../prepareLocalExport";
 
-const MATERIALS = ["brand/dark", "brand/yellow", "brand/red", "brand/white"];
+const MATERIALS = [
+  "brand/dark",
+  "brand/yellow",
+  "brand/red",
+  "brand/white",
+  "brand/blue",
+  "brand/green",
+  "brand/black",
+  "brand/cyan",
+];
+
+function sixMaterials(): string[] {
+  return MATERIALS.slice(0, 6);
+}
+
+function eightMaterials(): string[] {
+  return MATERIALS.slice(0, 8);
+}
 
 function state(overrides: Partial<Record<string, unknown>> = {}): ConverterState {
   return {
@@ -21,7 +38,7 @@ function state(overrides: Partial<Record<string, unknown>> = {}): ConverterState
     materialDynamicLayerCountEnabled: false,
     materialLayerHeightMm: 0.08,
     quantize_colors: 48,
-    selectedMaterialDirNames: [...MATERIALS],
+    selectedMaterialDirNames: MATERIALS.slice(0, 4),
     materialBackingMaterialDirName: "brand/white",
     projectMaterialArchiveFile: null,
     projectLutFile: null,
@@ -65,9 +82,63 @@ describe("inspectLocalWasm", () => {
     expect(plan.issues).toEqual([]);
     expect(plan.meshWidth).toBe(120);
     expect(plan.meshHeight).toBe(150);
+    expect(plan.materialCount).toBe(4);
+    expect(plan.colorMode).toBe(ColorMode.FOUR_COLOR_RYBW);
+    expect(plan.maxColorLayers).toBe(10);
     expect(plan.machineUid).toBe("bambu-lab:x2d");
     expect(plan.nozzleUid).toBe("nozzle:0.4mm");
     expect(plan.buildPlateUid).toBe("plate:textured-pei");
+  });
+
+  it("accepts six materials at five layers and derives the six-color mode", () => {
+    const plan = inspectLocalWasm(
+      state({ selectedMaterialDirNames: sixMaterials(), materialLayerCount: 5 }),
+      settings(),
+    );
+    expect(plan.available).toBe(true);
+    expect(plan.issues).toEqual([]);
+    expect(plan.materialCount).toBe(6);
+    expect(plan.colorMode).toBe(ColorMode.SIX_COLOR);
+    expect(plan.maxColorLayers).toBe(5);
+    expect(plan.colorLayers).toBe(5);
+  });
+
+  it("rejects six materials above the validated five-layer cap", () => {
+    const plan = inspectLocalWasm(
+      state({ selectedMaterialDirNames: sixMaterials(), materialLayerCount: 6 }),
+      settings(),
+    );
+    expect(plan.available).toBe(false);
+    expect(plan.issues).toContainEqual({
+      key: "local_wasm_issue_layer_cap",
+      detail: "6x6",
+    });
+  });
+
+  it("rejects eight materials with the 8-color capability message", () => {
+    const plan = inspectLocalWasm(
+      state({ selectedMaterialDirNames: eightMaterials(), materialLayerCount: 5 }),
+      settings(),
+    );
+    expect(plan.available).toBe(false);
+    expect(plan.colorMode).toBeNull();
+    expect(plan.issues).toContainEqual({
+      key: "local_wasm_issue_materials_8",
+      detail: "8",
+    });
+  });
+
+  it.each([5, 7])("rejects %i materials with an actionable material-count issue", (count) => {
+    const plan = inspectLocalWasm(
+      state({ selectedMaterialDirNames: MATERIALS.slice(0, count), materialLayerCount: 5 }),
+      settings(),
+    );
+    expect(plan.available).toBe(false);
+    expect(plan.colorMode).toBeNull();
+    expect(plan.issues).toContainEqual({
+      key: "local_wasm_issue_materials",
+      detail: String(count),
+    });
   });
 
   it("normalises the legacy printer id without the lab segment", () => {

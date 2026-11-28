@@ -48,6 +48,14 @@ const DIRECTORIES = [
   ["integration-app/offline-runtime/vendor/pyodide/v0.28.0", "offline-runtime/vendor/pyodide/v0.28.0"],
 ];
 
+// Tracked app-side patches for the kernel runtime. They are the source of
+// truth for the local 6-color changes and overlay the kernel copies after the
+// seed files are copied.
+const OVERRIDES = [
+  ["src/wasmLocal/runtime-overrides/mesh-worker.js", "mesh-worker.js"],
+  ["src/wasmLocal/runtime-overrides/pipeline-worker.js", "pipeline-worker.js"],
+];
+
 async function fileSize(file) {
   try {
     return (await stat(file)).size;
@@ -82,6 +90,15 @@ async function main() {
     const from = path.join(SOURCE, source);
     const to = path.join(DEST, target);
     await cp(from, to, { recursive: true });
+  }
+  for (const [source, target] of OVERRIDES) {
+    const from = path.join(FRONTEND, source);
+    const to = path.join(DEST, target);
+    const size = await fileSize(from);
+    if (!size) throw new Error(`missing runtime override: ${from}`);
+    await cp(from, to);
+    bytes += size;
+    count += 1;
   }
 
   // Count the copied tree exactly once so the log is useful when the runtime

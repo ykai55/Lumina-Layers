@@ -5,17 +5,22 @@
  */
 
 import { unzipSync, zipSync } from "fflate";
-import { ColorMode, StructureMode } from "../api/types";
+import { StructureMode } from "../api/types";
+import type { ColorMode } from "../api/types";
 import { listGradientCardMaterials } from "../api/extractor";
 import type { SettingsState } from "../stores/settingsStore";
 import type { ConverterState } from "../stores/converter/types";
 import { boundProjectResources, resolveConverterSettings } from "../stores/converter/project";
 import { localWasmMeshSize, type LocalWasmInput } from "./localExport";
+import {
+  localColorModeForMaterialCount,
+  localMaxColorLayers,
+  localSupportsMaterialCount,
+} from "./localCapabilities";
 
 const SUPPORTED_LAYER_HEIGHT_MM = 0.08;
 const SUPPORTED_BACKING_LAYERS = 15;
 const MIN_COLOR_LAYERS = 5;
-const MAX_COLOR_LAYERS = 10;
 const DEFAULT_PIXEL_MM = 0.4;
 
 export interface LocalWasmIssue {
@@ -37,6 +42,9 @@ export interface LocalWasmPlan {
   backingLayers: number;
   layerHeightMm: number;
   backingMm: number;
+  materialCount: number;
+  colorMode: ColorMode | null;
+  maxColorLayers: number;
   materialDirectories: string[];
   materialNames: string[];
   backingIndex: number | null;
@@ -98,14 +106,16 @@ export function inspectLocalWasm(
     pixelScaleMm,
   );
   const requestedColorLayers = Number(state.materialLayerCount);
+  const materialDirectories = [...(state.selectedMaterialDirNames || [])];
+  const materialCount = materialDirectories.length;
+  const maxColorLayers = localMaxColorLayers(materialCount) ?? 10;
   const colorLayers = Number.isInteger(requestedColorLayers) &&
     requestedColorLayers >= MIN_COLOR_LAYERS &&
-    requestedColorLayers <= MAX_COLOR_LAYERS
+    requestedColorLayers <= maxColorLayers
     ? requestedColorLayers
     : MIN_COLOR_LAYERS;
   const layerHeightMm = Number(state.materialLayerHeightMm);
   const backingMm = (colorLayers + SUPPORTED_BACKING_LAYERS) * SUPPORTED_LAYER_HEIGHT_MM;
-  const materialDirectories = [...(state.selectedMaterialDirNames || [])];
   const materialNames = materialDirectories.map(lastSegment);
   const backingName = state.materialBackingMaterialDirName
     ? lastSegment(state.materialBackingMaterialDirName)
@@ -123,14 +133,13 @@ export function inspectLocalWasm(
   if (state.source_version !== "material") {
     issues.push({ key: "local_wasm_issue_source" });
   }
-  if (materialDirectories.length !== 4) {
+  if (!localSupportsMaterialCount(materialCount)) {
     issues.push({
-      key: "local_wasm_issue_materials",
-      detail: String(materialDirectories.length),
+      key: materialCount === 8
+        ? "local_wasm_issue_materials_8"
+        : "local_wasm_issue_materials",
+      detail: String(materialCount),
     });
-  }
-  if (state.color_mode !== ColorMode.FOUR_COLOR_RYBW) {
-    issues.push({ key: "local_wasm_issue_color" });
   }
   if (state.quantize_colors !== 48) {
     issues.push({ key: "local_wasm_issue_quantize", detail: String(state.quantize_colors) });
@@ -138,8 +147,17 @@ export function inspectLocalWasm(
   if (state.materialDynamicLayerCountEnabled ||
       !Number.isInteger(requestedColorLayers) ||
       requestedColorLayers < MIN_COLOR_LAYERS ||
-      requestedColorLayers > MAX_COLOR_LAYERS) {
-    issues.push({ key: "local_wasm_issue_layers" });
+      requestedColorLayers > maxColorLayers) {
+    const exceedsMaterialCap = materialCount !== 4 &&
+      localSupportsMaterialCount(materialCount) &&
+      Number.isInteger(requestedColorLayers) &&
+      requestedColorLayers > maxColorLayers;
+    issues.push(exceedsMaterialCap
+      ? {
+          key: "local_wasm_issue_layer_cap",
+          detail: `${materialCount}x${requestedColorLayers}`,
+        }
+      : { key: "local_wasm_issue_layers" });
   }
   if (Math.abs(Number(state.materialLayerHeightMm) - SUPPORTED_LAYER_HEIGHT_MM) > 1e-6) {
     issues.push({
@@ -214,6 +232,9 @@ export function inspectLocalWasm(
     backingLayers: SUPPORTED_BACKING_LAYERS,
     layerHeightMm: Number.isFinite(layerHeightMm) ? layerHeightMm : SUPPORTED_LAYER_HEIGHT_MM,
     backingMm,
+    materialCount,
+    colorMode: localColorModeForMaterialCount(materialCount),
+    maxColorLayers,
     materialNames,
     backingIndex: backingIndex != null && backingIndex >= 0 ? backingIndex : null,
     backingName,
@@ -292,9 +313,10 @@ export async function buildLocalWasmInput(
   pixelScaleMm = DEFAULT_PIXEL_MM,
 ): Promise<{ plan: LocalWasmPlan; input: LocalWasmInput }> {
   const plan = inspectLocalWasm(state, settings, pixelScaleMm);
-  if (!plan.available || !state.imageFile) {
+  if (!plan.available || !state.imageFile || !plan.colorMode) {
     throw new Error(plan.issues[0]?.key || "local_wasm_issue_unavailable");
   }
+  const colorMode = plan.colorMode;
   const embedded = boundProjectResources(state).materials;
   let materialsBytes: Uint8Array;
   let materialsFilename: string;
@@ -351,6 +373,7 @@ export async function buildLocalWasmInput(
       layerHeightMm: plan.layerHeightMm,
       colorLayers: plan.colorLayers,
       backingLayers: plan.backingLayers,
+      colorMode,
       machineUid: plan.machineUid,
       nozzleUid: plan.nozzleUid,
       buildPlateUid: plan.buildPlateUid,

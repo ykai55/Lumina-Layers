@@ -1,5 +1,9 @@
-import { ColorMode, StructureMode } from "../api/types";
+import { StructureMode } from "../api/types";
 import type { ConverterState } from "../stores/converter/types";
+import {
+  localColorModeForMaterialCount,
+  localMaxColorLayers,
+} from "./localCapabilities";
 
 /**
  * Fields the browser-local pipeline cannot reproduce. The local build keeps
@@ -17,8 +21,10 @@ export function localConverterStatePatch(
   if (state.projectSourceKey !== null) patch.projectSourceKey = null;
   if (state.projectResourceSessionIds.length > 0) patch.projectResourceSessionIds = [];
 
-  if (state.color_mode !== ColorMode.FOUR_COLOR_RYBW) {
-    patch.color_mode = ColorMode.FOUR_COLOR_RYBW;
+  const materialCount = state.selectedMaterialDirNames.length;
+  const colorMode = localColorModeForMaterialCount(materialCount);
+  if (colorMode && state.color_mode !== colorMode) {
+    patch.color_mode = colorMode;
   }
   if (state.quantize_colors !== 48) patch.quantize_colors = 48;
   if (Math.abs(Number(state.materialLayerHeightMm) - 0.08) > 1e-6) {
@@ -28,8 +34,9 @@ export function localConverterStatePatch(
     patch.materialDynamicLayerCountEnabled = false;
   }
   const layers = Number(state.materialLayerCount);
-  if (!Number.isInteger(layers) || layers < 5 || layers > 10) {
-    patch.materialLayerCount = 5;
+  const maxLayers = localMaxColorLayers(materialCount) ?? 10;
+  if (!Number.isInteger(layers) || layers < 5 || layers > maxLayers) {
+    patch.materialLayerCount = Math.min(5, maxLayers);
   }
   if (Math.abs(Number(state.spacer_thick) - 1.2) > 1e-6) {
     patch.spacer_thick = 1.2;

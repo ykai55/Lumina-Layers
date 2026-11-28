@@ -14,6 +14,7 @@ import { useI18n } from "../../i18n/context"
 import { useProjectExportStore } from "../../project/generationExport"
 import { useWorkspaceMode } from "../../hooks/useWorkspaceMode"
 import { LOCAL_ONLY } from "../../wasmLocal/localMode"
+import { localSupportsMaterialCount } from "../../wasmLocal/localCapabilities"
 import { openLocalWasmDialog } from "../../wasmLocal/uiStore"
 
 const EMPTY_LAYER_IMAGES: { layer_index: number; name: string; url: string }[] = []
@@ -197,7 +198,7 @@ export default function ActionBar() {
 
   if (LOCAL_ONLY) {
     const localMaterialCount = selectedMaterialDirNames.length;
-    const localMaterialsReady = localMaterialCount === 4;
+    const localMaterialsReady = localSupportsMaterialCount(localMaterialCount);
     return (
       <div className="flex flex-col gap-3">
         <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
@@ -206,7 +207,9 @@ export default function ActionBar() {
         {!canSubmit && (
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {localMaterialCount > 0 && !localMaterialsReady
-              ? t("local_only_need_four_materials")
+              ? t(localMaterialCount === 8
+                  ? "local_only_eight_color_unsupported"
+                  : "local_only_need_materials")
               : singleSubmitHintKey ? t(singleSubmitHintKey) : null}
           </p>
         )}
