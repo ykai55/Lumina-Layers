@@ -163,6 +163,7 @@ optional enhancements, not prerequisites.
 ### P1 — Local feature expansion
 
 6. **6/8-color correctness first**
+   - Detailed plan: [`docs/local-6-8-plan.md`](local-6-8-plan.md).
    - Remove the app-layer four-material hardcode.
    - Start with a limited layer range (for example 5–6 layers), then expand.
    - Validate FatCat metadata, external filaments, assembly parts and
