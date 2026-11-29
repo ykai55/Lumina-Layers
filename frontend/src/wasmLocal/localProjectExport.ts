@@ -358,7 +358,7 @@ export async function buildLocalLumProject(
     revisionId: snapshot.manifest.revisionId,
     source: plan.source,
     lutName: plan.lutName,
-    materialCount: plan.source === "material" ? directories.length : 4,
+    materialCount: plan.materialDirectories.length,
     colorLayers: plan.colorLayers,
     targetWidthMm: plan.targetWidthMm,
     targetHeightMm: plan.targetHeightMm,

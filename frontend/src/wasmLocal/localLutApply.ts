@@ -2,10 +2,14 @@
  * Browser-local LUT apply preparation.
  *
  * The local mesh pipeline needs the complete legacy contract: an RGB row per
- * printable colour plus the material recipe stack for that row. NPY 4-color
- * fixtures carry only RGB, so this module rebuilds the same 4^5 index stacks
- * the backend `load_lut` branch builds, including its channel remap and blue
- * outlier filter. NPZ/keyed JSON LUTs must bring their own usable recipes.
+ * printable colour plus the material recipe stack for that row. Legacy NPY
+ * fixtures carry only RGB, so this module rebuilds the same recipe stacks the
+ * backend `load_lut` branches build. Four-color tables use their 4^5 index
+ * stacks, including the backend's channel remap and blue outlier filter.
+ * Six- and eight-color tables use the bundled Smart 1296/2738 stack assets in
+ * the same Top2Bottom order. NPZ/keyed JSON LUTs must bring their own usable
+ * recipes; any unsupported shape fails with a typed error instead of an
+ * approximation.
  */
 
 import {
@@ -20,9 +24,12 @@ import {
   type LocalLutPaletteEntry,
   type LocalLutTableData,
 } from "./localLutParser";
-
-export const LOCAL_LUT_COLOR_LAYERS = 5;
-export const LOCAL_LUT_SUPPORTED_MODE_PREFIX = "4-Color";
+import {
+  LOCAL_LUT_COLOR_LAYERS,
+  localLutColorSystem,
+  type LocalLutColorSystem,
+} from "./localLutColorSystems";
+import { localLegacyStacks } from "./localLegacyStacks";
 
 export type LocalLutApplyCode =
   | "lut-mode-unsupported"
@@ -44,22 +51,6 @@ export class LocalLutApplyError extends Error {
     this.code = code;
   }
 }
-
-interface ColorSystem {
-  slots: string[];
-  colors: string[];
-}
-
-const COLOR_SYSTEMS: Record<string, ColorSystem> = {
-  "4-Color (CMYW)": {
-    slots: ["White", "Cyan", "Magenta", "Yellow"],
-    colors: ["#ffffff", "#0086d6", "#ec008c", "#f4ee2a"],
-  },
-  "4-Color (RYBW)": {
-    slots: ["White", "Red", "Yellow", "Blue"],
-    colors: ["#ffffff", "#dc143c", "#ffe600", "#0064f0"],
-  },
-};
 
 const LEGACY_BLUE_LIKE_RGB = [30, 100, 200] as const;
 const CHANNEL_REMAP_MAX_DISTANCE = 80;
@@ -85,20 +76,15 @@ export interface LocalLutRuntime {
   layerOrder: "Top2Bottom";
 }
 
-function colorSystem(colorMode: string): ColorSystem {
-  const system = COLOR_SYSTEMS[colorMode];
+function colorSystem(colorMode: string): LocalLutColorSystem {
+  const system = localLutColorSystem(colorMode);
   if (!system) {
     throw new LocalLutApplyError(
       "lut-mode-unsupported",
-      `Local LUT generation supports 4-color lookup tables only; ${colorMode || "unknown"} is not supported yet`,
+      `Local LUT generation supports 4-, 6- and 8-color lookup tables; ${colorMode || "unknown"} is not supported yet`,
     );
   }
   return system;
-}
-
-/** Plan-time slot names for the supported 4-color modes, without decoding bytes. */
-export function localLutPlanSlots(colorMode: string): string[] | null {
-  return COLOR_SYSTEMS[colorMode]?.slots ?? null;
 }
 
 function rgbAt(rgb: Uint8Array, index: number): [number, number, number] {
@@ -137,6 +123,20 @@ function rgbFromHex(hex: string): [number, number, number] | null {
   ];
 }
 
+function canonicalSlotIndex(system: LocalLutColorSystem, color: string): number {
+  const lowered = color.trim().toLowerCase();
+  const exact = system.slots.findIndex((slot) => slot.toLowerCase() === lowered);
+  if (exact >= 0) return exact;
+  const parenthetical = /\(([^()]*)\)/.exec(lowered)?.[1]?.trim();
+  if (parenthetical) {
+    const byParenthetical = system.slots.findIndex(
+      (slot) => slot.toLowerCase() === parenthetical,
+    );
+    if (byParenthetical >= 0) return byParenthetical;
+  }
+  return system.slots.findIndex((slot) => slot.toLowerCase().includes(lowered));
+}
+
 function slotDefinition(
   colorMode: string,
   palette: LocalLutPaletteEntry[],
@@ -149,18 +149,16 @@ function slotDefinition(
       backingIndex: 0,
     };
   }
-  if (palette.length !== 4) {
+  if (palette.length !== system.slots.length) {
     throw new LocalLutApplyError(
       "lut-palette",
-      `Local LUT generation needs exactly 4 palette entries; this LUT has ${palette.length}`,
+      `Local LUT generation needs exactly ${system.slots.length} palette entries for ${colorMode}; this LUT has ${palette.length}`,
     );
   }
   const slotNames = palette.map((entry) => entry.color);
   const slotColors = palette.map((entry, index) => {
     if (entry.hexColor) return entry.hexColor;
-    const canonicalIndex = system.slots.findIndex(
-      (slot) => slot.toLowerCase() === entry.color.trim().toLowerCase(),
-    );
+    const canonicalIndex = canonicalSlotIndex(system, entry.color);
     return system.colors[canonicalIndex >= 0 ? canonicalIndex : index] ?? "#ffffff";
   });
   const backingIndex = Math.max(
@@ -188,7 +186,7 @@ function reconstruct4ColorStacks(
   }
   const system = colorSystem(colorMode);
   const canonicalRgb = system.colors.map((hex) => rgbFromHex(hex) ?? [255, 255, 255]);
-  const base = 4;
+  const base = system.base;
   const pureRowIndex = (channel: number): number =>
     channel * (1 + base + base ** 2 + base ** 3 + base ** 4);
 
@@ -197,7 +195,7 @@ function reconstruct4ColorStacks(
   const permutationScores: Array<{ score: number; permutation: number[] }> = [];
   for (const permutation of permutations([0, 1, 2, 3])) {
     let score = 0;
-    for (let raw = 0; raw < 4; raw += 1) {
+    for (let raw = 0; raw < base; raw += 1) {
       score += distance(rgbAt(rgb, pureRowIndex(raw)), canonicalRgb[permutation[raw]]);
     }
     permutationScores.push({ score, permutation });
@@ -262,6 +260,51 @@ function reconstruct4ColorStacks(
     );
   }
   return { stacks, droppedRows, channelRemap, keptRgb };
+}
+
+/**
+ * Rebuild the 6/8-color legacy stack table from the same assets the backend
+ * uses, reversing every bottom-to-top row to the pipeline's Top2Bottom order.
+ */
+function reconstructSmartStacks(
+  system: LocalLutColorSystem,
+  rowCount: number,
+): number[] {  if (system.base !== 6 && system.base !== 8) {
+    throw new LocalLutApplyError(
+      "lut-recipes-missing",
+      `No bundled legacy recipes exist for ${system.colorMode}`,
+    );
+  }
+  if (rowCount !== system.rowCount) {
+    throw new LocalLutApplyError(
+      "lut-table-unsupported",
+      `A ${system.slots.length}-color NPY LUT must contain ${system.rowCount} rows; this LUT has ${rowCount}`,
+    );
+  }
+  const legacy = localLegacyStacks(system.base);
+  if (
+    legacy.rowCount !== system.rowCount ||
+    legacy.columnCount !== LOCAL_LUT_COLOR_LAYERS
+  ) {
+    throw new LocalLutApplyError(
+      "lut-recipes-missing",
+      `Bundled ${system.slots.length}-color recipes are ${legacy.rowCount}x${legacy.columnCount}, expected ${system.rowCount}x${LOCAL_LUT_COLOR_LAYERS}`,
+    );
+  }
+  const stacks = new Array<number>(legacy.rowCount * legacy.columnCount);
+  for (let row = 0; row < legacy.rowCount; row += 1) {
+    for (let layer = 0; layer < legacy.columnCount; layer += 1) {
+      const value = legacy.values[row * legacy.columnCount + (legacy.columnCount - 1 - layer)];
+      if (!Number.isInteger(value) || value < 0 || value >= system.slots.length) {
+        throw new LocalLutApplyError(
+          "lut-recipe-member",
+          `Bundled recipe member ${value} is outside the ${system.slots.length}-slot palette`,
+        );
+      }
+      stacks[row * legacy.columnCount + layer] = value;
+    }
+  }
+  return stacks;
 }
 
 interface NpyMatrix {
@@ -386,7 +429,7 @@ function jsonRecipes(
         if (member === "Air") {
           throw new LocalLutApplyError(
             "lut-recipe-member",
-            "Air recipes cannot be printed by the local 4-color mesh path",
+            "Air recipes cannot be printed by the local mesh path",
           );
         }
         index = nameToIndex.get(member) ?? null;
@@ -450,12 +493,7 @@ export function buildLocalLutRuntime(
     }
     throw error;
   }
-  if (!parsed.colorMode.startsWith(LOCAL_LUT_SUPPORTED_MODE_PREFIX)) {
-    throw new LocalLutApplyError(
-      "lut-mode-unsupported",
-      `Local LUT generation supports 4-color lookup tables only; ${parsed.colorMode} is not supported yet`,
-    );
-  }
+  const system = colorSystem(parsed.colorMode);
   if (options.expectedColorMode && options.expectedColorMode !== parsed.colorMode) {
     throw new LocalLutApplyError(
       "lut-table-unsupported",
@@ -468,19 +506,26 @@ export function buildLocalLutRuntime(
   let stacks: number[];
   let layerCount: number;
   let droppedRows = 0;
-  let channelRemap = [0, 1, 2, 3];
+  let channelRemap = Array.from(
+    { length: system.slots.length },
+    (_value, index) => index,
+  );
   let effectiveRgb = table.rgb;
 
   if (table.format === "npy") {
-    const reconstructed = reconstruct4ColorStacks(
-      table.rgb,
-      table.rows,
-      parsed.colorMode,
-    );
-    stacks = reconstructed.stacks;
-    droppedRows = reconstructed.droppedRows;
-    channelRemap = reconstructed.channelRemap;
-    effectiveRgb = Uint8Array.from(reconstructed.keptRgb);
+    if (system.base === 4) {
+      const reconstructed = reconstruct4ColorStacks(
+        table.rgb,
+        table.rows,
+        parsed.colorMode,
+      );
+      stacks = reconstructed.stacks;
+      droppedRows = reconstructed.droppedRows;
+      channelRemap = reconstructed.channelRemap;
+      effectiveRgb = Uint8Array.from(reconstructed.keptRgb);
+    } else {
+      stacks = reconstructSmartStacks(system, table.rows);
+    }
     layerCount = LOCAL_LUT_COLOR_LAYERS;
   } else if (table.format === "npz") {
     const metadata =

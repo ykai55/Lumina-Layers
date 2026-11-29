@@ -4,7 +4,8 @@
  * The local library keeps the original bytes in IndexedDB. This module only
  * derives the metadata the library needs to list and inspect an import:
  * color mode, material channel count, color count, palette and a few swatches.
- * LUT apply and five-color lookup are intentionally not part of this slice.
+ * LUT apply lives in `localLutApply`; five-color lookup is not part of this
+ * slice.
  */
 
 import { unzipSync } from "fflate";

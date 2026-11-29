@@ -209,7 +209,7 @@ export async function deleteLocalLut(id: string): Promise<void> {
   }
 }
 
-/** Read the preserved original bytes for a later LUT-apply implementation. */
+/** Read the preserved original bytes for local LUT apply and project export. */
 export async function getLocalLutFile(id: string): Promise<LocalLutFile | null> {
   const db = await openDatabase();
   try {

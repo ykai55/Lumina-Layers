@@ -39,10 +39,10 @@ import {
 import { applyLocalBambuDevice } from "./localDeviceSettings";
 import {
   LocalLutApplyError,
-  LOCAL_LUT_COLOR_LAYERS,
   buildLocalLutRuntime,
   type LocalLutRuntime,
 } from "./localLutApply";
+import { LOCAL_LUT_COLOR_LAYERS } from "./localLutColorSystems";
 import {
   LumProjectError,
   readLumProject,

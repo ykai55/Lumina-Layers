@@ -83,6 +83,34 @@ describe("LocalLutLibrary", () => {
     expect(await listLocalLuts()).toEqual([]);
   });
 
+  it.each([
+    [
+      "../../../../tests/fixtures/frozen_assets/luts/6c/Aliz&PLA&CMYW&品红-青-黄-绿-白-黑&20260223.npy",
+      "6-Color (CMYWGK 1296)",
+      "1296",
+    ],
+    [
+      "../../../../tests/fixtures/frozen_assets/luts/8c/Aliz&PLA&8色红-黄-蓝-品红-青-白-绿-黑&20260213.npy",
+      "8-Color Max",
+      "2738",
+    ],
+  ])(
+    "lists a supported 6/8-color LUT without the unsupported warning",
+    async (relative, mode, count) => {
+      render(<LocalLutLibrary />);
+      await waitFor(() => expect(useLocalLutLibraryStore.getState().loaded).toBe(true));
+      await openLibrary();
+      await upload(fileFrom(fixture(relative)));
+
+      expect(await screen.findByTestId("local-lut-item")).toBeInTheDocument();
+      expect(screen.getByText(mode)).toBeInTheDocument();
+      expect(screen.getByText(count)).toBeInTheDocument();
+      expect(
+        screen.queryByText(zh("local_lut_unsupported_generation")),
+      ).toBeNull();
+    },
+  );
+
   it("shows a clear error for corrupt JSON and does not add an entry", async () => {
     render(<LocalLutLibrary />);
     await waitFor(() => expect(useLocalLutLibraryStore.getState().loaded).toBe(true));

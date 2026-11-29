@@ -141,13 +141,107 @@ describe("buildLocalLutRuntime", () => {
   });
 
   it.each([
-    ["six-color", "../../../../tests/fixtures/frozen_assets/luts/6c/Aliz&PLA&RYBW&红-蓝-黄-绿-白-黑&20260211.npy"],
-    ["eight-color", "../../../../tests/fixtures/frozen_assets/luts/8c/Aliz&PLA&8色红-黄-蓝-品红-青-白-绿-黑&20260213.npy"],
-  ])("fails closed for %s NPY LUTs", (_label, relative) => {
-    const input = fixture(relative);
-    expect(errorCode(() => buildLocalLutRuntime(input.name, input.bytes))).toBe(
-      "lut-mode-unsupported",
+    [
+      "six-color CMYW",
+      "../../../../tests/fixtures/frozen_assets/luts/6c/Aliz&PLA&CMYW&品红-青-黄-绿-白-黑&20260223.npy",
+      "6-Color (CMYWGK 1296)",
+      ["White", "Cyan", "Magenta", "Green", "Yellow", "Black"],
+      ["#ffffff", "#0086d6", "#ec008c", "#00ae42", "#f4ee2a", "#000000"],
+      "e79b5eb07c7461e5f99b98c33bf0c5c8b2690ca549b8f1d6701d6d18e8d31a88",
+    ],
+    [
+      "six-color RYBW",
+      "../../../../tests/fixtures/frozen_assets/luts/6c/Aliz&PLA&RYBW&红-蓝-黄-绿-白-黑&20260211.npy",
+      "6-Color (RYBWGK 1296)",
+      ["White", "Red", "Yellow", "Blue", "Green", "Black"],
+      ["#ffffff", "#dc143c", "#ffe600", "#0064f0", "#00ae42", "#000000"],
+      "d65bdebb5fbbeb516c6047f1d3d586cc54a2ac16862deee4c48ba6f3bd159ee8",
+    ],
+  ])(
+    "rebuilds the exact legacy %s NPY recipes",
+    (_label, relative, colorMode, slots, colors, rgbSha) => {
+      const input = fixture(relative);
+      const runtime = buildLocalLutRuntime(input.name, input.bytes);
+
+      expect(runtime.format).toBe("npy");
+      expect(runtime.colorMode).toBe(colorMode);
+      expect(runtime.rowCount).toBe(1296);
+      expect(runtime.layerCount).toBe(5);
+      expect(runtime.slotNames).toEqual(slots);
+      expect(runtime.slotColors).toEqual(colors);
+      expect(runtime.backingIndex).toBe(0);
+      expect(runtime.droppedRows).toBe(0);
+      expect(runtime.channelRemap).toEqual([0, 1, 2, 3, 4, 5]);
+      expect(runtime.stacks.slice(0, 10)).toEqual([
+        0, 0, 0, 0, 0,
+        1, 1, 1, 1, 1,
+      ]);
+      expect(runtime.stacks.slice(-5)).toEqual([0, 3, 3, 0, 5]);
+      expect(sha256(Uint8Array.from(runtime.rgb))).toBe(rgbSha);
+      expect(sha256(int32Bytes(runtime.stacks))).toBe(
+        "e0b829dd96c8afd101dd2959e33ae17440a20af8a6ec1e3dde3a21e6ea266c63",
+      );
+    },
+  );
+
+  it("rebuilds the exact legacy 8-color NPY recipes", () => {
+    const input = fixture(
+      "../../../../tests/fixtures/frozen_assets/luts/8c/Aliz&PLA&8色红-黄-蓝-品红-青-白-绿-黑&20260213.npy",
     );
+    const runtime = buildLocalLutRuntime(input.name, input.bytes);
+
+    expect(runtime.colorMode).toBe("8-Color Max");
+    expect(runtime.rowCount).toBe(2738);
+    expect(runtime.layerCount).toBe(5);
+    expect(runtime.slotNames).toEqual([
+      "Slot 1 (White)",
+      "Slot 2 (Cyan)",
+      "Slot 3 (Magenta)",
+      "Slot 4 (Yellow)",
+      "Slot 5 (Black)",
+      "Slot 6 (Red)",
+      "Slot 7 (Deep Blue)",
+      "Slot 8 (Green)",
+    ]);
+    expect(runtime.slotColors).toEqual([
+      "#ffffff",
+      "#0086d6",
+      "#ec008c",
+      "#f4ee2a",
+      "#000000",
+      "#c12e1f",
+      "#0a2989",
+      "#00ae42",
+    ]);
+    expect(runtime.backingIndex).toBe(0);
+    expect(runtime.channelRemap).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(runtime.stacks.slice(0, 15)).toEqual([
+      0, 0, 0, 0, 0,
+      1, 1, 1, 1, 1,
+      2, 2, 2, 2, 2,
+    ]);
+    expect(runtime.stacks.slice(-5)).toEqual([5, 1, 3, 3, 4]);
+    expect(sha256(Uint8Array.from(runtime.rgb))).toBe(
+      "a23e79f411900ee99cf20136102997cae5a19d9545ef6509c605634700bf9d8e",
+    );
+    expect(sha256(int32Bytes(runtime.stacks))).toBe(
+      "688a08fd9d162c26e51b4a56ac65ec7ed3b65b162a76e79e068e8e9dedaef7d2",
+    );
+  });
+
+  it("keeps five-color extended LUTs out of the local path", () => {
+    const payload = {
+      color_mode: "5-Color Extended",
+      entries: [{ rgb: [255, 255, 255], recipe: ["White", "White", "White", "White", "White"] }],
+    };
+    expect(
+      errorCode(() =>
+        buildLocalLutRuntime(
+          "extended.json",
+          new TextEncoder().encode(JSON.stringify(payload)),
+        ),
+      ),
+    ).toBe("lut-mode-unsupported");
   });
 
   it("fails closed when JSON entries have no recipes", () => {

@@ -1712,11 +1712,22 @@ async function runPipeline(runId, mode, rawConfig) {
   const config = normalizeConfig(rawConfig);
   const isLut = config.catalogSource === "lut";
   if (isLut) {
+    const lutColorMode = config.lutColorMode || "";
+    const expectedSlots = /^4-Color/.test(lutColorMode)
+      ? 4
+      : /^6-Color/.test(lutColorMode)
+        ? 6
+        : /^8-Color/.test(lutColorMode)
+          ? 8
+          : 0;
+    if (!expectedSlots) {
+      throw new Error("local LUT generation supports 4-, 6- and 8-color lookup tables only");
+    }
     if (
       !config.lutRgb ||
       !config.lutStacks ||
-      config.lutSlotNames.length !== 4 ||
-      config.lutSlotColors.length !== 4 ||
+      config.lutSlotNames.length !== expectedSlots ||
+      config.lutSlotColors.length !== expectedSlots ||
       config.lutLayerCount !== config.colorLayers ||
       config.lutRowCount <= 0 ||
       config.lutRgb.length !== config.lutRowCount * 3 ||
@@ -1724,10 +1735,7 @@ async function runPipeline(runId, mode, rawConfig) {
     ) {
       throw new Error("legacy LUT input is incomplete or inconsistent");
     }
-    if (!/^4-Color/.test(config.lutColorMode || "")) {
-      throw new Error("local LUT generation supports 4-color lookup tables only");
-    }
-    if (!(config.lutBackingIndex >= 0 && config.lutBackingIndex < 4)) {
+    if (!(config.lutBackingIndex >= 0 && config.lutBackingIndex < expectedSlots)) {
       throw new Error("legacy LUT backing index is outside the palette");
     }
   }
@@ -1750,7 +1758,7 @@ async function runPipeline(runId, mode, rawConfig) {
 
   progress(
     isLut
-      ? "catalog: loading legacy 4-color LUT recipes…"
+      ? "catalog: loading legacy LUT recipes…"
       : "catalog: resolving project material descriptors…",
   );
   const catalog = isLut ? null : await selectCatalog(config, run);
@@ -1910,7 +1918,7 @@ async function runPipeline(runId, mode, rawConfig) {
   if (isLut) {
     verification = {
       available: false,
-      reason: "legacy 4-color LUT source; recipes matched locally",
+      reason: "legacy LUT source; recipes matched locally",
     };
   } else if (catalog.source === "project") {
     const savedExpected = canVerify ? compareWithExpected(pipeline, state.expected) : null;

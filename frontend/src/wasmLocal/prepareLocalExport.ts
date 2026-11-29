@@ -24,12 +24,14 @@ import {
 import { resolveLocalBambuDevice } from "./bambuDevices";
 import { buildSelectedMaterialArchive } from "./localMaterials";
 import {
-  LOCAL_LUT_COLOR_LAYERS,
   buildLocalLutRuntime,
   localLutApplyErrorMessage,
-  localLutPlanSlots,
   type LocalLutRuntime,
 } from "./localLutApply";
+import {
+  LOCAL_LUT_COLOR_LAYERS,
+  localLutPlanSlots,
+} from "./localLutColorSystems";
 import { getLocalLutFile } from "./localLutStorage";
 
 const SUPPORTED_LAYER_HEIGHT_MM = 0.08;
@@ -157,7 +159,11 @@ export function inspectLocalWasm(
   const materialDirectories =
     source === "local-lut"
       ? (lutSlots ?? ["Slot 1", "Slot 2", "Slot 3", "Slot 4"]).map(
-          (slot) => `local-lut/${slot.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+          (slot) =>
+            `local-lut/${slot
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-+|-+$/g, "")}`,
         )
       : [...(state.selectedMaterialDirNames || [])];
   const materialCount = materialDirectories.length;

@@ -3,7 +3,7 @@
  *
  * This is the app-facing wrapper around the proven integration-app workers:
  * Pyodide builds the project catalog, Rust/WASM searches it, the mesh worker
- * builds the 4-material layers, FatCat composes BambuStudio metadata, and
+ * builds the material layers, FatCat composes BambuStudio metadata, and
  * neroued writes the Production package.  No image, label map or mesh is sent
  * to the conversion backend.
  */

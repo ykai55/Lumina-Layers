@@ -5,6 +5,7 @@ import TransientBanner from "../components/ui/TransientBanner";
 import { StatusBanner } from "../components/ui/panelPrimitives";
 import { useI18n } from "../i18n/context";
 import { useConverterStore } from "../stores/converter";
+import { localLutSupportsColorMode } from "./localLutColorSystems";
 import { MAX_LOCAL_LUT_BYTES, type LocalLutErrorCode } from "./localLutParser";
 import type { LocalLutEntry } from "./localLutStorage";
 import { useLocalLutLibraryStore } from "./localLutLibraryStore";
@@ -240,7 +241,7 @@ export default function LocalLutLibrary() {
                       />
                     </div>
                   </div>
-                  {!entry.colorMode.startsWith("4-Color") && (
+                  {!localLutSupportsColorMode(entry.colorMode) && (
                     <p className="mt-1 text-[11px] leading-4 text-amber-700 dark:text-amber-300">
                       {t("local_lut_unsupported_generation")}
                     </p>

@@ -85,27 +85,37 @@ function settings(overrides: Partial<Record<string, unknown>> = {}): SettingsSta
   } as unknown as SettingsState;
 }
 
-function tinyLutFile(): File {
-  const path = resolve(
-    process.cwd(),
-    "src/wasmLocal/__tests__/fixtures/tiny_4c.npz",
-  );
-  return new File([readFileSync(path)], "tiny_4c.npz", {
-    type: "application/octet-stream",
-  });
+function lutFile(
+  relative: string,
+  name: string,
+  type = "application/octet-stream",
+): File {
+  const path = resolve(process.cwd(), relative);
+  return new File([readFileSync(path)], name, { type });
 }
 
-function localLutState(mode = ColorMode.FOUR_COLOR_RYBW): ConverterState {
+function tinyLutFile(): File {
+  return lutFile(
+    "src/wasmLocal/__tests__/fixtures/tiny_4c.npz",
+    "tiny_4c.npz",
+  );
+}
+
+function localLutState(
+  mode = ColorMode.FOUR_COLOR_RYBW,
+  file = tinyLutFile(),
+  name = "tiny_4c",
+): ConverterState {
   const converter = state({
     source_version: "legacy",
     localLutId: "",
-    lut_name: "tiny_4c",
-    lut_names: ["tiny_4c"],
+    lut_name: name,
+    lut_names: [name],
     color_mode: mode,
     color_layers: 5,
     layer_height_mm: 0.08,
     materialLayerCount: 5,
-    projectLutFile: tinyLutFile(),
+    projectLutFile: file,
   });
   converter.projectSourceKey = converterSourceKey(converter);
   return converter;
@@ -557,17 +567,72 @@ describe("localConverterStatePatch", () => {
     expect(input.backingIndex).toBe(0);
   });
 
+  it.each([
+    [
+      ColorMode.SIX_COLOR,
+      "../tests/fixtures/frozen_assets/luts/6c/Aliz&PLA&CMYW&品红-青-黄-绿-白-黑&20260223.npy",
+      "6c-cmyw",
+      1296,
+      ["white", "cyan", "magenta", "green", "yellow", "black"],
+      [0, 3, 3, 0, 5],
+    ],
+    [
+      ColorMode.EIGHT_COLOR,
+      "../tests/fixtures/frozen_assets/luts/8c/Aliz&PLA&8色红-黄-蓝-品红-青-白-绿-黑&20260213.npy",
+      "8c-max",
+      2738,
+      [
+        "slot-1-white",
+        "slot-2-cyan",
+        "slot-3-magenta",
+        "slot-4-yellow",
+        "slot-5-black",
+        "slot-6-red",
+        "slot-7-deep-blue",
+        "slot-8-green",
+      ],
+      [5, 1, 3, 3, 4],
+    ],
+  ])(
+    "builds a %s local LUT plan and worker input",
+    async (mode, relative, name, rowCount, materialNames, lastStack) => {
+      const converter = localLutState(mode, lutFile(relative, `${name}.npy`), name);
+      const { plan, input } = await buildLocalWasmInput(converter, settings());
+
+      expect(plan.available).toBe(true);
+      expect(plan.source).toBe("local-lut");
+      expect(plan.colorMode).toBe(mode);
+      expect(plan.colorLayers).toBe(5);
+      expect(plan.materialCount).toBe(materialNames.length);
+      expect(plan.materialNames).toEqual(materialNames);
+      expect(plan.backingIndex).toBe(0);
+      expect(plan.localLut?.name).toBe(name);
+
+      expect(input.source).toBe("local-lut");
+      expect(input.localLut?.rowCount).toBe(rowCount);
+      expect(input.localLut?.layerCount).toBe(5);
+      expect(input.localLut?.slotNames).toHaveLength(materialNames.length);
+      expect(input.localLut?.stacks).toHaveLength(rowCount * 5);
+      expect(input.localLut?.stacks.slice(-5)).toEqual(lastStack);
+      expect(input.colorLayers).toBe(5);
+      expect(input.backingIndex).toBe(0);
+      expect(input.materialDirectories).toEqual(
+        materialNames.map((materialName) => `local-lut/${materialName}`),
+      );
+    },
+  );
+
   it("reports unsupported local LUT modes instead of building an input", () => {
-    const converter = localLutState(ColorMode.SIX_COLOR);
+    const converter = localLutState(ColorMode.FIVE_COLOR_EXT);
     converter.projectLutFile = null;
-    converter.localLutId = "six-color-id";
+    converter.localLutId = "five-color-id";
     converter.projectSourceKey = converterSourceKey(converter);
     const plan = inspectLocalWasm(converter, settings());
 
     expect(plan.available).toBe(false);
     expect(plan.issues).toContainEqual({
       key: "local_wasm_issue_lut_mode",
-      detail: ColorMode.SIX_COLOR,
+      detail: ColorMode.FIVE_COLOR_EXT,
     });
   });
 

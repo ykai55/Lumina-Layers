@@ -214,7 +214,16 @@ function tinyLutBytes(): Uint8Array {
   return new Uint8Array(readFileSync(path));
 }
 
-async function embeddedLutProjectBytes(): Promise<Uint8Array> {
+function frozenLutBytes(relative: string): Uint8Array {
+  return new Uint8Array(readFileSync(resolve(process.cwd(), "..", relative)));
+}
+
+async function embeddedLutProjectBytes(
+  lutBytes = tinyLutBytes(),
+  lutName = "tiny_4c",
+  colorMode = "4-Color (RYBW)",
+  lutFileName = "tiny_4c.npz",
+): Promise<Uint8Array> {
   const image = await createProjectAsset(
     "converter.image",
     PNG_BYTES,
@@ -223,20 +232,21 @@ async function embeddedLutProjectBytes(): Promise<Uint8Array> {
   );
   const lut = await createProjectAsset(
     "converter.lut",
-    tinyLutBytes(),
+    lutBytes,
     "application/octet-stream",
-    "tiny_4c.npz",
+    lutFileName,
     "resource",
   );
   const payload = converterPayload([]);
   const recipe = payload.recipe as Record<string, unknown>;
   recipe.base = {
     ...(recipe.base as Record<string, unknown>),
-    lut: { name: "tiny_4c", color_mode: "4-Color (RYBW)" },
+    color_mode: colorMode,
+    lut: { name: lutName, color_mode: colorMode },
   };
   recipe.source = {
     source_version: "legacy",
-    selected_legacy_lut_names: ["tiny_4c"],
+    selected_legacy_lut_names: [lutName],
     selected_material_dir_names: [],
     color_layers: 5,
     layer_height_mm: 0.08,
@@ -776,4 +786,72 @@ describe("buildLocalLumProject", () => {
     expect(rereadPlan.issues).toEqual([]);
     expect(rereadPlan.plan?.source).toBe("local-lut");
   });
+
+  it.each([
+    [
+      "six-color",
+      "tests/fixtures/frozen_assets/luts/6c/Aliz&PLA&CMYW&品红-青-黄-绿-白-黑&20260223.npy",
+      "six-color-lut",
+      ColorMode.SIX_COLOR,
+      6,
+      1296,
+      [0, 3, 3, 0, 5],
+    ],
+    [
+      "eight-color",
+      "tests/fixtures/frozen_assets/luts/8c/Aliz&PLA&8色红-黄-蓝-品红-青-白-绿-黑&20260213.npy",
+      "eight-color-lut",
+      ColorMode.EIGHT_COLOR,
+      8,
+      2738,
+      [5, 1, 3, 3, 4],
+    ],
+  ])(
+    "round-trips a %s local LUT project without materials",
+    async (_label, relative, lutName, mode, materialCount, rowCount, lastStack) => {
+      const lutBytes = frozenLutBytes(relative);
+      const fixtureBytes = await embeddedLutProjectBytes(
+        lutBytes,
+        lutName,
+        mode,
+        `${lutName}.npy`,
+      );
+      const fixture = await readLumProject(fixtureBytes);
+      const inspected = inspectLocalLumProject(fixture);
+      expect(inspected.issues).toEqual([]);
+      expect(inspected.plan?.source).toBe("local-lut");
+      expect(inspected.plan?.lut?.name).toBe(lutName);
+      expect(inspected.plan?.lut?.rowCount).toBe(rowCount);
+      expect(fixture.materials).toBeNull();
+      expect(fixture.lut?.filename).toBe(`${lutName}.npy`);
+
+      importLocalLumProject(fixture, inspected.plan!);
+      const state = useConverterStore.getState();
+      expect(state.source_version).toBe("legacy");
+      expect(state.projectLutFile?.name).toBe(`${lutName}.npy`);
+
+      const built = await buildLocalWasmInput(state, useSettingsStore.getState());
+      expect(built.plan.available).toBe(true);
+      expect(built.plan.source).toBe("local-lut");
+      expect(built.plan.materialCount).toBe(materialCount);
+      expect(built.input.localLut?.rowCount).toBe(rowCount);
+      expect(built.input.localLut?.stacks.slice(-5)).toEqual(lastStack);
+
+      const exported = await buildLocalLumProject(
+        useConverterStore.getState(),
+        useSettingsStore.getState(),
+      );
+      expect(exported.source).toBe("local-lut");
+      expect(exported.lutName).toBe(lutName);
+      expect(exported.materialCount).toBe(materialCount);
+
+      const reread = await readLumProject(exported.bytes);
+      expect(reread.materials).toBeNull();
+      expect(reread.lut?.filename).toBe(`${lutName}.npy`);
+      expect(new Uint8Array(reread.lut!.bytes)).toEqual(lutBytes);
+      const rereadPlan = inspectLocalLumProject(reread);
+      expect(rereadPlan.issues).toEqual([]);
+      expect(rereadPlan.plan?.source).toBe("local-lut");
+    },
+  );
 });
