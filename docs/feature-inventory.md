@@ -47,7 +47,7 @@ session does not infer status from the old "current state" wording.
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
-| P1-9 LUT management + five-color | Open |
+| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete foundation done (JSON/NPY/NPZ, IndexedDB); apply and five-color open |
 | P1-10 Orca/other targets + custom templates | Open |
 | P2-11 geometry ports | Open |
 | P2-12 vector input | Open |
@@ -56,10 +56,11 @@ session does not infer status from the old "current state" wording.
 | P2-15 local editing | Open |
 | P3 cloud/workshop/external | Open |
 
-Next queue: P1-9 LUT/five-color (which unlocks the remaining precision/Hue
-controls), P1-10 Orca and custom templates, then P2
-geometry/vector/calibration/editing. The 30-layer and 6x8/8x7 questions remain
-in P1-6 as exact-vs-sampled catalog decisions.
+Next queue: P1-9 LUT/five-color (local LUT import foundation done; apply and
+five-color remain, which unlock the remaining precision/Hue controls), P1-10
+Orca and custom templates, then P2 geometry/vector/calibration/editing. The
+30-layer and 6x8/8x7 questions remain in P1-6 as exact-vs-sampled catalog
+decisions.
 
 ## 1. Input and conversion core
 
@@ -84,7 +85,7 @@ in P1-6 as exact-vs-sampled catalog decisions.
 | Offline material catalog | 82 profiles packaged for the local page | Local now | JS catalog + Pyodide | None; build-time snapshot |
 | Material import/export/delete/calibration | Backend `/extractor` | Needs port | Python/OpenCV; OPFS + Pyodide possible | None |
 | Material cloud sync / community | Backend registry | External only | HTTP | Material registry / GitHub |
-| LUT library, manager, merge, compare, details | React UI; data and merge come from `/lut/*`; LUT files live on the server | Needs port | JS UI + Python/NumPy; local file store possible | None for local files; cloud sync is separate |
+| LUT library, manager, merge, compare, details | The local page imports, lists and deletes user LUTs from IndexedDB and derives metadata in the browser (JSON/NPY/NPZ); the hybrid library/manager/merge/compare/details still use `/lut/*` and server files | Partial: local import/list/delete only | JS + IndexedDB; NPY/NPZ parser in TypeScript | None for local files; cloud sync is separate |
 | LUT cloud sync | Backend registry | External only | HTTP | LUT registry / GitHub |
 | Five-color query, matching and swatches | UI is local; calculation is backend `core/five_color_combination.py` | Needs port | Python/NumPy + LUT; Pyodide possible | None |
 | Material recipe, Stage A, color checker, extractor | Backend `/extractor` | Needs port | Python/OpenCV | None |
@@ -143,7 +144,7 @@ in P1-6 as exact-vs-sampled catalog decisions.
 
 | Module | Current state | Local-only? | Runtime | Cloud/external dependency |
 |---|---|---|---|---|
-| LUT management page | UI is local; data and merge are backend | Needs port | JS + Python | None for local files; cloud sync separate |
+| LUT management page | Local page has a browser-only import/list/delete foundation; hybrid data, merge and details are backend | Partial | JS + IndexedDB + Python | None for local files; cloud sync separate |
 | Five-color page | UI is local; query is backend | Needs port | JS + Python/NumPy | None |
 | Vectorizer page | UI is local; `/vectorize` is backend | Needs port | Native `neroued-vectorizer` C++ | None |
 | Material cloud sync | Backend registry | External only | HTTP | Material registry |
@@ -315,8 +316,21 @@ optional enhancements, not prerequisites.
      action; rerunning the batch retries failures together with the other
      images.
 9. **Local LUT management and five-color**
-   - Bundle or import LUT files into OPFS/IndexedDB.
-   - Port merge/compare/query math to Pyodide or JS.
+   - Done: browser-local LUT import, list and delete foundation. The action
+     bar's **Local LUTs** dialog stores the original file bytes and derived
+     metadata in IndexedDB (`lumina-local-luts-v1`) and makes no backend
+     request. Keyed and flat JSON, NPY RGB arrays, and NPZ archives with
+     `rgb.npy` plus optional `metadata_json` are supported (NPZ `stacks.npy` is
+     preserved but not parsed yet); `.msgpack`,
+     Fortran-order/object dtypes, corrupt files, empty files and inputs over
+     64 MiB fail with specific errors. Metadata covers name, color mode,
+     material channel count, color-entry count, palette or sampled RGB
+     swatches, source format, byte size and import time. Persistence is
+     browser-local; clearing site data removes the library.
+   - Open: apply an imported LUT to the local conversion pipeline, port
+     merge/compare/query math to Pyodide or JS, and implement five-color
+     queries. The library entry is not yet connected to the converter's LUT
+     selector.
 10. **Local Orca/other 3MF targets and custom templates**
     - Extend FatCat/3MF metadata beyond BambuStudio.
     - Add browser-side template parsing and merging.

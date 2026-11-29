@@ -116,6 +116,23 @@ It runs entirely in the page and makes no backend request. Revision history,
 save targets, cloud project storage and the full project workspace remain
 backend/hybrid features.
 
+The action bar also carries a compact **Local LUTs** button and dialog. It is a
+browser-only LUT library foundation: import, list and delete, with no backend
+request and no converter integration yet. Imported files and their derived
+metadata live in IndexedDB (`lumina-local-luts-v1`); the original file bytes are
+kept for a later apply implementation. The dialog shows the name, color mode,
+material channel count, color-entry count, format, byte size, import time, and
+the JSON/NPZ palette or sampled RGB swatches.
+
+The local parser accepts keyed and flat JSON LUTs, NPY RGB arrays, and NPZ
+archives with `rgb.npy` plus optional `metadata_json`. NPZ `stacks.npy` is kept
+inside the preserved original file but is not parsed yet. Numeric NPY dtypes
+and C-order arrays are supported; Fortran-order, object/structured dtypes,
+`.msgpack`, corrupt files, empty files, and inputs over 64 MiB are rejected with
+a specific error. NPY/NPZ parsing runs in TypeScript and does not start Pyodide.
+The library does not yet apply a LUT to conversion or answer five-color
+queries; those remain open P1-9 work.
+
 The action bar also has a **Local preview** action beside Generate. It runs the
 same pipeline worker (image, material and catalog), stops before the mesh
 worker and 3MF writer, and reports progress, cancellation and errors in the

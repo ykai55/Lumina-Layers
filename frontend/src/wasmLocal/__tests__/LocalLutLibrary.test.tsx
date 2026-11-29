@@ -1,0 +1,114 @@
+import "fake-indexeddb/auto";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
+import { fileURLToPath } from "node:url";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { translations } from "../../i18n/translations";
+import LocalLutLibrary from "../LocalLutLibrary";
+import { resetLocalLutLibraryStore, useLocalLutLibraryStore } from "../localLutLibraryStore";
+import { clearLocalLutLibrary, listLocalLuts } from "../localLutStorage";
+
+const zh = (key: keyof typeof translations): string => translations[key].zh;
+
+function fixture(relative: string): { name: string; bytes: Uint8Array } {
+  const path = fileURLToPath(new URL(relative, import.meta.url));
+  return { name: basename(path), bytes: new Uint8Array(readFileSync(path)) };
+}
+
+function fileFrom(input: { name: string; bytes: Uint8Array }): File {
+  return new File([input.bytes], input.name);
+}
+
+async function openLibrary(): Promise<void> {
+  fireEvent.click(screen.getByTestId("local-lut-open"));
+  await screen.findByRole("dialog");
+}
+
+async function upload(file: File): Promise<void> {
+  fireEvent.change(screen.getByTestId("local-lut-file-input"), {
+    target: { files: [file] },
+  });
+}
+
+describe("LocalLutLibrary", () => {
+  beforeEach(async () => {
+    resetLocalLutLibraryStore();
+    await clearLocalLutLibrary();
+  });
+
+  it("imports an NPY LUT, shows metadata, persists across remount and deletes it", async () => {
+    const input = fixture(
+      "../../../../tests/fixtures/frozen_assets/luts/4c/Aliz&PLA&4色CMYW&20260223.npy",
+    );
+    const { unmount } = render(<LocalLutLibrary />);
+    await waitFor(() => expect(useLocalLutLibraryStore.getState().loaded).toBe(true));
+
+    await openLibrary();
+    expect(await screen.findByTestId("local-lut-empty")).toBeInTheDocument();
+    await upload(fileFrom(input));
+
+    expect(await screen.findByTestId("local-lut-item")).toBeInTheDocument();
+    expect(screen.getByTestId("local-lut-success")).toHaveTextContent(
+      zh("local_lut_import_success").replace("{name}", input.name.replace(/\.npy$/, "")),
+    );
+    expect(screen.getByText("4-Color (CMYW)")).toBeInTheDocument();
+    expect(screen.getByText("1024")).toBeInTheDocument();
+    expect(screen.getAllByTestId("local-lut-swatches")[0]?.children).toHaveLength(12);
+    expect(await listLocalLuts()).toHaveLength(1);
+
+    unmount();
+    resetLocalLutLibraryStore();
+    render(<LocalLutLibrary />);
+    await waitFor(() => expect(useLocalLutLibraryStore.getState().loaded).toBe(true));
+    expect(screen.getByTestId("local-lut-open")).toHaveTextContent(
+      `${zh("local_lut_open")} (1)`,
+    );
+    await openLibrary();
+    expect(await screen.findByTestId("local-lut-item")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: zh("local_lut_delete") }),
+    );
+    await waitFor(() => expect(screen.queryByTestId("local-lut-item")).toBeNull());
+    expect(await screen.findByTestId("local-lut-empty")).toBeInTheDocument();
+    expect(await listLocalLuts()).toEqual([]);
+  });
+
+  it("shows a clear error for corrupt JSON and does not add an entry", async () => {
+    render(<LocalLutLibrary />);
+    await waitFor(() => expect(useLocalLutLibraryStore.getState().loaded).toBe(true));
+    await openLibrary();
+
+    await upload(new File([new TextEncoder().encode("{not json")], "broken.json"));
+
+    expect(await screen.findByTestId("local-lut-error")).toHaveTextContent(
+      zh("local_lut_error_invalid_json"),
+    );
+    expect(screen.queryByTestId("local-lut-item")).toBeNull();
+    expect(await listLocalLuts()).toEqual([]);
+  });
+
+  it("shows a clear error for unsupported msgpack files", async () => {
+    render(<LocalLutLibrary />);
+    await waitFor(() => expect(useLocalLutLibraryStore.getState().loaded).toBe(true));
+    await openLibrary();
+
+    await upload(new File([new Uint8Array([1, 2, 3])], "broken.msgpack"));
+
+    expect(await screen.findByTestId("local-lut-error")).toHaveTextContent(
+      zh("local_lut_error_msgpack"),
+    );
+  });
+
+  it("shows the local-only foundation note", async () => {
+    render(<LocalLutLibrary />);
+    await waitFor(() => expect(useLocalLutLibraryStore.getState().loaded).toBe(true));
+    await openLibrary();
+
+    expect(screen.getByText(zh("local_lut_intro"))).toBeInTheDocument();
+    expect(screen.getByText(zh("local_lut_accepts"))).toBeInTheDocument();
+    expect(screen.getByText(zh("local_lut_storage_note"))).toBeInTheDocument();
+  });
+});

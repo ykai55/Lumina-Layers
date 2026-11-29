@@ -16,6 +16,7 @@ import { useWorkspaceMode } from "../../hooks/useWorkspaceMode"
 import { LOCAL_ONLY } from "../../wasmLocal/localMode"
 import { localSupportsMaterialCount } from "../../wasmLocal/localCapabilities"
 import LocalDevicePicker from "../../wasmLocal/LocalDevicePicker"
+import LocalLutLibrary from "../../wasmLocal/LocalLutLibrary"
 import LocalBatchPanel from "../../wasmLocal/LocalBatchPanel"
 import { useLocalBatchStore } from "../../wasmLocal/localBatchStore"
 import { openLocalWasmDialog, useLocalWasmUi } from "../../wasmLocal/uiStore"
@@ -236,6 +237,7 @@ export default function ActionBar() {
           {t("local_only_action_hint")}
         </p>
         <LocalDevicePicker />
+        <LocalLutLibrary />
         {!canSubmit && !localBatchActive && (
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {localMaterialCount > 0 && !localMaterialsReady

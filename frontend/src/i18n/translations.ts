@@ -13111,6 +13111,138 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "生成过程不会上传图片、网格或耗材文件。",
     en: "Generation does not upload the image, mesh or material files.",
   },
+  local_lut_open: {
+    zh: "本地 LUT 库",
+    en: "Local LUTs",
+  },
+  local_lut_title: {
+    zh: "本地 LUT 库",
+    en: "Local LUT library",
+  },
+  local_lut_intro: {
+    zh: "导入的 LUT 保存在此浏览器的 IndexedDB 中，不会上传到服务器。当前仅提供导入、查看和删除；把 LUT 应用到转换和五色查询尚未接入。",
+    en: "Imported LUTs stay in this browser's IndexedDB and are never uploaded. This foundation only supports import, inspection and deletion; applying a LUT to conversion and five-color lookup is not connected yet.",
+  },
+  local_lut_import: {
+    zh: "导入 LUT 文件",
+    en: "Import LUT file",
+  },
+  local_lut_importing: {
+    zh: "正在导入…",
+    en: "Importing…",
+  },
+  local_lut_accepts: {
+    zh: "支持 .json、.npy 和 .npz；.msgpack 暂不支持。",
+    en: "Supports .json, .npy and .npz; .msgpack is not supported yet.",
+  },
+  local_lut_loading: {
+    zh: "正在读取本地 LUT…",
+    en: "Loading local LUTs…",
+  },
+  local_lut_empty: {
+    zh: "本地库还没有 LUT。导入的文件只保存在此浏览器中。",
+    en: "No local LUTs yet. Imported files stay in this browser only.",
+  },
+  local_lut_import_success: {
+    zh: "已导入 {name}。",
+    en: "Imported {name}.",
+  },
+  local_lut_delete: {
+    zh: "删除",
+    en: "Delete",
+  },
+  local_lut_delete_aria: {
+    zh: "删除 {name}",
+    en: "Delete {name}",
+  },
+  local_lut_color_mode: {
+    zh: "颜色模式",
+    en: "Color mode",
+  },
+  local_lut_channels: {
+    zh: "材料通道",
+    en: "Material channels",
+  },
+  local_lut_color_count: {
+    zh: "颜色条目",
+    en: "Color entries",
+  },
+  local_lut_format: {
+    zh: "格式",
+    en: "Format",
+  },
+  local_lut_size: {
+    zh: "大小",
+    en: "Size",
+  },
+  local_lut_imported: {
+    zh: "导入时间",
+    en: "Imported",
+  },
+  local_lut_palette: {
+    zh: "调色板",
+    en: "Palette",
+  },
+  local_lut_rgb_samples: {
+    zh: "RGB 采样",
+    en: "RGB samples",
+  },
+  local_lut_no_palette: {
+    zh: "没有可显示的调色板或采样颜色",
+    en: "No palette or sampled colors available",
+  },
+  local_lut_unknown: {
+    zh: "未知",
+    en: "Unknown",
+  },
+  local_lut_storage_note: {
+    zh: "原始文件字节和解析信息保存在此浏览器的 IndexedDB 中；清除站点数据会删除本地 LUT。",
+    en: "Original file bytes and derived metadata are stored in this browser's IndexedDB; clearing site data removes them.",
+  },
+  local_lut_error_unsupported_format: {
+    zh: "不支持的 LUT 格式。请选择 .json、.npy 或 .npz 文件。",
+    en: "Unsupported LUT format. Choose a .json, .npy or .npz file.",
+  },
+  local_lut_error_msgpack: {
+    zh: ".msgpack LUT 暂不支持浏览器本地导入。",
+    en: ".msgpack LUTs are not supported by the browser-local library yet.",
+  },
+  local_lut_error_too_large: {
+    zh: "LUT 文件超过本地库的 {max} 上限。",
+    en: "LUT file exceeds the local library limit of {max}.",
+  },
+  local_lut_error_read: {
+    zh: "无法读取所选文件。",
+    en: "The selected file could not be read.",
+  },
+  local_lut_error_invalid_json: {
+    zh: "无法解析 JSON LUT：文件不是有效的 JSON。",
+    en: "Could not parse the JSON LUT: the file is not valid JSON.",
+  },
+  local_lut_error_invalid_json_entries: {
+    zh: "JSON LUT 中没有可用的颜色条目。",
+    en: "The JSON LUT contains no usable color entries.",
+  },
+  local_lut_error_invalid_npy: {
+    zh: "无法解析 NPY LUT：文件头或数据已损坏。",
+    en: "Could not parse the NPY LUT: its header or data is corrupt.",
+  },
+  local_lut_error_npy_order: {
+    zh: "该 NPY 使用 Fortran 顺序，浏览器本地库暂不支持。",
+    en: "This NPY uses Fortran order, which the browser-local library does not support.",
+  },
+  local_lut_error_npy_dtype: {
+    zh: "该 NPY 的数据类型不受支持；请使用数值 RGB 数组。",
+    en: "This NPY dtype is not supported; use a numeric RGB array.",
+  },
+  local_lut_error_invalid_npz: {
+    zh: "无法解析 NPZ LUT：压缩包已损坏或缺少 rgb.npy。",
+    en: "Could not parse the NPZ LUT: the archive is corrupt or lacks rgb.npy.",
+  },
+  local_lut_error_storage: {
+    zh: "浏览器无法保存该 LUT：IndexedDB 不可用或存储空间不足。",
+    en: "The browser could not store this LUT: IndexedDB is unavailable or out of space.",
+  },
   local_project_import_failed: {
     zh: "无法导入 .lum 项目",
     en: "Could not import .lum project",
