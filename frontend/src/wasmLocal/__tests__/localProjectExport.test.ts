@@ -87,6 +87,7 @@ function converterPayload(
         target_width_mm: TARGET_WIDTH_MM,
         target_height_mm: TARGET_HEIGHT_MM,
         quantize_colors: quantizeColors,
+        enable_cleanup: false,
       },
       source: {
         source_version: "material",
@@ -338,6 +339,7 @@ describe("buildLocalLumProject", () => {
     expect(exported.settings.layerCount).toBe(5);
     expect(exported.settings.layerHeightMm).toBe(0.08);
     expect(exported.settings.quantizeColors).toBe(48);
+    expect(exported.settings.cleanupEnabled).toBe(false);
     expect(exported.settings.spacerThick).toBe(1.2);
     expect(exported.settings.targetWidthMm).toBe(TARGET_WIDTH_MM);
     expect(exported.settings.targetHeightMm).toBe(TARGET_HEIGHT_MM);
@@ -392,6 +394,7 @@ describe("buildLocalLumProject", () => {
     expect(state.materialLayerCount).toBe(5);
     expect(state.materialLayerHeightMm).toBe(0.08);
     expect(state.quantize_colors).toBe(48);
+    expect(state.enable_cleanup).toBe(false);
     expect(state.spacer_thick).toBe(1.2);
     expect(state.structure_mode).toBe(StructureMode.SINGLE_SIDED);
     expect(state.selectedMaterialDirNames).toEqual(DIRECTORIES.slice(0, 4));
@@ -411,6 +414,7 @@ describe("buildLocalLumProject", () => {
     expect(input.colorMode).toBe(ColorMode.FOUR_COLOR_RYBW);
     expect(input.colorLayers).toBe(5);
     expect(input.quantizeColors).toBe(48);
+    expect(input.enableCleanup).toBe(false);
   });
 
   it("preserves a non-default quantize count through import, export and import", async () => {

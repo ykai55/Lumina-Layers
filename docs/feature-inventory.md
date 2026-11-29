@@ -180,9 +180,16 @@ optional enhancements, not prerequisites.
      color detection needs the backend and stays visible but disabled locally.
    - `.lum` import/export accepts any supported local count (8–255) and
      preserves it; only values outside that range are rejected.
-   - Cleanup, colour matching, hue protection and separate backing should be
-     wired or return an explicit unsupported state; hiding is a later polish
-     decision, not part of this migration.
+   - Isolated pixel cleanup is wired into the local label pipeline. The
+     existing control reaches the pipeline worker, strict 8-neighbour isolates
+     are replaced by the neighbour mode before the preview and mesh consume the
+     labels, and changing the toggle invalidates the retained result. `.lum`
+     import/export preserves the flag. The local path resolves every target
+     label to its fixed-layer recipe stack first, so isolation and the copied
+     neighbour use the same material-stack identity as the backend.
+   - Colour matching, hue protection and separate backing should be wired or
+     return an explicit unsupported state; hiding is a later polish decision,
+     not part of this migration.
 5. **Local 3D preview**
    - Done for the generated local result: the center panel switches between the
      2D top-layer map and a Three.js view that parses the in-memory 3MF with

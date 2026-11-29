@@ -224,6 +224,7 @@ export async function buildLocalLumProject(
     materialBackingMaterialDirName: backingMaterialDirectoryName,
     quantize_colors: plan.quantizeColors,
     quantize_colors_unlocked: false,
+    enable_cleanup: state.enable_cleanup !== false,
     spacer_thick: 1.2,
     structure_mode: StructureMode.SINGLE_SIDED,
     separate_backing: false,

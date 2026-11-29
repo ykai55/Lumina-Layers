@@ -42,6 +42,7 @@ export interface LumProjectSettings {
   targetWidthMm: number | null;
   targetHeightMm: number | null;
   quantizeColors: number | null;
+  cleanupEnabled: boolean | null;
   layerCount: number | null;
   minLayerCount: number | null;
   maxLayerCount: number | null;
@@ -420,6 +421,14 @@ export async function readLumProject(
         base.quantize_colors,
         "converter.payload.recipe.base.quantize_colors",
       ),
+      cleanupEnabled:
+        base.enable_cleanup === undefined || base.enable_cleanup === null
+          ? null
+          : booleanValue(
+              base.enable_cleanup,
+              "converter.payload.recipe.base.enable_cleanup",
+              true,
+            ),
       layerCount:
         finiteNumber(
           source?.material_layer_count,

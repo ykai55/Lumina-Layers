@@ -51,7 +51,11 @@ The local converter supports a single raster image, four, six, or eight offline
 materials, one backing, 4-Color RYBW / six-color / 8-Color Max palette metadata
 for those counts, 8–255 quantized colours (48 by default), 0.08 mm colour
 layers, 1.2 mm backing, standard 0.4 mm/px or high-fidelity 0.2 mm/px, and a
-bundled BambuStudio device set.
+bundled BambuStudio device set. Isolated pixel cleanup uses the existing
+control in the local pipeline: target labels are resolved to their recipe
+stacks, strict 8-neighbour stack outliers are replaced by the neighbour mode
+in both the preview and mesh label grids before geometry is built, and toggling
+it drops a retained result.
 Four materials keep the validated 5–10 layer range; six materials support 5–7
 layers and eight materials support 5–6 layers. Six materials at eight or more
 layers and eight materials at seven or more layers are rejected with a layer-cap
@@ -69,8 +73,9 @@ surface, batch) are not exposed.
 The upload/drop zone also accepts a `.lum` project in this build. The project
 ZIP (`manifest.json`, converter document, primary image and `materials.zip`) is
 parsed in the page with fflate; the primary image, embedded material archive,
-selected material directories, dimensions, colour layers, layer height and
-BambuStudio printer/nozzle/plate are mapped into the existing converter state.
+selected material directories, dimensions, colour layers, layer height,
+isolated-pixel cleanup and BambuStudio printer/nozzle/plate are mapped into the
+existing converter state.
 Generation uses the embedded archive, so imported material directories do not
 need to exist in `/offline-materials`. Projects outside the local subset
 (dynamic layers, quantize counts outside 8–255, non-0.08 mm layers, non-1.2 mm

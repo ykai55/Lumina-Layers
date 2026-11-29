@@ -34,6 +34,7 @@ export interface LocalWasmInput {
   backingLayers: number;
   colorMode: string;
   quantizeColors: number;
+  enableCleanup: boolean;
   machineUid: string;
   nozzleUid: string;
   buildPlateUid: string;
@@ -79,6 +80,14 @@ export interface LocalWasmResult {
     pixelScaleMm: number;
     layers: number;
     quantizeColors: number;
+    cleanup: {
+      enabled: boolean;
+      isolated: number;
+      replaced: number;
+      previewIsolated: number;
+      previewReplaced: number;
+      durationMs: number;
+    } | null;
     catalogRows: number | null;
     catalogCacheHit: boolean | null;
     fatcat: LocalWasmFatCatSummary | null;
@@ -106,7 +115,21 @@ interface PipelinePayload {
   meshShape: { width: number; height: number };
   meshLabels: Uint8Array;
   meshRecipes: number[] | null;
-  settings: { quantizeColors: number; minCap: number; maxCap: number; capCount: number };
+  settings: {
+    quantizeColors: number;
+    minCap: number;
+    maxCap: number;
+    capCount: number;
+    enableCleanup?: boolean;
+  };
+  cleanup?: {
+    enabled: boolean;
+    isolated: number;
+    replaced: number;
+    previewIsolated: number;
+    previewReplaced: number;
+    durationMs: number;
+  } | null;
   catalog: {
     source: string;
     rows: number | null;
@@ -379,6 +402,7 @@ function succeed(run: ActiveRun, message: MeshResultMessage, sha256: string): vo
       pixelScaleMm: stats.pixelScaleMm,
       layers: stats.layers,
       quantizeColors: run.pipeline?.settings.quantizeColors ?? run.input.quantizeColors,
+      cleanup: run.pipeline?.cleanup ?? null,
       catalogRows: run.pipeline?.catalog.rows ?? null,
       catalogCacheHit: run.pipeline?.catalog.cache_hit ?? null,
       fatcat: fatcat
@@ -512,6 +536,7 @@ export function localPipelineSettings(input: LocalWasmInput): {
   colorLayers: number;
   colorMode: string;
   layerHeightMm: number;
+  enableCleanup: boolean;
 } {
   return {
     quantizeColors: input.quantizeColors,
@@ -520,6 +545,7 @@ export function localPipelineSettings(input: LocalWasmInput): {
     colorLayers: input.colorLayers,
     colorMode: input.colorMode,
     layerHeightMm: input.layerHeightMm,
+    enableCleanup: input.enableCleanup,
   };
 }
 
@@ -530,6 +556,7 @@ export function buildLocalGenerationConfig(
 ): {
   schema: "lumina-local-generation-v1";
   quantize_colors: number;
+  enable_cleanup: boolean;
   color_layers: number;
   backing_layers: number;
   layer_height_mm: number;
@@ -538,6 +565,7 @@ export function buildLocalGenerationConfig(
   return {
     schema: "lumina-local-generation-v1",
     quantize_colors: quantizeColors,
+    enable_cleanup: input.enableCleanup,
     color_layers: input.colorLayers,
     backing_layers: input.backingLayers,
     layer_height_mm: input.layerHeightMm,

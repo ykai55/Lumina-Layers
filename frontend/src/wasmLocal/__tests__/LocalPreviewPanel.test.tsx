@@ -43,6 +43,7 @@ function makeResult(): LocalWasmResult {
       pixelScaleMm: 0.4,
       layers: 5,
       quantizeColors: 48,
+      cleanup: null,
       catalogRows: 48,
       catalogCacheHit: false,
       fatcat: null,
@@ -77,6 +78,7 @@ function setConverterForPanel(): void {
     materialDynamicLayerCountEnabled: false,
     source_version: "material",
     quantize_colors: 48,
+    enable_cleanup: true,
     spacer_thick: 1.2,
   });
 }
@@ -264,6 +266,20 @@ describe("LocalPreviewPanel", () => {
 
     act(() => {
       useLocalWasmUi.setState({ highFidelity: true });
+    });
+
+    await waitFor(() => {
+      expect(useLocalWasmUi.getState().lastResult).toBeNull();
+    });
+  });
+
+  it("clears a retained result when isolated pixel cleanup changes", async () => {
+    storeResultForCurrentPlan();
+    render(<LocalPreviewPanel />);
+    expect(screen.getByText(zh("local_preview_top_layer"))).toBeInTheDocument();
+
+    act(() => {
+      useConverterStore.setState({ enable_cleanup: false });
     });
 
     await waitFor(() => {

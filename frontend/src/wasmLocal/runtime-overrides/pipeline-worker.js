@@ -86,6 +86,113 @@ function intOr(value, fallback) {
   return Number.isFinite(n) ? Math.trunc(n) : fallback;
 }
 
+/*
+ * Strict isolated-pixel cleanup for target-label grids.
+ *
+ * The backend cleans the (H, W, N) material matrix: a pixel is isolated when
+ * its whole stack differs from every valid 8-neighbour stack, and it is
+ * replaced by the neighbour stack that contributed the 8-neighbour mode.
+ * The local pipeline resolves each target label to its recipe stack before
+ * this runs, so `stackIds` makes the comparison use material-stack identity,
+ * not merely target identity. Copies use the neighbour label that owns the
+ * mode stack. Decisions and copies both read the original grid, so
+ * replacements never cascade.
+ *
+ * Keep this function dependency-free: the unit test extracts this block from
+ * the worker source and runs it directly.
+ */
+// --- isolated label cleanup ---
+function cleanupIsolatedLabels(labels, width, height, stackIds) {
+  const w = Math.max(0, Math.trunc(Number(width)));
+  const h = Math.max(0, Math.trunc(Number(height)));
+  const isUint8 =
+    Object.prototype.toString.call(labels) === "[object Uint8Array]";
+  if (!isUint8 || labels.length !== w * h) {
+    throw new Error("isolated cleanup label grid size mismatch");
+  }
+  if (w === 0 || h === 0) {
+    return { labels: labels.slice(), isolated: 0, replaced: 0 };
+  }
+  const dirs = [
+    [-1, -1], [-1, 0], [-1, 1],
+    [0, -1], [0, 1],
+    [1, -1], [1, 0], [1, 1],
+  ];
+  const stackValues = new Int32Array(8);
+  const sourceLabels = new Uint8Array(8);
+  const counts = new Int32Array(8);
+  const out = labels.slice();
+  const hasStackIds = Boolean(stackIds && stackIds.length > 0);
+  let isolated = 0;
+  let replaced = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const index = y * w + x;
+      const center = labels[index];
+      const centerStack = hasStackIds ? stackIds[center] : center;
+      let neighbourCount = 0;
+      let differsFromAll = true;
+      for (let d = 0; d < dirs.length; d++) {
+        const ny = y + dirs[d][0];
+        const nx = x + dirs[d][1];
+        if (ny < 0 || ny >= h || nx < 0 || nx >= w) continue;
+        const value = labels[ny * w + nx];
+        const stackValue = hasStackIds ? stackIds[value] : value;
+        if (stackValue === centerStack) differsFromAll = false;
+        let slot = -1;
+        for (let i = 0; i < neighbourCount; i++) {
+          if (stackValues[i] === stackValue) {
+            slot = i;
+            break;
+          }
+        }
+        if (slot < 0) {
+          stackValues[neighbourCount] = stackValue;
+          sourceLabels[neighbourCount] = value;
+          counts[neighbourCount] = 1;
+          neighbourCount += 1;
+        } else {
+          counts[slot] += 1;
+        }
+      }
+      if (!differsFromAll || neighbourCount === 0) continue;
+      // Ties go to the stack first seen in direction order, matching the
+      // backend Counter.most_common insertion order.
+      let best = 0;
+      for (let i = 1; i < neighbourCount; i++) {
+        if (counts[i] > counts[best]) best = i;
+      }
+      out[index] = sourceLabels[best];
+      isolated += 1;
+      replaced += 1;
+    }
+  }
+  return { labels: out, isolated, replaced };
+}
+
+function stackIdsForRecipes(recipes, targetCount, colorLayers) {
+  if (!recipes || recipes.length < targetCount * colorLayers) return null;
+  const ids = new Uint8Array(targetCount);
+  const seen = new Map();
+  let next = 0;
+  for (let target = 0; target < targetCount; target++) {
+    const offset = target * colorLayers;
+    let key = "";
+    for (let layer = 0; layer < colorLayers; layer++) {
+      key += `${recipes[offset + layer]},`;
+    }
+    let id = seen.get(key);
+    if (id === undefined) {
+      id = next;
+      next += 1;
+      seen.set(key, id);
+    }
+    ids[target] = id;
+  }
+  return ids;
+}
+// --- end isolated label cleanup ---
+
 function normalizeConfig(raw) {
   const input = raw || {};
   const settings = input.settings || {};
@@ -101,6 +208,7 @@ function normalizeConfig(raw) {
     maxCap,
     capCount: maxCap - minCap + 1,
     colorLayers: Math.max(1, Math.min(30, intOr(input.colorLayers ?? settings.colorLayers, DEFAULTS.colorLayers))),
+    enableCleanup: input.enableCleanup !== false && settings.enableCleanup !== false,
     previewMaxWidth: Math.max(32, intOr(input.previewMaxWidth, DEFAULTS.previewMaxWidth)),
     previewMaxHeight: Math.max(32, intOr(input.previewMaxHeight, DEFAULTS.previewMaxHeight)),
     meshWidth: Math.max(1, intOr(input.meshWidth, DEFAULTS.meshWidth)),
@@ -1349,8 +1457,8 @@ async function runPipeline(runId, mode, rawConfig) {
   const result = JSON.parse(rawResult);
 
   const sourceRgb = pyodide.FS.readFile("/tmp/bridge_resized.rgb").slice();
-  const labels = pyodide.FS.readFile("/tmp/bridge_labels.u8").slice();
-  const meshLabels = pyodide.FS.readFile("/tmp/bridge_mesh_labels.u8").slice();
+  let labels = pyodide.FS.readFile("/tmp/bridge_labels.u8").slice();
+  let meshLabels = pyodide.FS.readFile("/tmp/bridge_mesh_labels.u8").slice();
   const meshPreviewRgb = pyodide.FS.readFile("/tmp/bridge_mesh_preview.rgb").slice();
   const pixelCount = result.shape[0] * result.shape[1];
   const meshPixelCount = result.mesh_shape[0] * result.mesh_shape[1];
@@ -1383,6 +1491,46 @@ async function runPipeline(runId, mode, rawConfig) {
   // Never invent a backing slot: the app fails closed when the project
   // catalog does not report one.
   const backingMaterial = catalog.backing_index_user ?? null;
+
+  // Cleanup runs after target mapping and recipe resolution, before the
+  // preview/mesh consume the labels. Both grids use the same target->recipe
+  // stacks, so the backend's material-stack identity is preserved even when
+  // distinct targets resolve to the same recipe.
+  const cleanup = {
+    enabled: config.enableCleanup,
+    isolated: 0,
+    replaced: 0,
+    previewIsolated: 0,
+    previewReplaced: 0,
+    durationMs: 0,
+  };
+  if (config.enableCleanup) {
+    const cleanupStart = now();
+    const stackIds = stackIdsForRecipes(
+      meshRecipes,
+      config.quantizeColors,
+      config.colorLayers,
+    );
+    const previewCleanup = cleanupIsolatedLabels(
+      labels,
+      result.shape[1],
+      result.shape[0],
+      stackIds,
+    );
+    const meshCleanup = cleanupIsolatedLabels(
+      meshLabels,
+      result.mesh_shape[1],
+      result.mesh_shape[0],
+      stackIds,
+    );
+    labels = previewCleanup.labels;
+    meshLabels = meshCleanup.labels;
+    cleanup.previewIsolated = previewCleanup.isolated;
+    cleanup.previewReplaced = previewCleanup.replaced;
+    cleanup.isolated = meshCleanup.isolated;
+    cleanup.replaced = meshCleanup.replaced;
+    cleanup.durationMs = now() - cleanupStart;
+  }
 
   let verification = { available: false, reason: "saved numba outputs cover only 48 colours / 5–10 layers" };
   let pipelineCheck = null;
@@ -1546,6 +1694,7 @@ async function runPipeline(runId, mode, rawConfig) {
       kmeansIter: config.kmeansIter,
       kmeansAttempts: config.kmeansAttempts,
       seed: config.seed,
+      enableCleanup: config.enableCleanup,
     },
     project: config.project,
     catalog: catalogSummary,
@@ -1576,6 +1725,7 @@ async function runPipeline(runId, mode, rawConfig) {
     searchCompare,
     paletteCompare,
     centerLabDiff,
+    cleanup,
     stage: {
       pyodide_init_ms: run.pyodide_init_ms,
       package_load_ms: run.package_load_ms,
@@ -1596,6 +1746,7 @@ async function runPipeline(runId, mode, rawConfig) {
       mesh_resize_ms: result.mesh_resize_ms,
       mesh_lab_ms: result.mesh_lab_ms,
       mesh_labels_ms: result.mesh_labels_ms,
+      cleanup_ms: cleanup.durationMs,
       search_pipeline_ms: pipeline.elapsed_ms,
       search_verify_ms: verification.search_ms ?? null,
       worker_total_ms: now() - runStart,

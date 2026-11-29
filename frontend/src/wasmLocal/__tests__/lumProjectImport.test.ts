@@ -58,6 +58,7 @@ function converterPayload(options: {
   layerCount?: number;
   dynamicLayerCount?: boolean;
   quantizeColors?: number;
+  cleanup?: boolean;
   layerHeight?: number;
   spacerThick?: number;
   structureMode?: string;
@@ -85,6 +86,7 @@ function converterPayload(options: {
         target_width_mm: 48,
         target_height_mm: 60,
         quantize_colors: options.quantizeColors ?? 48,
+        enable_cleanup: options.cleanup ?? true,
       },
       source: {
         source_version: "material",
@@ -201,6 +203,7 @@ describe("readLumProject", () => {
     expect(project.settings.targetHeightMm).toBe(60);
     expect(project.settings.layerCount).toBe(5);
     expect(project.settings.layerHeightMm).toBe(0.08);
+    expect(project.settings.cleanupEnabled).toBe(true);
     expect(project.settings.device.printerModel).toBe("bambu-lab-x2d");
   });
 
@@ -220,6 +223,7 @@ describe("inspectLocalLumProject", () => {
     expect(inspected.plan?.colorMode).toBe(ColorMode.FOUR_COLOR_RYBW);
     expect(inspected.plan?.colorLayers).toBe(5);
     expect(inspected.plan?.quantizeColors).toBe(48);
+    expect(inspected.plan?.cleanupEnabled).toBe(true);
     expect(inspected.plan?.materialDirectories).toEqual(DIRECTORIES);
     expect(inspected.plan?.backingMaterialDirectoryName).toBe("brand/white");
     expect(inspected.plan?.device.printerModel).toBe("bambu-lab-x2d");
@@ -368,6 +372,20 @@ describe("importLocalLumProject", () => {
     const state = useConverterStore.getState();
     expect(state.quantize_colors).toBe(64);
     expect(localConverterStatePatch(state).quantize_colors).toBeUndefined();
+  });
+
+  it("preserves a disabled isolated-pixel cleanup toggle", async () => {
+    const project = await readFixture({ cleanup: false });
+    const inspected = inspectLocalLumProject(project);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan?.cleanupEnabled).toBe(false);
+
+    importLocalLumProject(project, inspected.plan!);
+    const state = useConverterStore.getState();
+    expect(state.enable_cleanup).toBe(false);
+
+    const { input } = await buildLocalWasmInput(state, useSettingsStore.getState());
+    expect(input.enableCleanup).toBe(false);
   });
 
   it("does not change state when the project is unsupported", async () => {

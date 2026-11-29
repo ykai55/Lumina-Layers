@@ -41,6 +41,7 @@ function state(overrides: Partial<Record<string, unknown>> = {}): ConverterState
     materialDynamicLayerCountEnabled: false,
     materialLayerHeightMm: 0.08,
     quantize_colors: 48,
+    enable_cleanup: true,
     selectedMaterialDirNames: MATERIALS.slice(0, 4),
     materialBackingMaterialDirName: "brand/white",
     projectSettings: null,
@@ -124,6 +125,21 @@ describe("inspectLocalWasm", () => {
     converter.projectSourceKey = converterSourceKey(converter);
     const { input } = await buildLocalWasmInput(converter, settings());
     expect(input.quantizeColors).toBe(128);
+  });
+
+  it("defaults cleanup on and carries a disabled toggle into the worker input", async () => {
+    expect(inspectLocalWasm(state(), settings()).enableCleanup).toBe(true);
+
+    const converter = state({ enable_cleanup: false });
+    converter.projectMaterialArchiveFile = new File(
+      [new Uint8Array([1, 2, 3])],
+      "materials.zip",
+      { type: "application/zip" },
+    );
+    converter.projectSourceKey = converterSourceKey(converter);
+    const { plan, input } = await buildLocalWasmInput(converter, settings());
+    expect(plan.enableCleanup).toBe(false);
+    expect(input.enableCleanup).toBe(false);
   });
 
   it("accepts six materials at five layers and derives the six-color mode", () => {

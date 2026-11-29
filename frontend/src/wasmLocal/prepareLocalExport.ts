@@ -46,6 +46,7 @@ export interface LocalWasmPlan {
   layerHeightMm: number;
   backingMm: number;
   quantizeColors: number;
+  enableCleanup: boolean;
   materialCount: number;
   colorMode: ColorMode | null;
   maxColorLayers: number;
@@ -117,6 +118,7 @@ export function inspectLocalWasm(
   const quantizeColors = localSupportsQuantizeColors(requestedQuantizeColors)
     ? requestedQuantizeColors
     : clampLocalQuantizeColors(requestedQuantizeColors);
+  const enableCleanup = state.enable_cleanup !== false;
   const materialNames = materialDirectories.map(lastSegment);
   const backingName = state.materialBackingMaterialDirName
     ? lastSegment(state.materialBackingMaterialDirName)
@@ -232,6 +234,7 @@ export function inspectLocalWasm(
     layerHeightMm: Number.isFinite(layerHeightMm) ? layerHeightMm : SUPPORTED_LAYER_HEIGHT_MM,
     backingMm,
     quantizeColors,
+    enableCleanup,
     materialCount,
     colorMode: localColorModeForMaterialCount(materialCount),
     maxColorLayers,
@@ -317,6 +320,7 @@ export async function buildLocalWasmInput(
       backingLayers: plan.backingLayers,
       colorMode,
       quantizeColors: plan.quantizeColors,
+      enableCleanup: plan.enableCleanup,
       machineUid: plan.machineUid,
       nozzleUid: plan.nozzleUid,
       buildPlateUid: plan.buildPlateUid,

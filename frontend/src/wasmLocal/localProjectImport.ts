@@ -86,6 +86,7 @@ export interface LocalLumProjectPlan {
   colorLayers: number;
   layerHeightMm: number;
   quantizeColors: number;
+  cleanupEnabled: boolean;
   materialDirectories: string[];
   backingMaterialDirectoryName: string;
   device: ResolvedLocalBambuDevice;
@@ -600,6 +601,7 @@ export function inspectLocalLumProject(
       colorLayers,
       layerHeightMm: settings.layerHeightMm ?? SUPPORTED_LAYER_HEIGHT_MM,
       quantizeColors: settings.quantizeColors,
+      cleanupEnabled: settings.cleanupEnabled ?? true,
       materialDirectories: directories,
       backingMaterialDirectoryName,
       device,
@@ -626,6 +628,7 @@ function buildLocalProjectStatePatch(
     backingOutput: "same_project",
     quantize_colors: plan.quantizeColors,
     quantize_colors_unlocked: false,
+    enable_cleanup: plan.cleanupEnabled,
     materialLayerCount: plan.colorLayers,
     materialLayerHeightMm: plan.layerHeightMm,
     materialDynamicLayerCountEnabled: false,
