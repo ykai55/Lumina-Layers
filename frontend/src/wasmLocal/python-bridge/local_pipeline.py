@@ -19,6 +19,7 @@ import time
 
 import numpy as np
 from PIL import Image
+from scipy.spatial import KDTree
 
 from config import MIN_PRINTABLE_ALPHA
 from core.pipeline.processing_ops.color_histogram import count_visible_rgb
@@ -143,6 +144,11 @@ def quantize_high_fidelity_palette(
     mask_solid: np.ndarray,
     quantize_colors: int,
     palette_scope: str = "visible",
+    *,
+    lut_lab: np.ndarray | None = None,
+    lut_rgb: np.ndarray | None = None,
+    lut_tree: KDTree | None = None,
+    use_lut_constrained: bool = False,
 ) -> dict:
     """Run the shared quantizer and derive the sorted palette for one scope.
 
@@ -153,6 +159,9 @@ def quantize_high_fidelity_palette(
 
     ``palette_scope="visible"`` uses ``count_visible_rgb(quantized,
     mask_solid)``, the backend material-archive branch's palette rule.
+
+    The LUT tables are passed through only for LUT-constrained quantization, so
+    they must be the same filtered rows and KDTree the matcher uses.
     """
     if palette_scope == "all":
         palette_mask = np.ones(mask_solid.shape, dtype=bool)
@@ -161,7 +170,14 @@ def quantize_high_fidelity_palette(
     else:
         raise ValueError(f"unknown palette scope: {palette_scope}")
     started = time.perf_counter()
-    quantized = quantize_high_fidelity_raster(rgb, int(quantize_colors))
+    quantized = quantize_high_fidelity_raster(
+        rgb,
+        int(quantize_colors),
+        lut_lab=lut_lab if use_lut_constrained else None,
+        lut_rgb=lut_rgb if use_lut_constrained else None,
+        lut_tree=lut_tree if use_lut_constrained else None,
+        use_lut_constrained=use_lut_constrained,
+    )
     quantize_ms = (time.perf_counter() - started) * 1000.0
     palette_started = time.perf_counter()
     palette, counts = count_visible_rgb(quantized, palette_mask)
@@ -186,6 +202,9 @@ def run_browser_high_fidelity_raster(
     quantize_colors: int,
     auto_dynamic_range: bool = False,
     lut_rgb: np.ndarray | None = None,
+    lut_lab: np.ndarray | None = None,
+    lut_tree: KDTree | None = None,
+    use_lut_constrained: bool = False,
     catalog_lab: np.ndarray | None = None,
     preview_max_width: int = 300,
     preview_max_height: int = 375,
@@ -195,7 +214,8 @@ def run_browser_high_fidelity_raster(
 
     ``palette_scope`` selects the backend branch being mirrored: ``"all"`` for
     the high-fidelity LUT processor, ``"visible"`` for the material-archive
-    branch.
+    branch. ``use_lut_constrained`` sends the same filtered LUT rows and KDTree
+    to the shared quantizer as ``LuminaImageProcessor``.
     """
     prepared = load_high_fidelity_raster(
         image_bytes,
@@ -209,6 +229,10 @@ def run_browser_high_fidelity_raster(
         prepared["mask_solid"],
         quantize_colors,
         palette_scope=palette_scope,
+        lut_lab=lut_lab,
+        lut_rgb=lut_rgb,
+        lut_tree=lut_tree,
+        use_lut_constrained=use_lut_constrained,
     )
     preview_started = time.perf_counter()
     preview_labels = downsample_grid(

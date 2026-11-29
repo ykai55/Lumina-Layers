@@ -237,6 +237,233 @@ print(json.dumps({
     expect(parity.pixelScaleMm).toBeCloseTo(LOCAL_HIGH_FIDELITY_PIXEL_MM);
   });
 
+  it("matches the backend processor with LUT-constrained quantization and matching", () => {
+    const parity = runPythonBridgeTest(`
+import json
+import numpy as np
+
+from config import ModelingMode
+from core.image_processing import LuminaImageProcessor, _unique_rgb_rows_fast
+from local_algorithms import cleanup_label_grid
+from local_lut_bridge import get_lut_runtime, load_local_lut, match_centers
+from local_pipeline import run_browser_high_fidelity_raster
+
+image_path = ${JSON.stringify(IMAGE)}
+lut_path = ${JSON.stringify(LUT)}
+raw = open(image_path, "rb").read()
+
+loaded = load_local_lut(lut_path, require_runtime=True)
+runtime = get_lut_runtime(loaded["handle"])
+local = run_browser_high_fidelity_raster(
+    raw,
+    target_width_mm=20.0,
+    quantize_colors=8,
+    auto_dynamic_range=True,
+    lut_rgb=runtime.rgb,
+    lut_lab=runtime.lut_lab,
+    lut_tree=runtime.kdtree,
+    use_lut_constrained=True,
+    preview_max_width=300,
+    preview_max_height=375,
+    palette_scope="all",
+)
+palette = local["palette"]
+indices = match_centers(
+    loaded["handle"],
+    palette,
+    use_lut_constrained=True,
+    hue_weight=0.5,
+    chroma_gate=15,
+)
+recipes = runtime.stacks[indices]
+cleaned, _replaced = cleanup_label_grid(
+    local["labels"].reshape(-1),
+    local["labels"].shape[1],
+    local["labels"].shape[0],
+    recipes.reshape(-1),
+    5,
+    palette.shape[0],
+)
+cleaned_labels = cleaned.reshape(local["labels"].shape)
+local_matrix = recipes[cleaned_labels]
+
+processor = LuminaImageProcessor(
+    lut_path,
+    "8-Color Max",
+    color_layers=5,
+    hue_weight=0.5,
+    use_lut_constrained=True,
+)
+backend = processor.process_image(
+    image_path,
+    20.0,
+    ModelingMode.HIGH_FIDELITY,
+    8,
+    blur_kernel=0,
+    smooth_sigma=10,
+)
+backend_colors = _unique_rgb_rows_fast(backend["quantized_image"].reshape(-1, 3))
+backend_indices = np.asarray(
+    processor._match_high_fidelity_unique_colors(backend_colors),
+    dtype=np.int32,
+)
+backend_recipes = processor.ref_stacks[backend_indices]
+
+print(json.dumps({
+    "paletteMatch": bool(np.array_equal(palette, backend_colors)),
+    "indicesMatch": bool(np.array_equal(indices, backend_indices)),
+    "recipesMatch": bool(np.array_equal(recipes, backend_recipes)),
+    "matrixMatch": bool(np.array_equal(local_matrix, backend["material_matrix"])),
+    "matchedRgbMatch": bool(np.array_equal(
+        runtime.rgb[indices][cleaned_labels],
+        backend["matched_rgb"],
+    )),
+    "lutRgbMatch": bool(np.array_equal(runtime.rgb, processor.lut_rgb)),
+    "lutLabMatch": bool(np.array_equal(runtime.lut_lab, processor.lut_lab)),
+    "hueDisabled": processor.hue_weight == 0.0 and processor.hue_matcher is None,
+    "palette": palette.tolist(),
+    "indices": indices.tolist(),
+}))
+`) as {
+      paletteMatch: boolean;
+      indicesMatch: boolean;
+      recipesMatch: boolean;
+      matrixMatch: boolean;
+      matchedRgbMatch: boolean;
+      lutRgbMatch: boolean;
+      lutLabMatch: boolean;
+      hueDisabled: boolean;
+      palette: number[][];
+      indices: number[];
+    };
+
+    expect(parity.paletteMatch).toBe(true);
+    expect(parity.indicesMatch).toBe(true);
+    expect(parity.recipesMatch).toBe(true);
+    expect(parity.matrixMatch).toBe(true);
+    expect(parity.matchedRgbMatch).toBe(true);
+    expect(parity.lutRgbMatch).toBe(true);
+    expect(parity.lutLabMatch).toBe(true);
+    expect(parity.hueDisabled).toBe(true);
+    expect(parity.palette).toHaveLength(8);
+    expect(parity.indices).toHaveLength(8);
+  });
+
+  it("matches the backend processor with hue protection and precise matching off", () => {
+    const parity = runPythonBridgeTest(`
+import json
+import numpy as np
+
+from config import ModelingMode
+from core.image_processing import LuminaImageProcessor, _unique_rgb_rows_fast
+from local_algorithms import cleanup_label_grid
+from local_lut_bridge import load_local_lut, match_centers
+from local_pipeline import run_browser_high_fidelity_raster
+
+image_path = ${JSON.stringify(IMAGE)}
+lut_path = ${JSON.stringify(LUT)}
+raw = open(image_path, "rb").read()
+
+loaded = load_local_lut(lut_path, require_runtime=True)
+local = run_browser_high_fidelity_raster(
+    raw,
+    target_width_mm=20.0,
+    quantize_colors=8,
+    auto_dynamic_range=True,
+    lut_rgb=loaded["_rgb"],
+    preview_max_width=300,
+    preview_max_height=375,
+    palette_scope="all",
+)
+palette = local["palette"]
+indices = match_centers(
+    loaded["handle"],
+    palette,
+    hue_weight=0.5,
+    chroma_gate=25,
+    use_lut_constrained=False,
+)
+recipes = loaded["_stacks"][indices]
+cleaned, _replaced = cleanup_label_grid(
+    local["labels"].reshape(-1),
+    local["labels"].shape[1],
+    local["labels"].shape[0],
+    recipes.reshape(-1),
+    5,
+    palette.shape[0],
+)
+cleaned_labels = cleaned.reshape(local["labels"].shape)
+local_matrix = recipes[cleaned_labels]
+
+processor = LuminaImageProcessor(
+    lut_path,
+    "8-Color Max",
+    color_layers=5,
+    hue_weight=0.5,
+    chroma_gate=25,
+    use_lut_constrained=False,
+)
+backend = processor.process_image(
+    image_path,
+    20.0,
+    ModelingMode.HIGH_FIDELITY,
+    8,
+    blur_kernel=0,
+    smooth_sigma=10,
+)
+backend_colors = _unique_rgb_rows_fast(backend["quantized_image"].reshape(-1, 3))
+backend_indices = np.asarray(
+    processor._match_high_fidelity_unique_colors(backend_colors),
+    dtype=np.int32,
+)
+backend_recipes = processor.ref_stacks[backend_indices]
+plain_indices = match_centers(loaded["handle"], palette, use_lut_constrained=False)
+backend_plain = np.asarray(
+    LuminaImageProcessor(lut_path, "8-Color Max", color_layers=5)
+    ._match_high_fidelity_unique_colors(backend_colors),
+    dtype=np.int32,
+)
+
+print(json.dumps({
+    "paletteMatch": bool(np.array_equal(palette, backend_colors)),
+    "indicesMatch": bool(np.array_equal(indices, backend_indices)),
+    "recipesMatch": bool(np.array_equal(recipes, backend_recipes)),
+    "matrixMatch": bool(np.array_equal(local_matrix, backend["material_matrix"])),
+    "matchedRgbMatch": bool(np.array_equal(
+        loaded["_rgb"][indices][cleaned_labels],
+        backend["matched_rgb"],
+    )),
+    "hueChangedMatches": bool(np.any(indices != plain_indices)),
+    "backendHueChangedMatches": bool(np.any(backend_indices != backend_plain)),
+    "hueWeight": processor.hue_weight,
+    "palette": palette.tolist(),
+    "indices": indices.tolist(),
+}))
+`) as {
+      paletteMatch: boolean;
+      indicesMatch: boolean;
+      recipesMatch: boolean;
+      matrixMatch: boolean;
+      matchedRgbMatch: boolean;
+      hueChangedMatches: boolean;
+      backendHueChangedMatches: boolean;
+      hueWeight: number;
+      palette: number[][];
+      indices: number[];
+    };
+
+    expect(parity.paletteMatch).toBe(true);
+    expect(parity.indicesMatch).toBe(true);
+    expect(parity.recipesMatch).toBe(true);
+    expect(parity.matrixMatch).toBe(true);
+    expect(parity.matchedRgbMatch).toBe(true);
+    expect(parity.hueChangedMatches).toBe(true);
+    expect(parity.backendHueChangedMatches).toBe(true);
+    expect(parity.hueWeight).toBe(0.5);
+    expect(parity.palette).toHaveLength(8);
+    expect(parity.indices).toHaveLength(8);
+  });
+
   it("uses the visible palette for material-source runs", () => {
     const scope = runPythonBridgeTest(`
 import json
@@ -337,9 +564,9 @@ loaded = load_local_lut(lut_path, require_runtime=True)
 original = local_pipeline.quantize_high_fidelity_raster
 calls = []
 
-def spy(rgb, n_colors):
+def spy(rgb, n_colors, **kwargs):
     calls.append(int(n_colors))
-    return original(rgb, n_colors)
+    return original(rgb, n_colors, **kwargs)
 
 local_pipeline.quantize_high_fidelity_raster = spy
 try:

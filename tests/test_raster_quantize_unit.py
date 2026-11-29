@@ -15,6 +15,7 @@ from core.material_color_solver import MaterialParams
 from core.pipeline.p03_core_processing import _run_material_archive_branch
 from core.pipeline.processing_ops.bilateral_filter import apply_bilateral_filter
 from core.pipeline.processing_ops.kmeans_quantizer import quantize_colors
+from core.pipeline.processing_ops.lut_loader import load_lut
 from core.pipeline.processing_ops.median_filter import apply_median_filter
 from core.pipeline.processing_ops.raster_quantize import (
     quantize_high_fidelity_raster,
@@ -46,6 +47,63 @@ def test_quantize_high_fidelity_raster_matches_inline_sequence() -> None:
     assert actual.dtype == np.uint8
     assert actual.shape == rgb.shape
     np.testing.assert_array_equal(actual, expected)
+
+
+EIGHT_COLOR_LUT = (
+    "tests/fixtures/frozen_assets/luts/8c/"
+    "Aliz&PLA&8色红-黄-蓝-品红-青-白-绿-黑&20260213.npy"
+)
+
+
+def test_quantize_high_fidelity_raster_keeps_unconstrained_output_with_lut_tables() -> None:
+    rgb = _noisy_rgb()
+    lut = load_lut(EIGHT_COLOR_LUT, "8-Color Max", color_layers=5)
+
+    unconstrained = quantize_high_fidelity_raster(rgb, 8)
+    with_inactive_tables = quantize_high_fidelity_raster(
+        rgb,
+        8,
+        lut_lab=lut["lut_lab"],
+        lut_rgb=lut["lut_rgb"],
+        lut_tree=lut["kdtree"],
+        use_lut_constrained=False,
+    )
+
+    np.testing.assert_array_equal(with_inactive_tables, unconstrained)
+    unique = np.unique(unconstrained.reshape(-1, 3), axis=0)
+    assert unique.shape[0] <= 8
+
+
+def test_quantize_high_fidelity_raster_matches_lut_constrained_processor() -> None:
+    rgb = _noisy_rgb()
+    lut = load_lut(EIGHT_COLOR_LUT, "8-Color Max", color_layers=5)
+    processor = LuminaImageProcessor(
+        EIGHT_COLOR_LUT,
+        "8-Color Max",
+        color_layers=5,
+        use_lut_constrained=True,
+    )
+
+    expected, _unique_colors, _processed = processor._prepare_high_fidelity_images(
+        rgb,
+        8,
+        0,
+        10,
+    )
+    actual = quantize_high_fidelity_raster(
+        rgb,
+        8,
+        lut_lab=lut["lut_lab"],
+        lut_rgb=lut["lut_rgb"],
+        lut_tree=lut["kdtree"],
+        use_lut_constrained=True,
+    )
+
+    np.testing.assert_array_equal(actual, expected)
+    assert processor.use_lut_constrained is True
+    assert np.unique(actual.reshape(-1, 3), axis=0).shape[0] <= 8
+    lut_rows = {tuple(row) for row in lut["lut_rgb"].tolist()}
+    assert {tuple(row) for row in actual.reshape(-1, 3).tolist()} <= lut_rows
 
 
 def test_high_fidelity_scale_matches_backend_calc_dimensions() -> None:

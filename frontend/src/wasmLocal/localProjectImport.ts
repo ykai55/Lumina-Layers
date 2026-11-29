@@ -95,6 +95,10 @@ export interface LocalLumProjectPlan {
   quantizeColors: number;
   cleanupEnabled: boolean;
   autoDynamicRange: boolean;
+  useLutConstrained: boolean;
+  hueEnabled: boolean;
+  hueWeight: number;
+  chromaGate: number;
   backingInfillDensityPercent: number;
   separateBacking: boolean;
   backingOutput: LocalBackingOutput;
@@ -668,6 +672,14 @@ export async function inspectLocalLumProject(
       quantizeColors: settings.quantizeColors,
       cleanupEnabled: settings.cleanupEnabled ?? true,
       autoDynamicRange: settings.autoDynamicRange ?? false,
+      useLutConstrained: settings.useLutConstrained === true,
+      hueEnabled: settings.hueEnable === true,
+      hueWeight:
+        settings.hueEnable === true &&
+        settings.useLutConstrained !== true
+          ? 0.5
+          : 0,
+      chromaGate: settings.chromaGate ?? 15,
       backingInfillDensityPercent,
       separateBacking,
       backingOutput,
@@ -702,6 +714,9 @@ function buildLocalProjectStatePatch(
     quantize_colors_unlocked: false,
     enable_cleanup: plan.cleanupEnabled,
     auto_dynamic_range: plan.autoDynamicRange,
+    use_lut_constrained: plan.useLutConstrained,
+    hue_enable: plan.hueEnabled,
+    chroma_gate: plan.chromaGate,
     materialLayerCount: plan.colorLayers,
     materialLayerHeightMm: plan.layerHeightMm,
     materialDynamicLayerCountEnabled: false,

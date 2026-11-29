@@ -92,10 +92,14 @@ prove the fixed true-L* target applies while the legacy 0–255 target is
 
 ## A4 — LUT parsing/apply
 
-Status: Done for 4/5/6/8-color parsing, recipes, resolution, quantization and
-exact matching. Parsing and recipe reconstruction run through the shared Python
-manager in Pyodide; the raster path uses the backend 10 px/mm grid and shared
-quantizer, and matching calls `lut_color_matcher.match_db_colors` through SciPy.
+Status: Done for 4/5/6/8-color parsing, recipes, resolution, quantization,
+exact matching, Precise color matching and Hue protection. Parsing and recipe
+reconstruction run through the shared Python manager in Pyodide; the raster
+path uses the backend 10 px/mm grid and shared quantizer, and matching calls
+`lut_color_matcher.match_db_colors` through SciPy. Precise matching passes the
+same filtered `lut_rgb`/`lut_lab` and KDTree to LUT-constrained K-Means and
+matching; Hue protection builds `HueAwareColorMatcher` from those rows and is
+disabled when precise matching is on, exactly like `LuminaImageProcessor`.
 5-Color Extended uses the backend's six-layer 2468 recipes, five `ColorSystem`
 slots and Air (-1) members.
 
@@ -192,10 +196,12 @@ Bridge:
   the filtered `lut_rgb`, Top2Bottom `stacks`, the matcher's own
   `_rgb_to_lab` table, a SciPy `KDTree`, slots/palette and base channel.
   `load_local_lut(..., require_runtime=True)` returns a `handle`;
-  `match_centers(handle, centers_u8)` calls
-  `match_db_colors(..., hue_matcher=None)` and returns one row index per
-  centre. The 4-color remap/filter and 5/6/8-color Smart stacks are the same
-  rows returned as recipes.
+  `match_centers(handle, centers_u8, hue_weight=..., chroma_gate=...,
+  use_lut_constrained=...)` calls `match_db_colors` and returns one row index
+  per centre. With Hue protection on it builds the same
+  `HueAwareColorMatcher` from the cached rows as `LuminaImageProcessor`;
+  precise matching zeroes the hue weight first. The 4-color remap/filter and
+  5/6/8-color Smart stacks are the same rows returned as recipes.
 
 Five-color local path:
 
@@ -286,14 +292,20 @@ The local raster path now follows the backend high-fidelity order exactly:
 4. the shared auto dynamic-range compressor;
 5. `quantize_high_fidelity_raster()` from
    `core/pipeline/processing_ops/raster_quantize.py` runs bilateral sigma 10,
-   median kernel 0 and the shared K-Means quantizer;
+   median kernel 0 and the shared K-Means quantizer; with
+   `use_lut_constrained=True` it receives the same filtered LUT rows and KDTree
+   that matching uses, reproducing
+   `_prepare_high_fidelity_images(..., use_lut_constrained=True)`;
 6. `palette_scope="all"` (LUT) counts every quantized colour through
    `count_visible_rgb()` on the full grid, the same colour set as
    `_unique_rgb_rows_fast` (including colours that survive only in
    transparent regions); material-archive runs use
    `palette_scope="visible"` and `count_visible_rgb(quantized, mask_solid)`,
    the same palette rule as `_run_material_archive_branch`;
-7. `match_centers()` resolves LUT indices and recipes;
+7. `match_centers()` resolves LUT indices and recipes through
+   `match_db_colors`; when Hue protection is on it passes a
+   `HueAwareColorMatcher` built with `hue_weight=0.5` and the stored
+   `chroma_gate`, and precise matching forces `hue_weight=0` first;
 8. shared isolated-pixel cleanup runs on palette labels, then
    `mask_solid` (`alpha >= MIN_PRINTABLE_ALPHA`) writes `-1` air labels,
    mirroring `_apply_cleanup` followed by `_finalize_process_result`.
@@ -307,10 +319,16 @@ labels and never drives generation.
 Parity: `localPipelineParity.test.ts` runs the fixed 64×48 fixture with the 8c
 LUT. It compares the local palette, LUT indices, recipes, cleaned material
 matrix and matched RGB with `LuminaImageProcessor.process_image()` on the same
-target width. A 200×150 transparent fixture repeats that comparison for
-`mask_solid`, palette/indices/recipes, the cleaned `material_matrix` including
-`-1` air cells, and matched RGB on non-air cells; it also asserts every air
-label is `-1`. The same fixture with `palette_scope="visible"` is compared with
+target width. A second case enables precise matching with
+`use_lut_constrained=True` (and a requested hue weight, which the processor
+must ignore); it checks the filtered LUT rows, palette, indices, recipes,
+matrix and matched RGB. A third case enables Hue protection with
+`hue_weight=0.5` and `chroma_gate=25` and checks the same outputs plus that the
+hue-aware match differs from plain DB matching on both sides. A 200×150
+transparent fixture repeats the base comparison for `mask_solid`,
+palette/indices/recipes, the cleaned `material_matrix` including `-1` air
+cells, and matched RGB on non-air cells; it also asserts every air label is
+`-1`. The same fixture with `palette_scope="visible"` is compared with
 the shared `count_visible_rgb(quantized, mask_solid)` used by the
 material-archive branch: transparent-only quantized colours are absent, and
 opaque images keep identical all/visible palettes and labels. The backend test
@@ -335,7 +353,9 @@ Remaining differences (verified):
   remaps stay backend-only; `inspectLocalWasm` rejects them.
 - SVG: the local path rejects SVG input; the backend rasterizer/vector engine
   is still not in the browser pipeline.
-- Predictive/hue matching and five-color/2468 LUTs remain backend-only.
+- Predictive matching and the five-of-eight color-combination query remain
+  backend-only; the 5-Color Extended 2468 LUT apply and Hue protection are
+  local.
 - Crop/rotate, outline/cloisonné/coating/loop, model surface, relief, puzzle,
   large format and separate material-archive sources remain outside the local
   subset.
@@ -554,9 +574,11 @@ After A8 upstreaming: `runtime-overrides/pipeline-worker.js`,
 - `/home/kai/src/lumina-wasm-kernel` is not a Git worktree. The sync script
   verifies its locked baseline before copying; update the lock only after the
   override review described above.
-- Keep five-color/2468 paused; `core.calibration` has native dependencies that
-  are not yet Pyodide-safe.
-- LUT matching now runs the shared DB matcher; keep the bridge cache's
-  filtered RGB rows and recipes aligned when the LUT loading path changes.
-- The worker K-Means call is still local; do not describe matching as fully
-  upstreamed until that alignment lands.
+- The five-of-eight color-combination query remains backend-only; the local
+  5-Color Extended LUT apply path itself is done and does not use
+  `core.calibration`.
+- LUT matching, Precise color matching and Hue protection all read the bridge
+  cache's filtered RGB rows, Lab table and KDTree; keep those tables aligned
+  when the LUT loading path changes.
+- The browser path runs the shared K-Means quantizer through Pyodide, including
+  the LUT-constrained branch; there is no local K-Means fork.

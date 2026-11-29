@@ -217,19 +217,21 @@ def match_db_colors(
     kdtree: KDTree | None,
     *,
     lut_rgb: np.ndarray | None = None,
+    hue_matcher=None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Match colors against one DB LUT with the legacy DB semantics.
 
     This is the public DB-only entry for callers that already hold a LUT Lab
     table and KDTree, such as the browser bridge. It keeps the same tie-break,
-    neutral preference and distance result as ``match_colors_to_lut`` without
-    the hue-aware or predictive runtime branches.
+    neutral preference and distance result as ``match_colors_to_lut``. Passing
+    a ``HueAwareColorMatcher`` selects the same hue-aware branch the backend
+    processor uses in high-fidelity mode.
     """
     return _match_colors_to_db(
         unique_colors,
         lut_lab,
         kdtree,
-        None,
+        hue_matcher,
         lut_rgb=lut_rgb,
     )
 

@@ -92,6 +92,10 @@ function input(overrides: Partial<LocalWasmInput> = {}): LocalWasmInput {
     quantizeColors: 48,
     enableCleanup: true,
     autoDynamicRange: false,
+    useLutConstrained: false,
+    hueEnabled: false,
+    hueWeight: 0,
+    chromaGate: 0,
     backingInfillDensityPercent: 100,
     separateBacking: false,
     backingOutput: "same_project",
@@ -405,7 +409,34 @@ describe("localPipelineSettings", () => {
       layerHeightMm: 0.08,
       enableCleanup: false,
       autoDynamicRange: true,
+      useLutConstrained: false,
+      hueWeight: 0,
+      chromaGate: 0,
     });
+  });
+
+  it("passes LUT-constrained and hue settings only for LUT sources", () => {
+    const lutSettings = localPipelineSettings(input({
+      source: "local-lut",
+      useLutConstrained: true,
+      hueEnabled: true,
+      hueWeight: 0,
+      chromaGate: 25,
+    }));
+    expect(lutSettings.useLutConstrained).toBe(true);
+    expect(lutSettings.hueWeight).toBe(0);
+    expect(lutSettings.chromaGate).toBe(25);
+
+    const materialSettings = localPipelineSettings(input({
+      source: "material",
+      useLutConstrained: true,
+      hueEnabled: true,
+      hueWeight: 0.5,
+      chromaGate: 25,
+    }));
+    expect(materialSettings.useLutConstrained).toBe(false);
+    expect(materialSettings.hueWeight).toBe(0);
+    expect(materialSettings.chromaGate).toBe(0);
   });
 });
 

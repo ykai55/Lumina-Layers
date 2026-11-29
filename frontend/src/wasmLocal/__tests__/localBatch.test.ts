@@ -137,6 +137,10 @@ function fakeInput(title: string): LocalWasmInput {
     quantizeColors: 48,
     enableCleanup: true,
     autoDynamicRange: false,
+    useLutConstrained: false,
+    hueEnabled: false,
+    hueWeight: 0,
+    chromaGate: 0,
     backingInfillDensityPercent: 100,
     separateBacking: false,
     backingOutput: "same_project",
@@ -269,6 +273,39 @@ describe("local batch planning", () => {
       backing_infill_density_percent: 35,
       separate_backing: true,
       backing_output: "separate_project",
+    });
+  });
+
+  it("records precise matching and hue settings for LUT batch jobs", () => {
+    const lutState = state({
+      source_version: "legacy",
+      color_mode: ColorMode.FOUR_COLOR_CMYW,
+      projectLutFile: png("tiny_4c.npz"),
+      lut_name: "tiny_4c",
+      lut_names: ["tiny_4c"],
+      selectedMaterialDirNames: [],
+      use_lut_constrained: true,
+      hue_enable: true,
+      chroma_gate: 25,
+    });
+    const plan = planLocalBatch(lutState, settings());
+    expect(plan.files[0].plan.source).toBe("local-lut");
+    expect(plan.files[0].plan.useLutConstrained).toBe(true);
+    expect(plan.files[0].plan.hueEnabled).toBe(true);
+    expect(plan.files[0].plan.hueWeight).toBe(0);
+    expect(plan.files[0].plan.chromaGate).toBe(25);
+
+    const archive = buildLocalBatchArchive({
+      outcomes: [outcome(plan.files[0], "success", {
+        output: output("art-local-production.3mf"),
+      })],
+      createdAt: "2026-11-29T12:34:56.789Z",
+    });
+    expect(archive.manifest.settings).toMatchObject({
+      use_lut_constrained: true,
+      hue_enable: true,
+      hue_weight: 0,
+      chroma_gate: 25,
     });
   });
 

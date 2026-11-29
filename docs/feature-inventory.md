@@ -42,12 +42,12 @@ session does not infer status from the old "current state" wording.
 | P0-1 offline shell/material cache | Done |
 | P0-2 local 2D preview and layer thumbnails | Done: uploaded-image, pre-generation color/layer and generated-result 2D previews, the generated-result layer strip, and the local 3D viewer |
 | P0-3 local device picker | Done |
-| P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors, backing infill, auto dynamic range, separate backing and the backend 10 px/mm high-fidelity grid done; precise matching, hue and 30-layer unlock open |
+| P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors, backing infill, auto dynamic range, separate backing, precise matching, Hue protection and the backend 10 px/mm high-fidelity grid done; 30-layer unlock open |
 | P0-5 local 3D preview | Done |
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
-| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/5/6/8-color LUT apply, including 5-Color Extended (2468) with six-layer air-padded recipes, run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; merge/compare/details, precision and Hue controls remain open. |
+| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/5/6/8-color LUT apply, including 5-Color Extended (2468) with six-layer air-padded recipes, run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; Precise color matching (LUT-constrained quantization) and Hue protection use the same shared `LuminaImageProcessor` call as the backend, with the controls persisted in `.lum` and batch manifests. Merge/compare/details and the five-of-eight color-combination query remain open. |
 | P1-10 Orca/other targets + custom templates | Open |
 | P2-11 geometry ports | Open |
 | P2-12 vector input | Open |
@@ -57,11 +57,11 @@ session does not infer status from the old "current state" wording.
 | P3 cloud/workshop/external | Open |
 
 Next queue: P1-9 LUT/five-color (4/5/6/8-color local LUT parsing, recipes,
-exact matching and apply are done through Pyodide on the shared high-fidelity
-raster grid; merge/compare/details and the remaining precision/Hue controls are
-next), P1-10 Orca and custom templates, then P2
-geometry/vector/calibration/editing. The 30-layer and 6x8/8x7 questions remain
-in P1-6 as exact-vs-sampled catalog decisions.
+exact matching, precise LUT-constrained matching and Hue protection are done
+through Pyodide on the shared high-fidelity raster grid; merge/compare/details
+and the five-of-eight color-combination query are next), P1-10 Orca and custom
+templates, then P2 geometry/vector/calibration/editing. The 30-layer and
+6x8/8x7 questions remain in P1-6 as exact-vs-sampled catalog decisions.
 
 ## Architecture reuse correction queue
 
@@ -90,18 +90,18 @@ Rules for every correction and every later feature:
 | A1 3D preview | Mesh-worker `viewerMeshes` become a GLB Blob URL through Three's `GLTFExporter`, then render in `Scene3D` with a local-only mode; `local3mfPreview.ts` and `LocalWasm3DViewer.tsx` are removed | Reuse `Scene3D`/the existing viewer; bridge the local mesh or GLB into it; keep only a thin browser loader if required | P0 | Done |
 | A2 isolated cleanup | The pipeline worker calls `core/isolated_pixel_cleanup.py` through Pyodide; the old JS detector is deleted | Reuse the shared Python cleanup through a label-grid bridge | P0 | Done |
 | A3 auto dynamic range | The pipeline worker calls `core/pipeline/processing_ops/dynamic_range_compressor.py` through Pyodide; the local JS Cineon curve is deleted and LUT targets use true L* | Reuse the shared Python compressor and true-L* targets | P0 | Done |
-| A4 LUT parse/apply | LUT parsing, color-mode canonicalization, 4/5/6/8-color recipe reconstruction (including 5-Color Extended 2468 with Air members), the backend 10 px/mm raster resize, shared bilateral/median/K-Means quantization, `count_visible_rgb` palette order (`all` colours for LUT, `mask_solid`-scoped for material archive), `MIN_PRINTABLE_ALPHA` air labels through cleanup/mesh/preview and `lut_color_matcher.match_db_colors` all run through shared Python in Pyodide; the worker only passes the LUT handle | Reuse `utils/lut_manager.py`, `raster_scale.py`, `raster_quantize.py`, `color_histogram.py`, the shared matcher and the existing LUT/stack assets in Pyodide; keep IndexedDB/file UI as browser glue | P1 | Done for resolution/quantize/matching/air/five-color |
+| A4 LUT parse/apply | LUT parsing, color-mode canonicalization, 4/5/6/8-color recipe reconstruction (including 5-Color Extended 2468 with Air members), the backend 10 px/mm raster resize, shared bilateral/median/K-Means quantization (including LUT-constrained), `count_visible_rgb` palette order (`all` colours for LUT, `mask_solid`-scoped for material archive), `MIN_PRINTABLE_ALPHA` air labels through cleanup/mesh/preview, `lut_color_matcher.match_db_colors` and the shared `HueAwareColorMatcher` all run through shared Python in Pyodide; the worker only passes the LUT handle and matching settings | Reuse `utils/lut_manager.py`, `raster_scale.py`, `raster_quantize.py`, `color_histogram.py`, the shared matcher and the existing LUT/stack assets in Pyodide; keep IndexedDB/file UI as browser glue | P1 | Done for resolution/quantize/matching/air/five-color/precision/Hue |
 | A5 `.lum` parser | `lumProject.ts` reads archives through `frontend/src/project/archive.ts::parseProject` and the shared `frontend/src/project/converterPayload.ts` reader; `localProjectImport.ts` keeps only local subset checks and nested `materials.zip` extraction | Reuse the canonical project parser and converter payload adapter; do not use the less strict kernel `lum-project.js` | P1 | Done |
 | A6 batch UI/results | The local batch queue maps its manifest through `localBatchResult.ts` to the shared `BatchResponse` and renders `BatchResultSummary`; only queue/progress/cancel and object URLs stay local | Reuse existing batch components/types for rows/results; keep only the browser queue/ZIP transport | P1 | Done |
 | A7 browser-only infra | Service Worker, IndexedDB LUT storage, ZIP download, static device table, preview panel chrome | Keep: no equivalent backend module; document the boundary | Keep | Accepted |
 | A8 worker overrides | `pipeline-worker.js`/`mesh-worker.js` are tracked copies with local patches; `wasm-local.lock.json` pins the kernel/override/generated hashes and `--check` verifies a temp copy | Audit against the kernel source; keep only patches that cannot live in shared modules | P1 | Partial: lock/check, headers and hunk audit done; upstreaming remains |
 
-P1-9 five-color/merge/compare remains paused until the rest of A4 settles. A4
-parsing, recipe reconstruction, resolution, quantization and exact matching are
-done. The frontend-only A5/A6 reuse corrections are done. A8 now has a kernel
-lock, a `--check` mode and a per-hunk disposition; its remaining work is to
-upstream the shared blocks. The next queue is that A8 upstreaming plus the
-remaining A4 differences listed in
+A4 parsing, recipe reconstruction, resolution, quantization, exact matching,
+Precise color matching and Hue protection are done; P1-9 merge/compare/details
+and the five-of-eight color-combination query remain. The frontend-only A5/A6
+reuse corrections are done. A8 now has a kernel lock, a `--check` mode and a
+per-hunk disposition; its remaining work is to upstream the shared blocks. The
+next queue is that A8 upstreaming plus the remaining A4 differences listed in
 [local-web-reuse-audit.md](local-web-reuse-audit.md).
 
 ## 1. Input and conversion core
@@ -136,7 +136,7 @@ remaining A4 differences listed in
 | 5/6/8-color | 4/5/6/8-color are local; the 5-Color Extended LUT applies six-layer recipes with five slots and Air members, four materials support 5–10 layers, six 5–7 and eight 5–6, and the 0.08 mm first-layer alignment for every local palette is validated | Local now | Pyodide + tracked runtime overrides | None |
 | LUT / predictive LUT / native material source | Backend | Needs port | Python | None |
 | Quantize colors | Local high-fidelity palette takes 8–255 quantized colors (48 default) through the shared bilateral/median/K-Means raster quantizer; the 8192-color unlock stays visible but only the 255 cap applies locally | Local now | Pyodide | None |
-| Hue protection, precise matching, auto color detection | UI is local but the settings are ignored or need the conversion backend | Local possible, not wired | Pyodide/JS + backend | None for local math; auto detection needs the backend |
+| Hue protection, precise matching, auto color detection | LUT sources use the shared `HueAwareColorMatcher` and LUT-constrained K-Means through Pyodide, with the same rule that precise matching disables Hue protection; auto color detection still needs the backend | Local for LUT precision/Hue; auto detection backend | Pyodide | None for local matching; auto detection needs the backend |
 | Auto dynamic range | Local pipeline compresses the source L* range into the catalog's reachable L* range before quantization, using the shared Cineon compressor in Pyodide; catalog and LUT targets both use true L* | Local now | Pyodide | None |
 
 ## 3. Layer structure, geometry and special processes
@@ -288,9 +288,9 @@ optional enhancements, not prerequisites.
      first-layer 0.08 mm, quantize/cleanup provenance and Production metadata;
      the model project drives the 2D/3D preview. `.lum` import/export preserves
      `separate_backing` and `backing_output`.
-   - Colour matching and hue protection should be wired or return an explicit
-     unsupported state; hiding is a later polish decision, not part of this
-     migration.
+   - Colour matching and hue protection are wired for LUT sources through the
+     shared matcher and LUT-constrained quantizer; precise matching disables
+     Hue protection as in the backend processor.
 5. **Local 3D preview**
    - Done for the generated local result: the center panel switches between the
      2D top-layer map and a Three.js view that parses the in-memory 3MF with
@@ -388,8 +388,7 @@ optional enhancements, not prerequisites.
      target grid and the shared `quantize_high_fidelity_raster` +
      `count_visible_rgb` palette order; the parity fixture matches the backend
      processor palette, LUT indices, recipes and material matrix.
-   - Open: five-color queries/apply, merge/compare/details, and the remaining
-     LUT-specific precision and Hue controls.
+   - Open: the five-of-eight color-combination query and merge/compare/details.
 10. **Local Orca/other 3MF targets and custom templates**
     - Extend FatCat/3MF metadata beyond BambuStudio.
     - Add browser-side template parsing and merging.
@@ -424,7 +423,7 @@ optional enhancements, not prerequisites.
 | `offline-web` | P0-1 offline shell/material cache + offline reload test | P0 | None |
 | `local-preview` | P0-2 and P0-5: pre-generation color/layer preview, generated-result layer thumbnails, local 3MF 3D viewer | P0 | None for preview, layer thumbnails and 3D |
 | `local-device` | P0-3 static device profiles and picker | P0 | None |
-| `local-fixes` | P0-4 material-source controls are wired; LUT-only precision/Hue wait for P1-9; 30-layer exact/sampling remains P1-6 | P0 | P1-9 for LUT-specific controls |
+| `local-fixes` | P0-4 material-source controls are wired; LUT precision/Hue are wired through the shared matcher/quantizer; 30-layer exact/sampling remains P1-6 | P0 | P1-9 merge/compare and five-color query |
 | `local-colors` | P1-6 6/8 correctness with limited layers | P1 | Local preview/validation harness |
 | `local-project` | P1-7 project import/export: `.lum` import and local export landed; revisions and the project workspace open | P1 | `.lum` parser + local persistence |
 | `local-lut` | P1-9 LUT management + five-color | P1 | LUT bundle/local storage |

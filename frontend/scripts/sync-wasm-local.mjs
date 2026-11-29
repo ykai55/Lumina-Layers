@@ -88,6 +88,7 @@ export const PYTHON_FILES = [
   [path.join(REPO, "api/structured_logging.py"), "python/api/structured_logging.py"],
   [path.join(REPO, "config.py"), "python/config.py"],
   [path.join(REPO, "core/isolated_pixel_cleanup.py"), "python/core/isolated_pixel_cleanup.py"],
+  [path.join(REPO, "core/color_matching_hue_aware.py"), "python/core/color_matching_hue_aware.py"],
   [path.join(REPO, "core/native_reference.py"), "python/core/native_reference.py"],
   [path.join(REPO, "core/predictive_lut.py"), "python/core/predictive_lut.py"],
   [path.join(REPO, "core/recipe_order.py"), "python/core/recipe_order.py"],

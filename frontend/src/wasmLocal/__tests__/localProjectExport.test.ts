@@ -231,6 +231,11 @@ async function embeddedLutProjectBytes(
   lutName = "tiny_4c",
   colorMode = "4-Color (RYBW)",
   lutFileName = "tiny_4c.npz",
+  matching: {
+    hueEnable?: boolean;
+    useLutConstrained?: boolean;
+    chromaGate?: number;
+  } = {},
 ): Promise<Uint8Array> {
   const image = await createProjectAsset(
     "converter.image",
@@ -251,6 +256,9 @@ async function embeddedLutProjectBytes(
     ...(recipe.base as Record<string, unknown>),
     color_mode: colorMode,
     lut: { name: lutName, color_mode: colorMode },
+    hue_enable: matching.hueEnable ?? false,
+    use_lut_constrained: matching.useLutConstrained ?? false,
+    chroma_gate: matching.chromaGate ?? 15,
   };
   recipe.source = {
     source_version: "legacy",
@@ -867,6 +875,58 @@ describe("buildLocalLumProject", () => {
     const rereadPlan = await inspectLocalLumProject(reread);
     expect(rereadPlan.issues).toEqual([]);
     expect(rereadPlan.plan?.source).toBe("local-lut");
+  });
+
+  it("preserves precise matching and hue settings through LUT import, export and import", async () => {
+    const fixture = await readLumProject(
+      await embeddedLutProjectBytes(
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { hueEnable: true, useLutConstrained: false, chromaGate: 25 },
+      ),
+    );
+    const inspected = await inspectLocalLumProject(fixture);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan?.useLutConstrained).toBe(false);
+    expect(inspected.plan?.hueEnabled).toBe(true);
+    expect(inspected.plan?.hueWeight).toBe(0.5);
+    expect(inspected.plan?.chromaGate).toBe(25);
+    importLocalLumProject(fixture, inspected.plan!);
+
+    let state = useConverterStore.getState();
+    expect(state.use_lut_constrained).toBe(false);
+    expect(state.hue_enable).toBe(true);
+    expect(state.chroma_gate).toBe(25);
+
+    const exported = await readLumProject(
+      (
+        await buildLocalLumProject(
+          state,
+          useSettingsStore.getState(),
+        )
+      ).bytes,
+    );
+    expect(exported.settings.useLutConstrained).toBe(false);
+    expect(exported.settings.hueEnable).toBe(true);
+    expect(exported.settings.chromaGate).toBe(25);
+
+    const reimported = await inspectLocalLumProject(exported);
+    expect(reimported.issues).toEqual([]);
+    expect(reimported.plan?.hueWeight).toBe(0.5);
+    importLocalLumProject(exported, reimported.plan!);
+    state = useConverterStore.getState();
+    expect(state.hue_enable).toBe(true);
+    expect(state.chroma_gate).toBe(25);
+
+    const { input } = await buildLocalWasmInput(
+      state,
+      useSettingsStore.getState(),
+    );
+    expect(input.useLutConstrained).toBe(false);
+    expect(input.hueWeight).toBe(0.5);
+    expect(input.chromaGate).toBe(25);
   });
 
   it.each([

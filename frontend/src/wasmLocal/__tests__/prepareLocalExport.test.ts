@@ -193,6 +193,40 @@ describe("inspectLocalWasm", () => {
     expect(input.enableCleanup).toBe(false);
   });
 
+  it("carries precise matching and hue protection only into LUT inputs", async () => {
+    const hueOnly = localLutState();
+    hueOnly.use_lut_constrained = false;
+    hueOnly.hue_enable = true;
+    hueOnly.chroma_gate = 25;
+    const huePlan = inspectLocalWasm(hueOnly, settings());
+    expect(huePlan.useLutConstrained).toBe(false);
+    expect(huePlan.hueEnabled).toBe(true);
+    expect(huePlan.hueWeight).toBe(0.5);
+    expect(huePlan.chromaGate).toBe(25);
+
+    const precise = localLutState();
+    precise.use_lut_constrained = true;
+    precise.hue_enable = true;
+    precise.chroma_gate = 25;
+    const { plan, input } = await buildLocalWasmInput(precise, settings());
+    expect(plan.useLutConstrained).toBe(true);
+    expect(plan.hueEnabled).toBe(true);
+    expect(plan.hueWeight).toBe(0);
+    expect(plan.chromaGate).toBe(25);
+    expect(input.useLutConstrained).toBe(true);
+    expect(input.hueWeight).toBe(0);
+    expect(input.chromaGate).toBe(25);
+
+    const materialPlan = inspectLocalWasm(
+      state({ use_lut_constrained: true, hue_enable: true, chroma_gate: 25 }),
+      settings(),
+    );
+    expect(materialPlan.useLutConstrained).toBe(false);
+    expect(materialPlan.hueEnabled).toBe(false);
+    expect(materialPlan.hueWeight).toBe(0);
+    expect(materialPlan.chromaGate).toBe(0);
+  });
+
   it("carries the backing infill density into the worker input", async () => {
     expect(inspectLocalWasm(state(), settings()).backingInfillDensityPercent).toBe(100);
 
@@ -290,6 +324,25 @@ describe("inspectLocalWasm", () => {
       localWasmPlanKey(combinedState, inspectLocalWasm(combinedState, settings())),
     ).not.toBe(
       localWasmPlanKey(separateState, inspectLocalWasm(separateState, settings())),
+    );
+  });
+
+  it("changes the LUT plan key when precise matching or hue settings change", () => {
+    const base = localLutState();
+    const hue = localLutState();
+    hue.hue_enable = true;
+    hue.chroma_gate = 25;
+    const precise = localLutState();
+    precise.use_lut_constrained = true;
+    expect(
+      localWasmPlanKey(base, inspectLocalWasm(base, settings())),
+    ).not.toBe(
+      localWasmPlanKey(hue, inspectLocalWasm(hue, settings())),
+    );
+    expect(
+      localWasmPlanKey(base, inspectLocalWasm(base, settings())),
+    ).not.toBe(
+      localWasmPlanKey(precise, inspectLocalWasm(precise, settings())),
     );
   });
 

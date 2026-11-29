@@ -56,6 +56,9 @@ export interface LumProjectSettings {
   quantizeColors: number | null;
   cleanupEnabled: boolean | null;
   autoDynamicRange: boolean | null;
+  hueEnable: boolean | null;
+  useLutConstrained: boolean | null;
+  chromaGate: number | null;
   layerCount: number | null;
   minLayerCount: number | null;
   maxLayerCount: number | null;
@@ -260,6 +263,13 @@ export async function readLumProject(
         typeof base.auto_dynamic_range === "boolean"
           ? base.auto_dynamic_range
           : null,
+      hueEnable:
+        typeof base.hue_enable === "boolean" ? base.hue_enable : null,
+      useLutConstrained:
+        typeof base.use_lut_constrained === "boolean"
+          ? base.use_lut_constrained
+          : null,
+      chromaGate: numberOrNull(base.chroma_gate),
       layerCount:
         numberOrNull(source?.material_layer_count) ??
         numberOrNull(source?.color_layers),

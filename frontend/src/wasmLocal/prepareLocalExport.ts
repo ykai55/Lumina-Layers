@@ -9,7 +9,11 @@ import { StructureMode } from "../api/types";
 import type { ColorMode } from "../api/types";
 import type { SettingsState } from "../stores/settingsStore";
 import type { ConverterState } from "../stores/converter/types";
-import { boundProjectResources, resolveConverterSettings } from "../stores/converter/project";
+import {
+  boundProjectResources,
+  resolveConverterSettings,
+} from "../stores/converter/project";
+import { resolveColorMatchingWeights } from "../stores/converter/sources";
 import type { LocalWasmInput } from "./localExport";
 import {
   clampLocalQuantizeColors,
@@ -78,6 +82,12 @@ export interface LocalWasmPlan {
   enableCleanup: boolean;
   /** Compress the source L* range into the selected catalog's reachable range. */
   autoDynamicRange: boolean;
+  /** LUT-constrained quantization; only LUT sources apply it. */
+  useLutConstrained: boolean;
+  hueEnabled: boolean;
+  /** Effective hue weight; 0 for material sources and LUT-constrained matching. */
+  hueWeight: number;
+  chromaGate: number;
   backingInfillDensityPercent: number;
   /** Print the backing as its own object instead of merging it with the first layer. */
   separateBacking: boolean;
@@ -197,6 +207,19 @@ export function inspectLocalWasm(
     : clampLocalQuantizeColors(requestedQuantizeColors);
   const enableCleanup = state.enable_cleanup !== false;
   const autoDynamicRange = state.auto_dynamic_range === true;
+  // Precision and hue only affect the LUT processor branch. LUT-constrained
+  // matching disables hue protection exactly like LuminaImageProcessor, so the
+  // worker receives a zero weight in that mode.
+  const matchingWeights = resolveColorMatchingWeights(state);
+  const useLutConstrained =
+    source === "local-lut" && state.use_lut_constrained === true;
+  const hueEnabled = source === "local-lut" && state.hue_enable === true;
+  const hueWeight =
+    source === "local-lut" && !useLutConstrained
+      ? matchingWeights.hue_weight
+      : 0;
+  const chromaGate =
+    source === "local-lut" ? matchingWeights.chroma_gate : 0;
   const backingInfillDensityPercent = normalizeLocalBackingInfillDensityPercent(
     state.backing_infill_density_percent,
   );
@@ -348,6 +371,10 @@ export function inspectLocalWasm(
     quantizeColors,
     enableCleanup,
     autoDynamicRange,
+    useLutConstrained,
+    hueEnabled,
+    hueWeight,
+    chromaGate,
     backingInfillDensityPercent,
     separateBacking,
     backingOutput,
@@ -503,6 +530,10 @@ export function buildLocalWasmInputForPlan(
     quantizeColors: plan.quantizeColors,
     enableCleanup: plan.enableCleanup,
     autoDynamicRange: plan.autoDynamicRange,
+    useLutConstrained: plan.useLutConstrained,
+    hueEnabled: plan.hueEnabled,
+    hueWeight: plan.hueWeight,
+    chromaGate: plan.chromaGate,
     backingInfillDensityPercent: plan.backingInfillDensityPercent,
     separateBacking: plan.separateBacking,
     backingOutput: plan.backingOutput,

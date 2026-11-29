@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from scipy.spatial import KDTree
 
+from core.color_matching_hue_aware import HueAwareColorMatcher
 from core.pipeline.processing_ops.lut_color_matcher import (
     _lab_to_lch,
     _rgb_to_lab,
@@ -11,6 +12,11 @@ from core.pipeline.processing_ops.lut_color_matcher import (
     match_db_colors,
 )
 from core.pipeline.processing_ops.lut_loader import load_lut
+
+EIGHT_COLOR_LUT = (
+    "tests/fixtures/frozen_assets/luts/8c/"
+    "Aliz&PLA&8色红-黄-蓝-品红-青-白-绿-黑&20260213.npy"
+)
 
 
 def test_match_db_colors_keeps_tie_break_and_neutral_preference() -> None:
@@ -46,6 +52,43 @@ def test_match_db_colors_keeps_tie_break_and_neutral_preference() -> None:
         lut_rgb=neutral_rgb,
     )
     assert neutral_indices.tolist() == [1]
+
+
+def test_match_db_colors_hue_matcher_matches_lut_matching() -> None:
+    lut = load_lut(EIGHT_COLOR_LUT, "8-Color Max", color_layers=5)
+    rng = np.random.default_rng(20261130)
+    centers = rng.integers(0, 256, size=(64, 3), dtype=np.uint8)
+    matcher = HueAwareColorMatcher(
+        lut["lut_rgb"],
+        lut["lut_lab"],
+        hue_weight=0.5,
+        chroma_gate=15.0,
+    )
+
+    expected = match_colors_to_lut(
+        centers,
+        lut["lut_rgb"],
+        lut["lut_lab"],
+        lut["kdtree"],
+        matcher,
+    )
+    actual, distances = match_db_colors(
+        centers,
+        lut["lut_lab"],
+        lut["kdtree"],
+        lut_rgb=lut["lut_rgb"],
+        hue_matcher=matcher,
+    )
+    plain, _ = match_db_colors(
+        centers,
+        lut["lut_lab"],
+        lut["kdtree"],
+        lut_rgb=lut["lut_rgb"],
+    )
+
+    np.testing.assert_array_equal(actual, expected)
+    assert distances.shape == (64,)
+    assert np.any(actual != plain)
 
 
 def test_legacy_lut_matching_breaks_equal_lab_ties_by_rgb_distance() -> None:

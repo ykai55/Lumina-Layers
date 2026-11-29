@@ -55,6 +55,12 @@ export interface LocalWasmInput {
   enableCleanup: boolean;
   /** Compress the source L* range into the selected catalog's reachable range. */
   autoDynamicRange: boolean;
+  /** LUT-constrained quantization; only LUT sources apply it. */
+  useLutConstrained: boolean;
+  /** Requested hue protection; the worker applies it only when not constrained. */
+  hueEnabled: boolean;
+  hueWeight: number;
+  chromaGate: number;
   backingInfillDensityPercent: number;
   separateBacking: boolean;
   backingOutput: LocalBackingOutput;
@@ -807,6 +813,9 @@ export function localPipelineSettings(input: LocalWasmInput): {
   layerHeightMm: number;
   enableCleanup: boolean;
   autoDynamicRange: boolean;
+  useLutConstrained: boolean;
+  hueWeight: number;
+  chromaGate: number;
 } {
   return {
     quantizeColors: input.quantizeColors,
@@ -817,6 +826,9 @@ export function localPipelineSettings(input: LocalWasmInput): {
     layerHeightMm: input.layerHeightMm,
     enableCleanup: input.enableCleanup,
     autoDynamicRange: input.autoDynamicRange,
+    useLutConstrained: input.source === "local-lut" && input.useLutConstrained,
+    hueWeight: input.source === "local-lut" ? input.hueWeight : 0,
+    chromaGate: input.source === "local-lut" ? input.chromaGate : 0,
   };
 }
 

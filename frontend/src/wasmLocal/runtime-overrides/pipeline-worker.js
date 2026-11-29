@@ -127,6 +127,22 @@ function normalizeConfig(raw) {
     colorLayers: Math.max(1, Math.min(30, intOr(input.colorLayers ?? settings.colorLayers, DEFAULTS.colorLayers))),
     enableCleanup: input.enableCleanup !== false && settings.enableCleanup !== false,
     autoDynamicRange: input.autoDynamicRange === true || settings.autoDynamicRange === true,
+    useLutConstrained:
+      input.useLutConstrained === true || settings.useLutConstrained === true,
+    hueWeight: Math.max(
+      0,
+      Math.min(
+        1,
+        Number(settings.hueWeight ?? input.hueWeight ?? 0) || 0,
+      ),
+    ),
+    chromaGate: Math.max(
+      0,
+      Math.min(
+        50,
+        Number(settings.chromaGate ?? input.chromaGate ?? 0) || 0,
+      ),
+    ),
     previewMaxWidth: Math.max(32, intOr(input.previewMaxWidth, DEFAULTS.previewMaxWidth)),
     previewMaxHeight: Math.max(32, intOr(input.previewMaxHeight, DEFAULTS.previewMaxHeight)),
     targetWidthMm: Math.max(1, Number(input.targetWidthMm) || 1),
@@ -205,6 +221,7 @@ const PYTHON_MODULES = [
   ["python/api/structured_logging.py", "/tmp/python/api/structured_logging.py"],
   ["python/config.py", "/tmp/python/config.py"],
   ["python/core/isolated_pixel_cleanup.py", "/tmp/python/core/isolated_pixel_cleanup.py"],
+  ["python/core/color_matching_hue_aware.py", "/tmp/python/core/color_matching_hue_aware.py"],
   ["python/core/native_reference.py", "/tmp/python/core/native_reference.py"],
   ["python/core/predictive_lut.py", "/tmp/python/core/predictive_lut.py"],
   ["python/core/recipe_order.py", "/tmp/python/core/recipe_order.py"],
@@ -967,7 +984,7 @@ const PYTHON_PIPELINE = `
 import cv2, numpy as np, json, time
 from PIL import Image
 from core.pipeline.processing_ops.raster_scale import HIGH_FIDELITY_PIXEL_SCALE_MM
-from local_lut_bridge import match_centers
+from local_lut_bridge import get_lut_runtime, match_centers
 from local_pipeline import (
     downsample_grid,
     load_high_fidelity_raster,
@@ -982,10 +999,13 @@ preview_h = int(cfg["preview_max_height"])
 
 lut_rgb = None
 lut_stacks = None
+lut_runtime = None
 if cfg.get("catalog_source") == "lut":
-    lut_rgb = np.fromfile("/tmp/bridge_lut_rgb.u8", dtype=np.uint8).reshape(-1, 3)
-    lut_stacks = np.fromfile("/tmp/bridge_lut_stacks.i32", dtype=np.int32)
-    lut_stacks = lut_stacks.reshape(-1, int(cfg["lut_layer_count"]))
+    # Quantization and matching share the bridge's filtered runtime rows and
+    # KDTree, the same tables LuminaImageProcessor loads for this LUT.
+    lut_runtime = get_lut_runtime(cfg["lut_handle"])
+    lut_rgb = lut_runtime.rgb
+    lut_stacks = lut_runtime.stacks
     if lut_rgb.shape[0] != lut_stacks.shape[0]:
         raise ValueError("LUT RGB and recipe rows disagree")
 
@@ -997,6 +1017,9 @@ if cfg.get("dynamic_range_target_lab"):
     ).reshape(-1, 3)
 
 palette_source = cfg["palette_source"]
+use_lut_constrained = bool(cfg.get("use_lut_constrained"))
+hue_weight = 0.0 if use_lut_constrained else float(cfg.get("hue_weight") or 0.0)
+chroma_gate = float(cfg.get("chroma_gate") or 0.0)
 lut_indices = None
 lut_recipes = None
 if palette_source == "reference":
@@ -1067,6 +1090,9 @@ else:
         quantize_colors=quantize_colors,
         auto_dynamic_range=bool(cfg["auto_dynamic_range"]),
         lut_rgb=lut_rgb,
+        lut_lab=None if lut_runtime is None else lut_runtime.lut_lab,
+        lut_tree=None if lut_runtime is None else lut_runtime.kdtree,
+        use_lut_constrained=use_lut_constrained,
         catalog_lab=catalog_lab,
         preview_max_width=preview_w,
         preview_max_height=preview_h,
@@ -1098,7 +1124,13 @@ else:
     timings = dict(analyzed["timings"])
     source_size = analyzed["source_size"]
     if cfg.get("catalog_source") == "lut":
-        lut_indices = match_centers(cfg["lut_handle"], palette)
+        lut_indices = match_centers(
+            cfg["lut_handle"],
+            palette,
+            hue_weight=hue_weight,
+            chroma_gate=chroma_gate,
+            use_lut_constrained=use_lut_constrained,
+        )
         lut_recipes = lut_stacks[lut_indices].tolist()
 
 if not np.any(mask_solid):
@@ -1707,30 +1739,14 @@ async function runPipeline(runId, mode, rawConfig) {
     catalog_source: config.catalogSource,
     label_chunk: config.labelChunk,
     auto_dynamic_range: config.autoDynamicRange,
+    use_lut_constrained: isLut && config.useLutConstrained,
+    hue_weight: isLut ? config.hueWeight : 0,
+    chroma_gate: isLut ? config.chromaGate : 0,
     dynamic_range_target_lab: dynamicRangeTargetLab,
     lut_handle: config.lutHandle,
     lut_layer_count: config.lutLayerCount,
   }));
-  if (isLut) {
-    const rgbBytes =
-      config.lutRgb instanceof Uint8Array
-        ? new Uint8Array(
-            config.lutRgb.buffer,
-            config.lutRgb.byteOffset,
-            config.lutRgb.byteLength,
-          )
-        : Uint8Array.from(config.lutRgb);
-    const stackBytes =
-      config.lutStacks instanceof Int32Array
-        ? new Uint8Array(
-            config.lutStacks.buffer,
-            config.lutStacks.byteOffset,
-            config.lutStacks.byteLength,
-          )
-        : new Uint8Array(Int32Array.from(config.lutStacks).buffer);
-    pyodide.FS.writeFile("/tmp/bridge_lut_rgb.u8", rgbBytes);
-    pyodide.FS.writeFile("/tmp/bridge_lut_stacks.i32", stackBytes);
-  } else {
+  if (!isLut) {
     pyodide.globals.set("PIPELINE_REFERENCE_SRGB", JSON.stringify(Array.from(state.reference.targetSrgb)));
     pyodide.globals.set("PIPELINE_REFERENCE_LAB", JSON.stringify(Array.from(state.reference.targetLab)));
   }
@@ -2063,6 +2079,9 @@ async function runPipeline(runId, mode, rawConfig) {
       colorMode: config.project?.colorMode || null,
       enableCleanup: config.enableCleanup,
       autoDynamicRange: config.autoDynamicRange,
+      useLutConstrained: isLut && config.useLutConstrained,
+      hueWeight: isLut ? config.hueWeight : 0,
+      chromaGate: isLut ? config.chromaGate : 0,
     },
     project: config.project,
     catalog: catalogSummary,

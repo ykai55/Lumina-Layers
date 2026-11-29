@@ -20,6 +20,7 @@ import numpy as np
 from scipy.spatial import KDTree
 
 from config import ColorSystem
+from core.color_matching_hue_aware import HueAwareColorMatcher
 from core.pipeline.processing_ops.lut_color_matcher import (
     _rgb_to_lab,
     match_db_colors,
@@ -394,18 +395,44 @@ def _validate_runtime(
     )
 
 
-def match_centers(handle: str, centers_u8) -> np.ndarray:
-    """Match RGB centres against the cached LUT through the shared DB matcher.
-
-    ``handle`` is the digest returned by ``load_local_lut`` for the same raw
-    bytes and filename. Returns one LUT row index per centre, with the backend
-    tie-break and neutral-preference behavior.
-    """
+def get_lut_runtime(handle: str) -> _LutRuntime:
+    """Return the cached matcher-ready tables for a loaded LUT handle."""
     runtime = _LUT_RUNTIME_CACHE.get(str(handle))
     if runtime is None:
         raise LocalLutBridgeError(
             "lut-cache-miss",
             "The LUT runtime cache no longer holds this LUT; reload it before generating",
+        )
+    return runtime
+
+
+def match_centers(
+    handle: str,
+    centers_u8,
+    *,
+    hue_weight: float = 0.0,
+    chroma_gate: float = 0.0,
+    use_lut_constrained: bool = False,
+) -> np.ndarray:
+    """Match RGB centres against the cached LUT through the shared DB matcher.
+
+    ``handle`` is the digest returned by ``load_local_lut`` for the same raw
+    bytes and filename. Returns one LUT row index per centre, with the backend
+    tie-break and neutral-preference behavior. A positive ``hue_weight`` builds
+    the same ``HueAwareColorMatcher`` as ``LuminaImageProcessor`` from the
+    cached filtered RGB/Lab rows; LUT-constrained matching disables it first,
+    matching ``_disable_hue_protection_for_lut_matching``.
+    """
+    runtime = get_lut_runtime(handle)
+    matcher = None
+    if use_lut_constrained:
+        hue_weight = 0.0
+    if hue_weight > 0:
+        matcher = HueAwareColorMatcher(
+            runtime.rgb,
+            runtime.lut_lab,
+            hue_weight=hue_weight,
+            chroma_gate=chroma_gate,
         )
     centers = np.ascontiguousarray(centers_u8, dtype=np.uint8).reshape(-1, 3)
     indices, _distances = match_db_colors(
@@ -413,6 +440,7 @@ def match_centers(handle: str, centers_u8) -> np.ndarray:
         runtime.lut_lab,
         runtime.kdtree,
         lut_rgb=runtime.rgb,
+        hue_matcher=matcher,
     )
     return np.asarray(indices, dtype=np.int32)
 

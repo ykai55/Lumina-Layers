@@ -111,6 +111,10 @@ export interface LocalBatchManifest {
     quantize_colors: number;
     enable_cleanup: boolean;
     auto_dynamic_range: boolean;
+    use_lut_constrained: boolean;
+    hue_enable: boolean;
+    hue_weight: number;
+    chroma_gate: number;
     backing_infill_density_percent: number;
     separate_backing: boolean;
     backing_output: string;
@@ -222,6 +226,10 @@ export function localBatchPlanSignature(plan: LocalBatchPlan): string {
           first.quantizeColors,
           first.enableCleanup,
           first.autoDynamicRange,
+          first.useLutConstrained,
+          first.hueEnabled,
+          first.hueWeight,
+          first.chromaGate,
           first.backingInfillDensityPercent,
           first.separateBacking,
           first.backingOutput,
@@ -438,6 +446,10 @@ export function buildLocalBatchArchive(input: {
       quantize_colors: firstPlan.quantizeColors,
       enable_cleanup: firstPlan.enableCleanup,
       auto_dynamic_range: firstPlan.autoDynamicRange,
+      use_lut_constrained: firstPlan.useLutConstrained,
+      hue_enable: firstPlan.hueEnabled,
+      hue_weight: firstPlan.hueWeight,
+      chroma_gate: firstPlan.chromaGate,
       backing_infill_density_percent: firstPlan.backingInfillDensityPercent,
       separate_backing: firstPlan.separateBacking,
       backing_output: firstPlan.backingOutput,
