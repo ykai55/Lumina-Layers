@@ -219,6 +219,7 @@ describe("inspectLocalLumProject", () => {
     expect(inspected.plan).not.toBeNull();
     expect(inspected.plan?.colorMode).toBe(ColorMode.FOUR_COLOR_RYBW);
     expect(inspected.plan?.colorLayers).toBe(5);
+    expect(inspected.plan?.quantizeColors).toBe(48);
     expect(inspected.plan?.materialDirectories).toEqual(DIRECTORIES);
     expect(inspected.plan?.backingMaterialDirectoryName).toBe("brand/white");
     expect(inspected.plan?.device.printerModel).toBe("bambu-lab-x2d");
@@ -226,10 +227,17 @@ describe("inspectLocalLumProject", () => {
     expect(inspected.plan?.device.buildPlateId).toBe("textured-pei-plate");
   });
 
+  it("accepts a project with a non-default local quantize count", async () => {
+    const project = await readFixture({ quantizeColors: 64 });
+    const inspected = inspectLocalLumProject(project);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan?.quantizeColors).toBe(64);
+  });
+
   it.each([
     ["unsupported material count", { directories: SIX_DIRECTORIES.slice(0, 5) }, "local_project_issue_materials"],
     ["layer cap", { directories: SIX_DIRECTORIES, layerCount: 8 }, "local_project_issue_layers"],
-    ["quantize colors", { quantizeColors: 64 }, "local_project_issue_quantize"],
+    ["quantize colors", { quantizeColors: 256 }, "local_project_issue_quantize"],
     ["layer height", { layerHeight: 0.12 }, "local_project_issue_layer_height"],
     ["backing thickness", { spacerThick: 1.6 }, "local_project_issue_backing"],
     ["double-sided structure", { structureMode: StructureMode.DOUBLE_SIDED }, "local_project_issue_structure"],
@@ -352,10 +360,20 @@ describe("importLocalLumProject", () => {
     expect(input.materialTypes).toEqual(["PLA", "PLA", "PLA", "PLA"]);
   });
 
+  it("maps a non-default quantize count into the converter state", async () => {
+    const project = await readFixture({ quantizeColors: 64 });
+    const inspected = inspectLocalLumProject(project);
+    importLocalLumProject(project, inspected.plan!);
+
+    const state = useConverterStore.getState();
+    expect(state.quantize_colors).toBe(64);
+    expect(localConverterStatePatch(state).quantize_colors).toBeUndefined();
+  });
+
   it("does not change state when the project is unsupported", async () => {
     const before = useConverterStore.getState();
     const file = new File(
-      [await projectBytes({ quantizeColors: 64 })],
+      [await projectBytes({ quantizeColors: 256 })],
       "unsupported.lum",
       { type: "application/zip" },
     );

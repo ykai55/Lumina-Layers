@@ -33,6 +33,7 @@ export interface LocalWasmInput {
   colorLayers: number;
   backingLayers: number;
   colorMode: string;
+  quantizeColors: number;
   machineUid: string;
   nozzleUid: string;
   buildPlateUid: string;
@@ -77,6 +78,7 @@ export interface LocalWasmResult {
     heightPx: number;
     pixelScaleMm: number;
     layers: number;
+    quantizeColors: number;
     catalogRows: number | null;
     catalogCacheHit: boolean | null;
     fatcat: LocalWasmFatCatSummary | null;
@@ -376,6 +378,7 @@ function succeed(run: ActiveRun, message: MeshResultMessage, sha256: string): vo
       heightPx: stats.height,
       pixelScaleMm: stats.pixelScaleMm,
       layers: stats.layers,
+      quantizeColors: run.pipeline?.settings.quantizeColors ?? run.input.quantizeColors,
       catalogRows: run.pipeline?.catalog.rows ?? null,
       catalogCacheHit: run.pipeline?.catalog.cache_hit ?? null,
       fatcat: fatcat
@@ -495,6 +498,51 @@ function uniqueSourceMaterialNames(materials: ProductionMaterial[]): string[] {
     (counts.get(material.name) ?? 0) > 1
       ? `${material.name} (slot ${index + 1})`
       : material.name);
+}
+
+/**
+ * Worker settings that depend on the local plan. Both `config.settings` and
+ * `config.project.settings` use the same values so the catalog run and the
+ * saved project metadata cannot disagree.
+ */
+export function localPipelineSettings(input: LocalWasmInput): {
+  quantizeColors: number;
+  minLayerCount: number;
+  maxLayerCount: number;
+  colorLayers: number;
+  colorMode: string;
+  layerHeightMm: number;
+} {
+  return {
+    quantizeColors: input.quantizeColors,
+    minLayerCount: input.colorLayers,
+    maxLayerCount: input.colorLayers,
+    colorLayers: input.colorLayers,
+    colorMode: input.colorMode,
+    layerHeightMm: input.layerHeightMm,
+  };
+}
+
+/** Provenance written into the Production 3MF as `Metadata/lumina_local_generation.json`. */
+export function buildLocalGenerationConfig(
+  input: LocalWasmInput,
+  quantizeColors = input.quantizeColors,
+): {
+  schema: "lumina-local-generation-v1";
+  quantize_colors: number;
+  color_layers: number;
+  backing_layers: number;
+  layer_height_mm: number;
+  material_count: number;
+} {
+  return {
+    schema: "lumina-local-generation-v1",
+    quantize_colors: quantizeColors,
+    color_layers: input.colorLayers,
+    backing_layers: input.backingLayers,
+    layer_height_mm: input.layerHeightMm,
+    material_count: input.materialDirectories.length,
+  };
 }
 
 export function buildProductionRequest(facts: ProductionFacts, input: LocalWasmInput): {
@@ -654,6 +702,17 @@ function onPipelineMessage(event: MessageEvent): void {
         : encoder.encode(part.content || ""),
       contentType: part.media_type || "text/xml",
     }));
+    // Keep the local generation inputs next to the FatCat metadata so the
+    // produced 3MF remains self-describing after the browser session ends.
+    const generationConfig = buildLocalGenerationConfig(
+      run.input,
+      run.pipeline?.settings.quantizeColors ?? run.input.quantizeColors,
+    );
+    customParts.push({
+      path: "Metadata/lumina_local_generation.json",
+      data: encoder.encode(`${JSON.stringify(generationConfig, null, 2)}\n`),
+      contentType: "application/json",
+    });
     const projectSettings = result.settings?.project_settings || {};
     sendProgress(run, `metadata: ${Object.keys(projectSettings).length} project keys · ${customParts.length} parts`, "metadata");
     meshWorker?.postMessage(
@@ -860,24 +919,12 @@ export function generateLocalProduction3mf(
             previewMaxHeight: 375,
             meshWidth: mesh.width,
             meshHeight: mesh.height,
-            settings: {
-              quantizeColors: 48,
-              minLayerCount: input.colorLayers,
-              maxLayerCount: input.colorLayers,
-              colorLayers: input.colorLayers,
-              colorMode: input.colorMode,
-              layerHeightMm: input.layerHeightMm,
-            },
+            settings: localPipelineSettings(input),
             project: {
               name: input.title,
               colorMode: input.colorMode,
               settings: {
-                quantizeColors: 48,
-                minLayerCount: input.colorLayers,
-                maxLayerCount: input.colorLayers,
-                colorLayers: input.colorLayers,
-                colorMode: input.colorMode,
-                layerHeightMm: input.layerHeightMm,
+                ...localPipelineSettings(input),
                 selectedMaterialDirectories: input.materialDirectories,
               },
             },

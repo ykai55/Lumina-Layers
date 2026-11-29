@@ -21,8 +21,28 @@ export const LOCAL_MAX_COLOR_LAYERS: Record<number, number> = {
 /** The picker accepts up to 8 so every supported palette is reachable. */
 export const LOCAL_MAX_SELECTABLE_MATERIALS = 8;
 
+/**
+ * Quantized colour counts the browser-local K-Means palette supports. The
+ * pipeline worker accepts 1..255; the local UI keeps the product's 8-colour
+ * floor and its 255-colour ceiling, so a count the worker would silently clamp
+ * never reaches the mesh recipe mapping.
+ */
+export const LOCAL_QUANTIZE_MIN = 8;
+export const LOCAL_QUANTIZE_MAX = 255;
+export const LOCAL_DEFAULT_QUANTIZE_COLORS = 48;
+
 export function localSupportsMaterialCount(count: number): boolean {
   return (LOCAL_MATERIAL_COUNTS as readonly number[]).includes(count);
+}
+
+export function localSupportsQuantizeColors(count: number): boolean {
+  return Number.isInteger(count) && count >= LOCAL_QUANTIZE_MIN && count <= LOCAL_QUANTIZE_MAX;
+}
+
+/** Clamp a persisted or imported count into the local range. */
+export function clampLocalQuantizeColors(count: number): number {
+  const rounded = Number.isFinite(count) ? Math.round(count) : LOCAL_DEFAULT_QUANTIZE_COLORS;
+  return Math.min(LOCAL_QUANTIZE_MAX, Math.max(LOCAL_QUANTIZE_MIN, rounded));
 }
 
 export function localMaxColorLayers(count: number): number | null {

@@ -2,8 +2,10 @@ import { StructureMode } from "../api/types";
 import type { ConverterState } from "../stores/converter/types";
 import { converterSourceKey } from "../stores/converter/project";
 import {
+  clampLocalQuantizeColors,
   localColorModeForMaterialCount,
   localMaxColorLayers,
+  localSupportsQuantizeColors,
 } from "./localCapabilities";
 
 /**
@@ -34,7 +36,10 @@ export function localConverterStatePatch(
   if (colorMode && state.color_mode !== colorMode) {
     patch.color_mode = colorMode;
   }
-  if (state.quantize_colors !== 48) patch.quantize_colors = 48;
+  const quantizeColors = Number(state.quantize_colors);
+  if (!localSupportsQuantizeColors(quantizeColors)) {
+    patch.quantize_colors = clampLocalQuantizeColors(quantizeColors);
+  }
   if (Math.abs(Number(state.materialLayerHeightMm) - 0.08) > 1e-6) {
     patch.materialLayerHeightMm = 0.08;
   }

@@ -32,6 +32,7 @@ import {
   localColorModeForMaterialCount,
   localMaxColorLayers,
   localSupportsMaterialCount,
+  localSupportsQuantizeColors,
 } from "./localCapabilities";
 import { applyLocalBambuDevice } from "./localDeviceSettings";
 import {
@@ -43,7 +44,6 @@ import {
 const MIN_COLOR_LAYERS = 5;
 const SUPPORTED_LAYER_HEIGHT_MM = 0.08;
 const SUPPORTED_BACKING_MM = 1.2;
-const SUPPORTED_QUANTIZE_COLORS = 48;
 const LOCAL_RASTER_MIME_TYPES = new Set([
   "image/png",
   "image/jpeg",
@@ -85,6 +85,7 @@ export interface LocalLumProjectPlan {
   targetHeightMm: number;
   colorLayers: number;
   layerHeightMm: number;
+  quantizeColors: number;
   materialDirectories: string[];
   backingMaterialDirectoryName: string;
   device: ResolvedLocalBambuDevice;
@@ -423,7 +424,10 @@ export function inspectLocalLumProject(
       ),
     );
   }
-  if (settings.quantizeColors !== SUPPORTED_QUANTIZE_COLORS) {
+  if (
+    settings.quantizeColors === null ||
+    !localSupportsQuantizeColors(settings.quantizeColors)
+  ) {
     issues.push(
       issue(
         "local_project_issue_quantize",
@@ -574,6 +578,7 @@ export function inspectLocalLumProject(
     !colorMode ||
     colorLayers === null ||
     !backingMaterialDirectoryName ||
+    settings.quantizeColors === null ||
     settings.targetWidthMm === null ||
     settings.targetHeightMm === null
   ) {
@@ -594,6 +599,7 @@ export function inspectLocalLumProject(
       targetHeightMm: settings.targetHeightMm,
       colorLayers,
       layerHeightMm: settings.layerHeightMm ?? SUPPORTED_LAYER_HEIGHT_MM,
+      quantizeColors: settings.quantizeColors,
       materialDirectories: directories,
       backingMaterialDirectoryName,
       device,
@@ -618,7 +624,7 @@ function buildLocalProjectStatePatch(
     structure_mode: StructureMode.SINGLE_SIDED,
     separate_backing: false,
     backingOutput: "same_project",
-    quantize_colors: SUPPORTED_QUANTIZE_COLORS,
+    quantize_colors: plan.quantizeColors,
     quantize_colors_unlocked: false,
     materialLayerCount: plan.colorLayers,
     materialLayerHeightMm: plan.layerHeightMm,

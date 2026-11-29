@@ -28,6 +28,9 @@ import {
 } from "../../wasmLocal/localProjectExport";
 import { saveGeneratedFile } from "../../utils/saveGeneratedFile";
 import {
+  LOCAL_DEFAULT_QUANTIZE_COLORS,
+  LOCAL_QUANTIZE_MAX,
+  LOCAL_QUANTIZE_MIN,
   localColorModeForMaterialCount,
   localMaxColorLayers,
 } from "../../wasmLocal/localCapabilities";
@@ -1894,13 +1897,7 @@ export default function BasicSettings() {
           </div>
         ) : null}
 
-        {LOCAL_ONLY ? (
-          <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
-            {t("local_only_fixed_quantize")}
-          </p>
-        ) : (
-          <QuantizeColorsControl />
-        )}
+        <QuantizeColorsControl />
       </Block>
 
       <Block label={t("basic_block_size_and_base_plate")} className="gap-y-4">
@@ -2128,15 +2125,20 @@ function QuantizeColorsControl() {
   const autoDetectLoading = useConverterStore((s) => s.autoDetectColorsLoading);
   const setQuantizeColors = useConverterStore((s) => s.setQuantizeColors);
   const autoDetectColors = useConverterStore((s) => s.autoDetectColors);
-  const upperBound = quantize_colors_unlocked ? 8192 : 256;
+  const upperBound = LOCAL_ONLY
+    ? LOCAL_QUANTIZE_MAX
+    : quantize_colors_unlocked
+      ? 8192
+      : 256;
   // Step must divide (upperBound - min=8) so the slider can reach the
   // declared ceiling. (8192 - 8) is divisible by 8 but not by 32, hence
   // step=8 even in unlocked mode to keep 8192 reachable; otherwise the
-  // slider would max out at 8168.
+  // slider would max out at 8168. The local range is 8..255, so step=1 keeps
+  // 255 reachable and lets the worker receive exactly the displayed count.
   // 步长必须能整除 (upperBound - min=8)，否则滑条到不了声明的上限。
   // (8192 - 8) 能被 8 整除但不能被 32 整除，所以解锁后仍用 step=8，
-  // 不然滑条只能停在 8168。
-  const step = 8;
+  // 不然滑条只能停在 8168。本地范围为 8..255，step=1 才能到达 255。
+  const step = LOCAL_ONLY ? 1 : 8;
 
   return (
     <div className="flex flex-col gap-2">
@@ -2145,17 +2147,25 @@ function QuantizeColorsControl() {
         tooltip={t("adv_quantize_colors_hint")}
         wikiPath={WIKI_DOCS.quantizeColors}
         value={quantize_colors}
-        min={8}
+        min={LOCAL_QUANTIZE_MIN}
         max={upperBound}
         step={step}
         onChange={setQuantizeColors}
       />
+      {LOCAL_ONLY && (
+        <p className="px-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
+          {t("local_only_quantize_range")
+            .replace("{min}", String(LOCAL_QUANTIZE_MIN))
+            .replace("{max}", String(LOCAL_QUANTIZE_MAX))
+            .replace("{default}", String(LOCAL_DEFAULT_QUANTIZE_COLORS))}
+        </p>
+      )}
       <Button
         label={autoDetectLoading ? t("conv_auto_color_calculating") : t("conv_auto_color_btn")}
         variant="secondary"
         size="sm"
         onClick={autoDetectColors}
-        disabled={!imageFile || autoDetectLoading}
+        disabled={LOCAL_ONLY || !imageFile || autoDetectLoading}
         loading={autoDetectLoading}
         className="self-end"
       />

@@ -239,6 +239,8 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
                 {plan.backingMm.toFixed(2)} mm
               </span>
             </dd>
+            <dt className="text-slate-500 dark:text-slate-400">{t("local_wasm_quantize")}</dt>
+            <dd className="font-medium">{plan.quantizeColors}</dd>
             <dt className="text-slate-500 dark:text-slate-400">{t("local_wasm_materials")}</dt>
             <dd className="font-medium break-words">
               {plan.materialNames.length > 0 ? plan.materialNames.join(" · ") : t("local_wasm_none")}

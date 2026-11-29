@@ -25,6 +25,7 @@ export function localWasmPlanKey(state: ConverterState, plan: LocalWasmPlan): st
     plan.colorLayers,
     plan.backingLayers,
     plan.layerHeightMm,
+    plan.quantizeColors,
     plan.backingIndex,
     plan.materialDirectories,
     plan.printerModel,

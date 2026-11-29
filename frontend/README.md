@@ -49,8 +49,9 @@ the backend when LOCAL_ONLY is true.
 
 The local converter supports a single raster image, four, six, or eight offline
 materials, one backing, 4-Color RYBW / six-color / 8-Color Max palette metadata
-for those counts, 48 colours, 0.08 mm colour layers, 1.2 mm backing, standard
-0.4 mm/px or high-fidelity 0.2 mm/px, and a bundled BambuStudio device set.
+for those counts, 8–255 quantized colours (48 by default), 0.08 mm colour
+layers, 1.2 mm backing, standard 0.4 mm/px or high-fidelity 0.2 mm/px, and a
+bundled BambuStudio device set.
 Four materials keep the validated 5–10 layer range; six materials support 5–7
 layers and eight materials support 5–6 layers. Six materials at eight or more
 layers and eight materials at seven or more layers are rejected with a layer-cap
@@ -72,10 +73,10 @@ selected material directories, dimensions, colour layers, layer height and
 BambuStudio printer/nozzle/plate are mapped into the existing converter state.
 Generation uses the embedded archive, so imported material directories do not
 need to exist in `/offline-materials`. Projects outside the local subset
-(dynamic layers, non-48 colours, non-0.08 mm layers, non-1.2 mm backing,
-double-sided or separate backing, non-Bambu devices, unsupported features or a
-missing material file) are rejected with a field list and leave the current
-project unchanged.
+(dynamic layers, quantize counts outside 8–255, non-0.08 mm layers, non-1.2 mm
+backing, double-sided or separate backing, non-Bambu devices, unsupported
+features or a missing material file) are rejected with a field list and leave
+the current project unchanged.
 
 The same upload area exports the current state as a `.lum` project. The writer
 emits `manifest.json`, `project.json`, `documents/converter.main.json`, the

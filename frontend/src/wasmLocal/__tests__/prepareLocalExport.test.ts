@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ColorMode, StructureMode } from "../../api/types";
+import { converterSourceKey } from "../../stores/converter/project";
 import type { ConverterState } from "../../stores/converter/types";
 import type { SettingsState } from "../../stores/settingsStore";
 import { localMaxColorLayers } from "../localCapabilities";
@@ -92,6 +93,37 @@ describe("inspectLocalWasm", () => {
     expect(plan.machineUid).toBe("bambu-lab:x2d");
     expect(plan.nozzleUid).toBe("nozzle:0.4mm");
     expect(plan.buildPlateUid).toBe("plate:textured-pei");
+  });
+
+  it("keeps the default 48 and accepts the full local quantize range", () => {
+    expect(inspectLocalWasm(state(), settings()).quantizeColors).toBe(48);
+    for (const quantizeColors of [8, 64, 128, 255]) {
+      const plan = inspectLocalWasm(state({ quantize_colors: quantizeColors }), settings());
+      expect(plan.available).toBe(true);
+      expect(plan.issues).toEqual([]);
+      expect(plan.quantizeColors).toBe(quantizeColors);
+    }
+  });
+
+  it.each([0, 7, 256, 8192])("rejects quantize %i outside the local range", (quantizeColors) => {
+    const plan = inspectLocalWasm(state({ quantize_colors: quantizeColors }), settings());
+    expect(plan.available).toBe(false);
+    expect(plan.issues).toContainEqual({
+      key: "local_wasm_issue_quantize",
+      detail: String(quantizeColors),
+    });
+  });
+
+  it("carries the chosen quantize count into the worker input", async () => {
+    const converter = state({ quantize_colors: 128 });
+    converter.projectMaterialArchiveFile = new File(
+      [new Uint8Array([1, 2, 3])],
+      "materials.zip",
+      { type: "application/zip" },
+    );
+    converter.projectSourceKey = converterSourceKey(converter);
+    const { input } = await buildLocalWasmInput(converter, settings());
+    expect(input.quantizeColors).toBe(128);
   });
 
   it("accepts six materials at five layers and derives the six-color mode", () => {
@@ -321,5 +353,14 @@ describe("localConverterStatePatch", () => {
         state({ selectedMaterialDirNames: eightMaterials(), materialLayerCount: 6 }),
       ).materialLayerCount,
     ).toBeUndefined();
+  });
+
+  it("keeps an in-range quantize count and clamps a persisted one", () => {
+    expect(localConverterStatePatch(state({ quantize_colors: 64 })).quantize_colors)
+      .toBeUndefined();
+    expect(localConverterStatePatch(state({ quantize_colors: 8192 })).quantize_colors)
+      .toBe(255);
+    expect(localConverterStatePatch(state({ quantize_colors: 4 })).quantize_colors)
+      .toBe(8);
   });
 });

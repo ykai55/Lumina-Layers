@@ -68,6 +68,7 @@ function materialArchive(directories: string[]): Uint8Array {
 function converterPayload(
   directories: string[],
   layers = 5,
+  quantizeColors = 48,
 ): JsonObject {
   return {
     files: {
@@ -85,7 +86,7 @@ function converterPayload(
         modeling_mode: "high-fidelity",
         target_width_mm: TARGET_WIDTH_MM,
         target_height_mm: TARGET_HEIGHT_MM,
-        quantize_colors: 48,
+        quantize_colors: quantizeColors,
       },
       source: {
         source_version: "material",
@@ -145,6 +146,7 @@ function converterPayload(
 async function embeddedProjectBytes(
   directories = DIRECTORIES.slice(0, 4),
   layers = 5,
+  quantizeColors = 48,
 ): Promise<Uint8Array> {
   const image = await createProjectAsset(
     "converter.image",
@@ -169,7 +171,7 @@ async function embeddedProjectBytes(
     documentId: "converter.main",
     kind: "converter",
     schemaVersion: 2,
-    payload: converterPayload(directories, layers),
+    payload: converterPayload(directories, layers, quantizeColors),
     inputRevisionIds: [],
     resourceRefs: ["converter.image", "converter.original", "converter.materials"],
     requiredCapabilities: ["converter.recipe-v5"],
@@ -185,7 +187,11 @@ async function embeddedProjectBytes(
 
 function localState(
   directories: string[],
-  options: { embeddedArchive?: Uint8Array; layers?: number } = {},
+  options: {
+    embeddedArchive?: Uint8Array;
+    layers?: number;
+    quantizeColors?: number;
+  } = {},
 ): ConverterState {
   const layers = options.layers ?? 5;
   const state = {
@@ -204,7 +210,7 @@ function localState(
     structure_mode: StructureMode.SINGLE_SIDED,
     separate_backing: false,
     backingOutput: "same_project",
-    quantize_colors: 48,
+    quantize_colors: options.quantizeColors ?? 48,
     materialLayerCount: layers,
     materialLayerHeightMm: 0.08,
     materialDynamicLayerCountEnabled: false,
@@ -372,6 +378,7 @@ describe("buildLocalLumProject", () => {
     );
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan).not.toBeNull();
+    expect(inspected.plan?.quantizeColors).toBe(48);
     const summary = importLocalLumProject(exported, inspected.plan!);
 
     const state = useConverterStore.getState();
@@ -403,6 +410,40 @@ describe("buildLocalLumProject", () => {
     expect(input.materialsBytes).toEqual(exported.materials!.bytes);
     expect(input.colorMode).toBe(ColorMode.FOUR_COLOR_RYBW);
     expect(input.colorLayers).toBe(5);
+    expect(input.quantizeColors).toBe(48);
+  });
+
+  it("preserves a non-default quantize count through import, export and import", async () => {
+    const fixture = await readLumProject(
+      await embeddedProjectBytes(DIRECTORIES.slice(0, 4), 5, 64),
+    );
+    const inspected = inspectLocalLumProject(fixture);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan?.quantizeColors).toBe(64);
+    importLocalLumProject(fixture, inspected.plan!);
+    expect(useConverterStore.getState().quantize_colors).toBe(64);
+
+    const result = await buildLocalLumProject(
+      useConverterStore.getState(),
+      useSettingsStore.getState(),
+    );
+    const exported = await readLumProject(result.bytes);
+    expect(exported.settings.quantizeColors).toBe(64);
+
+    const reimported = inspectLocalLumProject(
+      exported,
+      TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
+    );
+    expect(reimported.issues).toEqual([]);
+    expect(reimported.plan?.quantizeColors).toBe(64);
+    importLocalLumProject(exported, reimported.plan!);
+    expect(useConverterStore.getState().quantize_colors).toBe(64);
+
+    const { input } = await buildLocalWasmInput(
+      useConverterStore.getState(),
+      useSettingsStore.getState(),
+    );
+    expect(input.quantizeColors).toBe(64);
   });
 
   it.each([

@@ -12,9 +12,11 @@ import type { ConverterState } from "../stores/converter/types";
 import { boundProjectResources, resolveConverterSettings } from "../stores/converter/project";
 import { localWasmMeshSize, type LocalWasmInput } from "./localExport";
 import {
+  clampLocalQuantizeColors,
   localColorModeForMaterialCount,
   localMaxColorLayers,
   localSupportsMaterialCount,
+  localSupportsQuantizeColors,
 } from "./localCapabilities";
 import { resolveLocalBambuDevice } from "./bambuDevices";
 import { buildSelectedMaterialArchive } from "./localMaterials";
@@ -43,6 +45,7 @@ export interface LocalWasmPlan {
   backingLayers: number;
   layerHeightMm: number;
   backingMm: number;
+  quantizeColors: number;
   materialCount: number;
   colorMode: ColorMode | null;
   maxColorLayers: number;
@@ -110,6 +113,10 @@ export function inspectLocalWasm(
     : MIN_COLOR_LAYERS;
   const layerHeightMm = Number(state.materialLayerHeightMm);
   const backingMm = (colorLayers + SUPPORTED_BACKING_LAYERS) * SUPPORTED_LAYER_HEIGHT_MM;
+  const requestedQuantizeColors = Number(state.quantize_colors);
+  const quantizeColors = localSupportsQuantizeColors(requestedQuantizeColors)
+    ? requestedQuantizeColors
+    : clampLocalQuantizeColors(requestedQuantizeColors);
   const materialNames = materialDirectories.map(lastSegment);
   const backingName = state.materialBackingMaterialDirName
     ? lastSegment(state.materialBackingMaterialDirName)
@@ -133,7 +140,7 @@ export function inspectLocalWasm(
       detail: String(materialCount),
     });
   }
-  if (state.quantize_colors !== 48) {
+  if (!localSupportsQuantizeColors(requestedQuantizeColors)) {
     issues.push({ key: "local_wasm_issue_quantize", detail: String(state.quantize_colors) });
   }
   if (state.materialDynamicLayerCountEnabled ||
@@ -224,6 +231,7 @@ export function inspectLocalWasm(
     backingLayers: SUPPORTED_BACKING_LAYERS,
     layerHeightMm: Number.isFinite(layerHeightMm) ? layerHeightMm : SUPPORTED_LAYER_HEIGHT_MM,
     backingMm,
+    quantizeColors,
     materialCount,
     colorMode: localColorModeForMaterialCount(materialCount),
     maxColorLayers,
@@ -308,6 +316,7 @@ export async function buildLocalWasmInput(
       colorLayers: plan.colorLayers,
       backingLayers: plan.backingLayers,
       colorMode,
+      quantizeColors: plan.quantizeColors,
       machineUid: plan.machineUid,
       nozzleUid: plan.nozzleUid,
       buildPlateUid: plan.buildPlateUid,

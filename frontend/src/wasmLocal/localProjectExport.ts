@@ -37,6 +37,7 @@ export interface LocalProjectExportPlan {
   filename: string;
   materialDirectories: string[];
   colorLayers: number;
+  quantizeColors: number;
   targetWidthMm: number;
   targetHeightMm: number;
   usesEmbeddedMaterials: boolean;
@@ -114,6 +115,7 @@ export function inspectLocalProjectExport(
       filename: `${wasm.title}.lum`,
       materialDirectories: wasm.materialDirectories,
       colorLayers: wasm.colorLayers,
+      quantizeColors: wasm.quantizeColors,
       targetWidthMm: wasm.targetWidthMm,
       targetHeightMm: wasm.targetHeightMm,
       usesEmbeddedMaterials: wasm.usesEmbeddedMaterials,
@@ -220,7 +222,8 @@ export async function buildLocalLumProject(
     materialLayersUnlocked: false,
     selectedMaterialDirNames: directories,
     materialBackingMaterialDirName: backingMaterialDirectoryName,
-    quantize_colors: 48,
+    quantize_colors: plan.quantizeColors,
+    quantize_colors_unlocked: false,
     spacer_thick: 1.2,
     structure_mode: StructureMode.SINGLE_SIDED,
     separate_backing: false,

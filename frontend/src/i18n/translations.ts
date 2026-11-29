@@ -6951,6 +6951,10 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "层结构",
     en: "Layer stack",
   },
+  local_wasm_quantize: {
+    zh: "量化颜色",
+    en: "Quantized colors",
+  },
   local_wasm_materials: {
     zh: "耗材",
     en: "Materials",
@@ -7112,8 +7116,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "The local path needs 4, 6, or 8 materials.",
   },
   local_wasm_issue_quantize: {
-    zh: "本地路径当前只支持 48 色量化。",
-    en: "The local path currently supports 48-colour quantization only.",
+    zh: "本地路径只支持 8–255 色量化。",
+    en: "The local path supports 8–255 quantized colors only.",
   },
   local_wasm_issue_layers: {
     zh: "本地路径只支持固定色层数，暂不支持动态层数。",
@@ -12931,9 +12935,13 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "背板厚度固定为 1.2 mm（本地路径仅支持该厚度）",
     en: "Backing thickness is fixed at 1.2 mm (the local path supports only this thickness)",
   },
-  local_only_fixed_quantize: {
-    zh: "量化颜色固定为 48（本地路径仅支持该值）",
-    en: "Quantized colors are fixed at 48 (the local path supports only this value)",
+  local_only_quantize_range: {
+    zh: "本地生成支持 {min}–{max} 种量化颜色，默认 {default}；自动取色需要转换服务，本地不可用。",
+    en: "Local generation supports {min}–{max} quantized colors, {default} by default; auto color detection needs the conversion backend and is unavailable locally.",
+  },
+  local_only_quantize_unlock_hint: {
+    zh: "本地生成最高使用 {max} 种量化颜色；8192 色解锁只影响服务端生成。",
+    en: "Local generation uses at most {max} quantized colors; the 8192-color unlock applies to server-side generation only.",
   },
   local_only_color_mode_fixed: {
     zh: "本地路径支持 4、6、8 色生成，色彩模式随所选耗材数量变化；4 色支持最多 10 个色层，6 色支持最多 7 个色层，8 色支持最多 6 个色层。",
@@ -13048,8 +13056,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "The project layer height is {detail} mm; the local path supports 0.08 mm only.",
   },
   local_project_issue_quantize: {
-    zh: "项目量化色数为 {detail}；本地只支持 48。",
-    en: "The project quantizes to {detail} colors; the local path supports 48 only.",
+    zh: "项目量化色数为 {detail}；本地只支持 8–255。",
+    en: "The project quantizes to {detail} colors; the local path supports 8–255 only.",
   },
   local_project_issue_backing: {
     zh: "项目背板设置不受本地支持：{detail}。",

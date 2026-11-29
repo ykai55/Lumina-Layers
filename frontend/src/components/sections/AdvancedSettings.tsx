@@ -11,6 +11,8 @@ import { StructureMode, ColorMode, type BackingOutput } from "../../api/types";
 import { WIKI_DOCS } from "../../utils/wikiDocs";
 import { useState } from "react";
 import MaterialLayerUnlockDialog from "./MaterialLayerUnlockDialog";
+import { LOCAL_ONLY } from "../../wasmLocal/localMode";
+import { LOCAL_QUANTIZE_MAX } from "../../wasmLocal/localCapabilities";
 
 export default function AdvancedSettings() {
   const { t } = useI18n();
@@ -126,6 +128,14 @@ export default function AdvancedSettings() {
         checked={quantize_colors_unlocked}
         onChange={setQuantizeColorsUnlocked}
       />
+      {LOCAL_ONLY && (
+        <p className="-mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
+          {t("local_only_quantize_unlock_hint").replace(
+            "{max}",
+            String(LOCAL_QUANTIZE_MAX),
+          )}
+        </p>
+      )}
       <Checkbox
         label={t("adv_unlock_material_layers")}
         tooltip={t("adv_unlock_material_layers_hint")}

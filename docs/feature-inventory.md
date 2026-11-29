@@ -63,7 +63,8 @@ vectorizer are still backend Python/native code.
 | 4-color RYBW/CMYW/BW | Local supports 4-color RYBW; CMYW/BW are not wired | Partial | Pyodide/JS | None |
 | 5/6/8-color | 4/6/8-color are local; four materials support 5–10 layers, six 5–7 and eight 5–6, and the 0.08 mm first-layer alignment for every local palette is validated | Local now | Pyodide + tracked runtime overrides | None |
 | LUT / predictive LUT / native material source | Backend | Needs port | Python | None |
-| Quantize colors, hue protection, precise matching, auto dynamic range | Local fixed or ignored | Local possible, not wired | Pyodide/JS | None |
+| Quantize colors | Local K-Means palette takes 8–255 quantized colors (48 default); the 8192-color unlock stays visible but only the 255 cap applies locally | Local now | Pyodide/JS | None |
+| Hue protection, precise matching, auto dynamic range, auto color detection | UI is local but the settings are ignored or need the conversion backend | Local possible, not wired | Pyodide/JS + backend | None for local math; auto detection needs the backend |
 
 ## 3. Layer structure, geometry and special processes
 
@@ -170,9 +171,18 @@ optional enhancements, not prerequisites.
    - The migration keeps the existing controls visible until the feature set is
      complete; do not hide controls merely because they are not wired yet.
    - Backing infill density must reach the mesh worker.
-   - Cleanup, quantize unlock, colour matching, hue protection and separate
-     backing should be wired or return an explicit unsupported state; hiding is
-     a later polish decision, not part of this migration.
+   - Quantize colors is wired for the local K-Means palette: the existing
+     slider is shown with an explicit 8–255 range and 48 remains the default.
+     The count reaches the pipeline worker, the project settings and the
+     generated Production 3MF's `Metadata/lumina_local_generation.json`. The
+     8192-color unlock control stays visible, but its note states that the local
+     path caps at 255 and the unlock only affects server-side generation. Auto
+     color detection needs the backend and stays visible but disabled locally.
+   - `.lum` import/export accepts any supported local count (8–255) and
+     preserves it; only values outside that range are rejected.
+   - Cleanup, colour matching, hue protection and separate backing should be
+     wired or return an explicit unsupported state; hiding is a later polish
+     decision, not part of this migration.
 5. **Local 3D preview**
    - Done for the generated local result: the center panel switches between the
      2D top-layer map and a Three.js view that parses the in-memory 3MF with

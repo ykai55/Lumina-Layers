@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildLocalGenerationConfig,
   buildProductionRequest,
+  localPipelineSettings,
   localProductionFallbackError,
   type LocalWasmInput,
   type ProductionFacts,
@@ -85,6 +87,7 @@ function input(overrides: Partial<LocalWasmInput> = {}): LocalWasmInput {
     colorLayers: 5,
     backingLayers: 15,
     colorMode: "6-Color (CMYWGK 1296)",
+    quantizeColors: 48,
     machineUid: "bambu-lab:x2d",
     nozzleUid: "nozzle:0.4mm",
     buildPlateUid: "plate:textured-pei",
@@ -223,6 +226,42 @@ describe("buildProductionRequest", () => {
       initial_layer_height: "0.08",
       initial_layer_print_height: "0.08",
     });
+  });
+});
+
+describe("localPipelineSettings", () => {
+  it("passes the chosen quantize count and fixed layer envelope to the worker", () => {
+    expect(localPipelineSettings(input({
+      quantizeColors: 64,
+      colorLayers: 6,
+      layerHeightMm: 0.08,
+    }))).toEqual({
+      quantizeColors: 64,
+      minLayerCount: 6,
+      maxLayerCount: 6,
+      colorLayers: 6,
+      colorMode: "6-Color (CMYWGK 1296)",
+      layerHeightMm: 0.08,
+    });
+  });
+});
+
+describe("buildLocalGenerationConfig", () => {
+  it("records the effective quantize count and layers for the 3MF provenance", () => {
+    expect(buildLocalGenerationConfig(input({ quantizeColors: 128 }))).toEqual({
+      schema: "lumina-local-generation-v1",
+      quantize_colors: 128,
+      color_layers: 5,
+      backing_layers: 15,
+      layer_height_mm: 0.08,
+      material_count: 6,
+    });
+  });
+
+  it("records the worker's effective count when it differs from the plan", () => {
+    expect(
+      buildLocalGenerationConfig(input({ quantizeColors: 128 }), 127).quantize_colors,
+    ).toBe(127);
   });
 });
 

@@ -42,6 +42,7 @@ function makeResult(): LocalWasmResult {
       heightPx: 150,
       pixelScaleMm: 0.4,
       layers: 5,
+      quantizeColors: 48,
       catalogRows: 48,
       catalogCacheHit: false,
       fatcat: null,
