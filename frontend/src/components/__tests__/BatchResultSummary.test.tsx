@@ -89,6 +89,9 @@ describe("BatchResultSummary", () => {
       .toBeInTheDocument();
     expect(screen.getByRole("link", { name: "art.png" })).toHaveAttribute("href", "/api/files/art");
     expect(screen.getByRole("link", { name: "second.svg" })).toHaveAttribute("href", "/api/files/second");
+    // Backend downloads are named by the response headers; the item filename
+    // is the uploaded source image, not the produced 3MF.
+    expect(screen.getByRole("link", { name: "art.png" })).not.toHaveAttribute("download");
     expect(screen.queryByRole("link", { name: "下载批量 3MF" })).not.toBeInTheDocument();
   });
 
@@ -254,7 +257,11 @@ describe("BatchResultSummary", () => {
   describe("skipped and cancelled local outcomes", () => {
     it("counts skipped and cancelled separately from failures", () => {
       const { container } = render(
-        <BatchResultSummary result={localOutcomeResult} downloadFilename="batch.zip" />,
+        <BatchResultSummary
+          result={localOutcomeResult}
+          downloadFilename="batch.zip"
+          useItemFilenameForDownload
+        />,
       );
       const text = container.textContent ?? "";
       expect(text).toMatch(/成功.*1.*总计.*4.*失败.*1.*跳过.*1.*取消.*1/);

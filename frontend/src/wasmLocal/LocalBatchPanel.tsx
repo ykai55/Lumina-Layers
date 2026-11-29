@@ -169,6 +169,7 @@ export default function LocalBatchPanel() {
           <BatchResultSummary
             result={presentation.response}
             downloadFilename={presentation.archiveFilename}
+            useItemFilenameForDownload
           />
           <Button
             label={t("local_batch_clear")}

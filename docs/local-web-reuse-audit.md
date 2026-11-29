@@ -187,6 +187,10 @@ revokes those URLs on reset, before a new run and on panel unmount.
 
 `BatchResultSummary` now shows skipped and cancelled counts and lists them
 separately from failures; backend batch responses keep their existing display.
+Per-item download names come from the response headers on the backend page,
+where `filename` is the uploaded source image, so the component uses item
+filenames for `download` only when the caller opts in (browser-generated
+results).
 `LocalBatchPanel.tsx` renders `<BatchResultSummary result={presentation.response} />`
 and keeps only the queue, progress, cancel and clear controls plus the ZIP
 transport. Duplicate preview/result rows and the custom result card are gone.

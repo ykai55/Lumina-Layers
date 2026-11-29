@@ -8,6 +8,12 @@ interface BatchResultSummaryProps {
   result: BatchResponse;
   /** Browser-generated archives need an explicit download name; backend URLs provide their own filename. */
   downloadFilename?: string;
+  /**
+   * Browser-generated item downloads are named by `filename`, which is the
+   * produced file. Backend item downloads get their name from the response
+   * headers, while `filename` there is the uploaded source image.
+   */
+  useItemFilenameForDownload?: boolean;
 }
 
 const API_BATCH_ITEM_FAILED_DETAIL =
@@ -32,7 +38,11 @@ function visibleBatchItemError(
   return shouldHideRawBatchItemError(trimmed) ? fallback : trimmed;
 }
 
-export default function BatchResultSummary({ result, downloadFilename }: BatchResultSummaryProps) {
+export default function BatchResultSummary({
+  result,
+  downloadFilename,
+  useItemFilenameForDownload = false,
+}: BatchResultSummaryProps) {
   const { t } = useI18n();
   const downloadUrl =
     normalizeResourceUrl(result.download_url) ?? result.download_url ?? "";
@@ -117,7 +127,7 @@ export default function BatchResultSummary({ result, downloadFilename }: BatchRe
             <li key={`${item.filename}-${index}`}>
               <a
                 href={normalizeResourceUrl(item.download_url) ?? item.download_url ?? ""}
-                download={item.filename}
+                download={useItemFilenameForDownload ? item.filename : undefined}
                 className="text-blue-700 underline underline-offset-2 dark:text-blue-400"
               >
                 {item.filename}
