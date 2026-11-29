@@ -124,6 +124,15 @@ async function waitForRunMessage(worker: FakeWorker, minimum = 1) {
   throw new Error("pipeline worker did not receive a run message");
 }
 
+async function waitForMeshMessage(worker: FakeWorker) {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    const meshes = worker.messages.filter((item) => item.data.type === "mesh");
+    if (meshes.length > 0) return meshes[meshes.length - 1];
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("mesh worker did not receive a mesh message");
+}
+
 describe("generateLocalPreview", () => {
   beforeEach(() => {
     FakeWorker.instances = [];
@@ -210,5 +219,72 @@ describe("generateLocalPreview", () => {
 
     localExport.cancelLocalWasm();
     await expect(generation).rejects.toThrow("local_wasm_cancelled");
+  });
+
+  it("keeps the mesh worker's viewer meshes on the generated result", async () => {
+    const { generateLocalProduction3mf } = await import("../localExport");
+    const generation = generateLocalProduction3mf(input());
+    const pipelineWorker = FakeWorker.instances[0];
+    const meshWorker = FakeWorker.instances[1];
+    expect(meshWorker.url).toBe("/wasm-local/mesh-worker.js");
+
+    const run = await waitForRunMessage(pipelineWorker);
+    pipelineWorker.emit(pipelineResult(String(run.data.runId)));
+    const meshMessage = await waitForMeshMessage(meshWorker);
+
+    const archive = new Uint8Array([1, 2, 3, 4]);
+    const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const indices = new Uint32Array([0, 1, 2]);
+    meshWorker.emit({
+      type: "mesh-result",
+      runId: run.data.runId,
+      archive,
+      meshes: [{
+        id: 0,
+        name: "Basic 红色",
+        color: "#FE3D36",
+        role: "combined",
+        positions,
+        indices,
+        bbox: { min: [0, 0, 0], max: [1, 1, 0] },
+        vertexCount: 3,
+        triangleCount: 1,
+      }],
+      stats: {
+        title: "art",
+        writer: "neroued",
+        production: true,
+        writer_error: null,
+        writer_meta: null,
+        width: WIDTH,
+        height: HEIGHT,
+        pixelScaleMm: 0.4,
+        layerHeightMm: 0.08,
+        layers: COLOR_LAYERS + 15,
+        totalVertices: 3,
+        totalTriangles: 1,
+        totalVolume: 1,
+        allWatertight: true,
+        bbox: { min: [0, 0, 0], max: [1, 1, 1] },
+        archiveBytes: archive.length,
+        package: "3mf",
+        projects: [],
+      },
+      stage: {},
+    });
+
+    const result = await generation;
+    expect(result.viewerMeshes).toHaveLength(1);
+    expect(result.viewerMeshes[0]).toMatchObject({
+      name: "Basic 红色",
+      role: "combined",
+      vertexCount: 3,
+      triangleCount: 1,
+    });
+    expect(meshMessage.data).toMatchObject({
+      type: "mesh",
+      colorLayers: COLOR_LAYERS,
+      targetCount: QUANTIZE,
+    });
   });
 });

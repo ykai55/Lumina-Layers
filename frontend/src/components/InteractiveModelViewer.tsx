@@ -94,6 +94,10 @@ export interface InteractiveModelViewerProps {
   enableCoating?: boolean;
   coatingHeightMm?: number;
   printingLayerHeightMm?: number;
+  /** Publish bounds to the shared converter store; off for local-only scenes. */
+  publishModelBounds?: boolean;
+  /** Relay viewer diagnostics to the backend; off where no backend exists. */
+  reportClientLogs?: boolean;
 }
 
 export type InteractiveModelSourceRole = "quick-preview" | "generated" | "batch";
@@ -710,6 +714,8 @@ function InteractiveModelViewer({
   enableCoating = false,
   coatingHeightMm = 0.08,
   printingLayerHeightMm = 0.08,
+  publishModelBounds = true,
+  reportClientLogs = true,
 }: InteractiveModelViewerProps) {
   const { scene } = useGLTF(url, true, true, configureGltfTransport);
   const groupRef = useRef<THREE.Group>(null);
@@ -745,7 +751,7 @@ function InteractiveModelViewer({
   useEffect(() => {
     const resourceTiming = getLatestResourceTiming(url);
     const sourceScene = summarizeObjectTree(scene);
-    postClientLog("preview: GLB loaded (useGLTF resolved)", {
+    if (reportClientLogs) postClientLog("preview: GLB loaded (useGLTF resolved)", {
       startTime: _getPreviewStartTime(),
       scope: "preview-viewer",
       phase: "gltf-loaded",
@@ -761,7 +767,7 @@ function InteractiveModelViewer({
       resource_timing: resourceTiming,
       source_scene: sourceScene,
     });
-  }, [scene, url]);
+  }, [reportClientLogs, scene, url]);
 
   // Clone scene once per URL load, apply rotation/centering,
   // and clone each color mesh's material to avoid shared-material mutations.
@@ -966,19 +972,20 @@ function InteractiveModelViewer({
   );
 
   useEffect(() => {
-    postClientLog("preview: GLB scene processed (useMemo done)", {
+    if (reportClientLogs) postClientLog("preview: GLB scene processed (useMemo done)", {
       startTime: _getPreviewStartTime(),
       scope: "preview-viewer",
       phase: "scene-processed",
       dedupeMs: 250,
       details: buildSummary,
     });
-  }, [buildSummary]);
+  }, [buildSummary, reportClientLogs]);
 
   // Expose model bounds to store for KeychainRing3D positioning
   useEffect(() => {
+    if (!publishModelBounds) return;
     useConverterStore.getState().setModelBounds(modelBounds);
-  }, [modelBounds]);
+  }, [modelBounds, publishModelBounds]);
 
   useEffect(() => {
     onPreviewCanvasBoundsChange?.(url, puzzleOverlayBounds);

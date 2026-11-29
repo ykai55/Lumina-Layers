@@ -116,6 +116,23 @@ export interface LocalWasmProjectSummary {
   allWatertight: boolean;
 }
 
+/**
+ * Geometry the mesh worker already built for the result, in the same arrays it
+ * validates and writes. The browser preview converts these into a GLB instead
+ * of reading the 3MF archive again.
+ */
+export interface LocalViewerMesh {
+  id: number;
+  name: string;
+  color: string;
+  role: LocalProjectRole;
+  positions: Float32Array;
+  indices: Uint32Array;
+  bbox: { min: [number, number, number]; max: [number, number, number] };
+  vertexCount: number;
+  triangleCount: number;
+}
+
 export interface LocalWasmResult {
   bytes: Uint8Array;
   sha256: string;
@@ -125,6 +142,8 @@ export interface LocalWasmResult {
   mimeType: string;
   /** One 3MF for a same-project run, or model + backing for a ZIP. */
   projects: LocalWasmProjectSummary[];
+  /** Mesh-worker geometry for the in-browser 3D preview; not part of the file. */
+  viewerMeshes: LocalViewerMesh[];
   /** Full-resolution top-layer material map, or null when it cannot be built. */
   preview: LocalWasmPreview | null;
   /** One compact map per colour layer, bottom to top. */
@@ -256,6 +275,7 @@ interface MeshResultMessage {
   runId: string;
   stats: MeshStats;
   archive: Uint8Array;
+  meshes: LocalViewerMesh[];
   stage: MeshStage;
 }
 
@@ -511,6 +531,7 @@ function succeed(run: GenerateRun, message: MeshResultMessage, sha256: string): 
     package: packageKind,
     mimeType: packageKind === "zip" ? "application/zip" : "model/3mf",
     projects,
+    viewerMeshes: Array.isArray(message.meshes) ? message.meshes : [],
     preview: run.preview,
     layerPreviews: run.layerPreviews,
     warnings: run.warnings,

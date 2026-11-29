@@ -52,7 +52,7 @@ import {
   getRendererInfoSnapshot,
   getThreePerfDebugConfig,
 } from "../utils/threeDebug";
-import { postClientLog } from "../utils/clientLog";
+import { postClientLog, type ClientLogOptions } from "../utils/clientLog";
 import { HeaderTooltip } from "./ui/HeaderTooltip";
 import {
   ActivityIcon,
@@ -81,6 +81,14 @@ interface Scene3DProps {
   deferInitialization?: boolean;
   /** Pause rendering behind modal pages without discarding the scene state. */
   suspended?: boolean;
+  /**
+   * Render a browser-local model without backend/session coupling: no GLB
+   * polling, keychain anchors, native bed requests or client-log relay, while
+   * keeping the same renderer, controls, lighting and GLB loading path.
+   */
+  localOnly?: boolean;
+  /** Model extent used to frame the local camera; the GLB is centred on load. */
+  localModelBounds?: PreviewModelBounds | null;
 }
 
 export interface PreviewModelBounds {
@@ -153,6 +161,7 @@ interface SceneDiagnosticsSnapshot {
   fps: number | null;
 }
 
+const EMPTY_BATCH_PREVIEW_ITEMS: BatchPreviewItem[] = [];
 const DEFAULT_CAMERA_POSITION = [0, -57, 474] as const;
 const DEFAULT_ORBIT_TARGET = [0, -20, 0] as const;
 const DEFAULT_CAMERA_CLIPPING_PLANES = resolveCameraClippingPlanes(
@@ -804,22 +813,44 @@ function requireCanvasContext(canvas: HTMLCanvasElement | null) {
   }
 }
 
-function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: Scene3DProps) {
+function Scene3D({
+  modelUrl,
+  deferInitialization = false,
+  suspended = false,
+  localOnly = false,
+  localModelBounds = null,
+}: Scene3DProps) {
   const { t } = useI18n();
   const themeColors = useThemeConfig();
   const containerRef = useRef<HTMLDivElement>(null);
   const glRef = useRef<THREE.WebGLRenderer | null>(null);
   const projectSettings = useConverterStore((s) => s.projectSettings);
+  const localCamera = useMemo(() => {
+    if (!localOnly || !localModelBounds) return null;
+    const width = Math.max(0, localModelBounds.maxX - localModelBounds.minX);
+    const height = Math.max(0, localModelBounds.maxY - localModelBounds.minY);
+    const depth = Math.max(0, localModelBounds.maxZ);
+    const radius = Math.hypot(width, height, depth) / 2;
+    const distance = computeFitDistance(Math.max(radius, 1), 45) * 1.1;
+    return {
+      position: [0, -distance * 0.42, distance * 0.91] as [number, number, number],
+      fov: 45,
+    };
+  }, [localModelBounds, localOnly]);
+  const logScene = useCallback((label: string, options: ClientLogOptions) => {
+    if (!localOnly) postClientLog(label, options);
+  }, [localOnly]);
   const getTransitionKey = useCallback(() => {
+    if (localOnly) return "local-preview";
     const settings = resolveConverterSettings({ projectSettings }, useSettingsStore.getState());
     return getSceneTransitionKey(useConverterStore.getState(), [
       settings.theme, settings.deviceProfileId, settings.buildPlateId,
       settings.slicerSoftware, modelUrl ?? null,
     ]);
-  }, [modelUrl, projectSettings]);
+  }, [localOnly, modelUrl, projectSettings]);
   const transitionKey = getTransitionKey();
   const [transitionSnapshot, setTransitionSnapshot] = useState(
-    () => getSceneTransitionSnapshot(transitionKey),
+    () => localOnly ? null : getSceneTransitionSnapshot(transitionKey),
   );
   const snapshotCanvasRef = useRef<HTMLCanvasElement>(null);
   const captureTransitionRef = useRef<(() => void) | null>(null);
@@ -836,11 +867,11 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   }, []);
   const handleEnvironmentError = useCallback((error: Error) => {
     setEnvironmentFailed(true);
-    postClientLog("viewer: environment unavailable; using basic lighting", {
+    logScene("viewer: environment unavailable; using basic lighting", {
       scope: "viewer", phase: "environment-fallback", method: "warn",
       details: { message: error.message },
     });
-  }, []);
+  }, [logScene]);
   const retryEnvironment = () => {
     useEnvironment.clear({ files: LIGHTING_CONFIG.environment.hdrFile });
     setEnvironmentFailed(false);
@@ -851,11 +882,11 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
     setEnvironmentFailed(false);
     setTransitionSnapshot(null);
     clearSceneTransitionSnapshot();
-    postClientLog("viewer: scene unavailable; retry is available", {
+    logScene("viewer: scene unavailable; retry is available", {
       scope: "viewer", phase: "scene-failed", method: "error",
       details: { message: error.message },
     });
-  }, []);
+  }, [logScene]);
 
   useLayoutEffect(() => () => {
     // Capture before React removes the DOM; R3F can then dispose normally.
@@ -990,15 +1021,18 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   }, [cancelOrbitPanPointer]);
 
   // Witty Loading Messages (Req 1.4 & Enhancements)
-  const isLoading = useConverterStore((s) => s.isLoading);
+  const isLoading = useConverterStore((s) => localOnly ? false : s.isLoading);
   const enableWittyLoading = useSettingsStore((s) => s.enableWittyLoading);
   const wittyMsg = useWittyMessage(2000, isLoading && enableWittyLoading);
 
-  const storeModelUrl = useConverterStore((s) => s.modelUrl);
-  const batchPreviewItems = useConverterStore((s) => s.batchPreviewItems);
-  const previewGlbUrl = useConverterStore((s) => s.previewGlbUrl);
-  const effectiveModelUrl =
-    modelUrl ?? (previewGlbUrl ? null : storeModelUrl);
+  const storeModelUrl = useConverterStore((s) => localOnly ? null : s.modelUrl);
+  const batchPreviewItems = useConverterStore(
+    (s) => localOnly ? EMPTY_BATCH_PREVIEW_ITEMS : s.batchPreviewItems,
+  );
+  const previewGlbUrl = useConverterStore((s) => localOnly ? null : s.previewGlbUrl);
+  const effectiveModelUrl = localOnly
+    ? modelUrl ?? null
+    : modelUrl ?? (previewGlbUrl ? null : storeModelUrl);
   const retryScene = () => {
     const urls = batchPreviewItems.length > 0
       ? batchPreviewItems.map((item) => item.url)
@@ -1010,7 +1044,9 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
     }
     setSceneAttempt((attempt) => attempt + 1);
   };
-  const modelSurfaceEnabled = useConverterStore((s) => s.modelSurfaceEnabled);
+  const modelSurfaceEnabled = useConverterStore(
+    (s) => localOnly ? false : s.modelSurfaceEnabled,
+  );
   const modelSurfaceFile = useConverterStore((s) => s.modelSurfaceFile);
   const modelSurfacePreviewUrl = useConverterStore((s) => s.modelSurfacePreviewUrl);
   const modelSurfaceSelectionId = useConverterStore((s) => s.modelSurfaceSelectionId);
@@ -1029,8 +1065,12 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   const updateModelSurfacePlacement = useConverterStore((s) => s.updateModelSurfacePlacement);
   const updateModelSurfaceModelRotation = useConverterStore((s) => s.updateModelSurfaceModelRotation);
   const fitModelSurfaceArtwork = useConverterStore((s) => s.fitModelSurfaceArtwork);
-  const previewPerformanceTiming = useConverterStore((s) => s.previewPerformanceTiming);
-  const generatePerformanceTiming = useConverterStore((s) => s.generatePerformanceTiming);
+  const previewPerformanceTiming = useConverterStore(
+    (s) => localOnly ? null : s.previewPerformanceTiming,
+  );
+  const generatePerformanceTiming = useConverterStore(
+    (s) => localOnly ? null : s.generatePerformanceTiming,
+  );
   const colorRemapMap = useConverterStore((s) => s.colorRemapMap);
   const colorHeightMap = useConverterStore((s) => s.color_height_map);
   const baseHeight = useConverterStore((s) => s.spacer_thick);
@@ -1039,7 +1079,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   const heightmapThumbnailUrl = useConverterStore((s) => s.heightmapThumbnailUrl);
   const heightmapUploadSessionId = useConverterStore((s) => s.heightmapUploadSessionId);
   const heightmapMaxHeight = useConverterStore((s) => s.heightmap_max_height);
-  const sessionId = useConverterStore((s) => s.sessionId);
+  const sessionId = useConverterStore((s) => localOnly ? null : s.sessionId);
   const spacerThick = useConverterStore((s) => s.spacer_thick);
   const structureMode = useConverterStore((s) => s.structure_mode);
   const enableOutline = useConverterStore((s) => s.enable_outline);
@@ -1068,7 +1108,8 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   const previewPixelWidth = useConverterStore((s) => s.previewPixelWidth);
   const previewPixelHeight = useConverterStore((s) => s.previewPixelHeight);
   const addLoop = useConverterStore((s) => s.add_loop);
-  const editableKeychain = addLoop && !puzzleEnabled && !largeFormatEnabled && !modelSurfaceEnabled
+  const editableKeychain = !localOnly && addLoop && !puzzleEnabled
+    && !largeFormatEnabled && !modelSurfaceEnabled
     && batchPreviewItems.length === 0 && !effectiveModelUrl;
   const keychainPreviewMatchesSize = editableKeychain && previewWidth === targetWidth;
 
@@ -1086,7 +1127,8 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
       : undefined,
   );
   const heightmapReliefUrl =
-    enableRelief
+    !localOnly
+    && enableRelief
     && autoHeightMode === "use-heightmap"
     && Boolean(sessionId)
     && heightmapUploadSessionId === sessionId
@@ -1108,6 +1150,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   const selectFridgeMagnet = useConverterStore((s) => s.selectFridgeMagnet);
   const updateFridgeMagnetCenter = useConverterStore((s) => s.updateFridgeMagnetCenter);
   const showModelSurfaceSelector =
+    !localOnly &&
     modelSurfaceEnabled &&
     Boolean(modelSurfacePreviewUrl) &&
     Boolean(modelSurfaceFile) &&
@@ -1139,7 +1182,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   );
   const modelSurfaceBusy =
     showModelSurfaceSelector && (modelSurfaceLoading || modelSurfaceSelecting);
-  const modelBounds = useConverterStore((s) => s.modelBounds);
+  const modelBounds = useConverterStore((s) => localOnly ? null : s.modelBounds);
   const modelPreviewSpace = useMemo(
     () => (modelBounds ? createPreviewSpace(modelBounds, scaleX, scaleY) : null),
     [modelBounds, scaleX, scaleY],
@@ -1147,7 +1190,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   const displayModelBounds = modelPreviewSpace?.displayBounds ?? null;
   // Generated assets already contain the exported ring. The editable overlay
   // is only needed on the quick preview, using the current session's anchor.
-  const showKeychainOverlay = keychainPreviewMatchesSize && Boolean(previewGlbUrl);
+  const showKeychainOverlay = !localOnly && keychainPreviewMatchesSize && Boolean(previewGlbUrl);
   const keychainAnchor = useKeychainAnchor(
     showKeychainOverlay ? sessionId : null, previewGlbUrl, loopWidth, loopLength, loopHole, loopAngle, loopPositionPreset,
   );
@@ -1172,7 +1215,12 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   // transparent margins), so anchor the outline to the canvas bounds.
   // 大画幅按完整画布（含透明边距）切分，因此轮廓锚定在画布范围上。
   const largeFormatTilePlacement = useMemo(() => {
-    if (!largeFormatEnabled || !largeFormatTileOverlayVisible || !modelPreviewSpace) {
+    if (
+      localOnly
+      || !largeFormatEnabled
+      || !largeFormatTileOverlayVisible
+      || !modelPreviewSpace
+    ) {
       return null;
     }
     let displayCanvasBounds: PreviewModelBounds | null = null;
@@ -1221,6 +1269,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
     enableRelief,
     largeFormatEnabled,
     largeFormatTileOverlayVisible,
+    localOnly,
     modelPreviewSpace,
     spacerThick,
     wireHeightMm,
@@ -1259,7 +1308,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
       renderer: snapshot.renderer,
       heap: snapshot.heap,
     });
-    postClientLog("viewer: gl ready", {
+    logScene("viewer: gl ready", {
       scope: "viewer",
       phase: "gl-ready",
       dedupeMs: 250,
@@ -1268,7 +1317,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
         heap: snapshot.heap,
       },
     });
-  }, []);
+  }, [logScene]);
 
   const handleDiagnosticsSample = useCallback((snapshot: SceneDiagnosticsSnapshot) => {
     setDiagnostics(snapshot);
@@ -1280,7 +1329,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
     if (next) {
       setPerformanceVisible(false);
     }
-    postClientLog("viewer: diagnostics toggled", {
+    logScene("viewer: diagnostics toggled", {
       scope: "viewer",
       phase: "diagnostics-toggle",
       details: {
@@ -1294,7 +1343,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
               : "idle",
       },
     });
-  }, [batchPreviewItems.length, diagnosticsVisible, effectiveModelUrl, previewGlbUrl]);
+  }, [batchPreviewItems.length, diagnosticsVisible, effectiveModelUrl, logScene, previewGlbUrl]);
 
   const togglePerformance = useCallback(() => {
     const next = !performanceVisible;
@@ -1302,7 +1351,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
     if (next) {
       setDiagnosticsVisible(false);
     }
-    postClientLog("viewer: performance toggled", {
+    logScene("viewer: performance toggled", {
       scope: "viewer",
       phase: "performance-toggle",
       details: {
@@ -1311,7 +1360,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
         has_generate_timing: Boolean(generatePerformanceTiming),
       },
     });
-  }, [generatePerformanceTiming, performanceVisible, previewPerformanceTiming]);
+  }, [generatePerformanceTiming, logScene, performanceVisible, previewPerformanceTiming]);
 
   const toggleFullscreen = useCallback(() => {
     if (!containerRef.current) return;
@@ -1340,7 +1389,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
   }, [t]);
 
   useEffect(() => {
-    postClientLog("viewer: source updated", {
+    logScene("viewer: source updated", {
       scope: "viewer",
       phase: "source-updated",
       dedupeMs: 250,
@@ -1349,7 +1398,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
         preview_glb_url: previewGlbUrl ?? null,
       },
     });
-  }, [effectiveModelUrl, previewGlbUrl]);
+  }, [effectiveModelUrl, logScene, previewGlbUrl]);
 
   // Check if Fullscreen API is available
   const fullscreenSupported = typeof document.fullscreenElement !== "undefined";
@@ -1594,8 +1643,8 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
         style={visibleSnapshot ? { visibility: "hidden" } : undefined}
         frameloop={suspended ? "never" : "demand"}
         camera={{
-          position: [...DEFAULT_CAMERA_POSITION],
-          fov: 45,
+          position: localCamera ? [...localCamera.position] : [...DEFAULT_CAMERA_POSITION],
+          fov: localCamera?.fov ?? 45,
           near: DEFAULT_CAMERA_CLIPPING_PLANES.near,
           far: DEFAULT_CAMERA_CLIPPING_PLANES.far,
         }}
@@ -1608,7 +1657,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
         onCreated={({ gl }) => {
           gl.setClearColor(themeColors.canvasClearColor);
           const canvas = gl.domElement;
-          postClientLog("viewer: canvas created", {
+          logScene("viewer: canvas created", {
             scope: "viewer",
             phase: "canvas-created",
             dedupeMs: 250,
@@ -1619,7 +1668,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
           });
           canvas.addEventListener("webglcontextlost", (e) => {
             e.preventDefault();
-            postClientLog("viewer: webgl context lost", {
+            logScene("viewer: webgl context lost", {
               scope: "viewer",
               phase: "context-lost",
               method: "warn",
@@ -1631,7 +1680,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
           });
           canvas.addEventListener("webglcontextrestored", () => {
             gl.setSize(canvas.clientWidth, canvas.clientHeight);
-            postClientLog("viewer: webgl context restored", {
+            logScene("viewer: webgl context restored", {
               scope: "viewer",
               phase: "context-restored",
               details: {
@@ -1643,14 +1692,16 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
         }}
       >
         <ScreenshotHelper onGlReady={handleGlReady} />
-        <SceneTransitionBridge
-          snapshotKey={transitionKey}
-          getCurrentKey={getTransitionKey}
-          snapshot={visibleSnapshot}
-          ready={environmentReady && bedReady && (modelReadyKey === "empty" || readyModelKey === modelReadyKey)}
-          captureRef={captureTransitionRef}
-          onFrameReady={handleFrameReady}
-        />
+        {!localOnly && (
+          <SceneTransitionBridge
+            snapshotKey={transitionKey}
+            getCurrentKey={getTransitionKey}
+            snapshot={visibleSnapshot}
+            ready={environmentReady && bedReady && (modelReadyKey === "empty" || readyModelKey === modelReadyKey)}
+            captureRef={captureTransitionRef}
+            onFrameReady={handleFrameReady}
+          />
+        )}
         <RendererDiagnosticsBridge
           enabled={diagnosticsSamplingEnabled}
           onSample={handleDiagnosticsSample}
@@ -1697,6 +1748,8 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
         <BedPlatform
           surfaceModelActive={showModelSurfaceSelector}
           gridVisible={showModelSurfaceSelector ? modelSurfaceBedGridVisible : true}
+          nativeGeometryEnabled={!localOnly}
+          autoFit={!localOnly}
           onReadyChange={setBedReady}
         />
         {showModelSurfaceSelector && modelSurfacePreviewUrl && modelSurfaceFile ? (
@@ -1759,11 +1812,13 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
               enableCloisonne={enableCloisonne}
               wireWidthMm={wireWidthMm}
               wireHeightMm={wireHeightMm}
-              enableFridgeMagnet={enableFridgeMagnet}
+              enableFridgeMagnet={!localOnly && enableFridgeMagnet}
               rasterCellSize={rasterCellSize}
-              puzzleOverlayEnabled={puzzleEnabled && Boolean(puzzleOverlayUrl)}
+              puzzleOverlayEnabled={!localOnly && puzzleEnabled && Boolean(puzzleOverlayUrl)}
               puzzleOverlayUrl={puzzleOverlayUrl}
               colorLayerHeightMm={colorLayerHeightMm}
+              publishModelBounds={!localOnly}
+              reportClientLogs={!localOnly}
               onPreviewCanvasBoundsChange={handlePreviewCanvasBoundsChange}
             />
             <SceneAssetReady onReadyChange={handleModelReadyChange} />
@@ -1833,7 +1888,7 @@ function Scene3D({ modelUrl, deferInitialization = false, suspended = false }: S
             tileHeightMm={tileHeightMm}
           />
         )}
-        {batchPreviewItems.length === 0 && enableFridgeMagnet && displayModelBounds && fridgeMagnets.length > 0 && (
+        {!localOnly && batchPreviewItems.length === 0 && enableFridgeMagnet && displayModelBounds && fridgeMagnets.length > 0 && (
           <FridgeMagnet3D
             enabled={enableFridgeMagnet}
             magnets={fridgeMagnets}

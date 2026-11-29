@@ -86,7 +86,7 @@ Rules for every correction and every later feature:
 
 | ID | Current local implementation | Reuse target | Priority | Status |
 |---|---|---|---|---|
-| A1 3D preview | New `local3mfPreview.ts` and `LocalWasm3DViewer.tsx` parse 3MF and render a separate Three.js viewer | Reuse `Scene3D`/the existing viewer; bridge the local mesh or GLB into it; keep only a thin browser loader if required | P0 | In progress |
+| A1 3D preview | Mesh-worker `viewerMeshes` become a GLB Blob URL through Three's `GLTFExporter`, then render in `Scene3D` with a local-only mode; `local3mfPreview.ts` and `LocalWasm3DViewer.tsx` are removed | Reuse `Scene3D`/the existing viewer; bridge the local mesh or GLB into it; keep only a thin browser loader if required | P0 | Done |
 | A2 isolated cleanup | Local recipe-stack cleanup implemented in the pipeline worker | Call `core/isolated_pixel_cleanup.py` through Pyodide; keep only the worker adapter | P0 | Open |
 | A3 auto dynamic range | Local JS Cineon curve plus a Pyodide L table | Call `core/pipeline/processing_ops/dynamic_range_compressor.py` through Pyodide | P0 | Open |
 | A4 LUT parse/apply | New `localLutParser.ts` and `localLutApply.ts` reimplement LUT parsing, recipe reconstruction and nearest matching | Reuse `utils/lut_manager.py` and the existing LUT/stack assets in Pyodide; keep IndexedDB/file UI as browser glue | P1 | Open |
@@ -95,8 +95,8 @@ Rules for every correction and every later feature:
 | A7 browser-only infra | Service Worker, IndexedDB LUT storage, ZIP download, static device table, preview panel chrome | Keep: no equivalent backend module; document the boundary | Keep | Accepted |
 | A8 worker overrides | `pipeline-worker.js`/`mesh-worker.js` are tracked copies with local patches | Audit against the kernel source; keep only patches that cannot live in shared modules | P1 | Open |
 
-P1-9 five-color/merge/compare remains paused until A1–A3 are complete and A4/A5
-have a concrete bridge plan. The next queue is A1, A2/A3, then A4/A5, then
+P1-9 five-color/merge/compare remains paused until A2/A3 are complete and A4/A5
+have a concrete bridge plan. The next queue is A2/A3, then A4/A5, then
 resume P1-9.
 
 ## 1. Input and conversion core

@@ -158,6 +158,7 @@ function fakeResult(filename: string): LocalWasmResult {
     package: "3mf",
     mimeType: "model/3mf",
     projects: [],
+    viewerMeshes: [],
     preview: null,
     layerPreviews: [],
     warnings: [],

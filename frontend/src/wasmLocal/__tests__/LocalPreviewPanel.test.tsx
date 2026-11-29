@@ -52,6 +52,7 @@ function makeResult(layerCount = 5): LocalWasmResult {
     package: "3mf",
     mimeType: "model/3mf",
     projects: [],
+    viewerMeshes: [],
     preview: layerPreviews[layerPreviews.length - 1],
     layerPreviews,
     warnings: [],

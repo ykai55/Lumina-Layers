@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import Button from "../components/ui/Button";
 import { useI18n } from "../i18n/context";
 import { useConverterStore } from "../stores/converter";
-import LocalWasm3DViewer from "./LocalWasm3DViewer";
+import LocalScene3DPreview from "./LocalScene3DPreview";
 import LocalWasmPreviewCanvas from "./LocalWasmPreviewCanvas";
 import type { LocalWasmLayerPreview } from "./localExport";
 import { cancelLocalPreviewRun, startLocalPreviewRun } from "./localPreview";
@@ -225,7 +225,7 @@ export default function LocalPreviewPanel() {
       {result ? (
         <section
           aria-label={t("local_preview_result_title")}
-          className="flex max-h-full min-h-0 w-full max-w-3xl flex-col items-center gap-2 text-center"
+          className="flex h-full max-h-full min-h-0 w-full max-w-3xl flex-col items-center gap-2 overflow-y-auto text-center"
         >
           <div
             role="group"
@@ -250,8 +250,8 @@ export default function LocalPreviewPanel() {
             />
           </div>
           {mode === "3d" ? (
-            <LocalWasm3DViewer
-              bytes={result.bytes}
+            <LocalScene3DPreview
+              result={result}
               label={t("local_preview_3d_model")}
               fallback={materialPreview(
                 "block h-auto max-h-full w-auto max-w-full rounded-md border border-[var(--surface-card-outline)] bg-[var(--surface-card)] object-contain",
@@ -259,8 +259,6 @@ export default function LocalPreviewPanel() {
               loadingLabel={t("local_preview_3d_loading")}
               unavailableLabel={t("local_preview_3d_unavailable")}
               failedLabel={t("local_preview_3d_failed")}
-              resetLabel={t("local_preview_3d_reset")}
-              hintLabel={t("local_preview_3d_drag_hint")}
             />
           ) : (
             materialPreview(PREVIEW_MATERIAL_CLASS)

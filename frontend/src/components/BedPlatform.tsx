@@ -79,10 +79,11 @@ function useNativeBedGeometry(
   deviceProfileId: string,
   printableWidthMm: number,
   printableHeightMm: number,
+  enabled: boolean,
 ): { geometry: THREE.BufferGeometry | null; ready: boolean } {
   const modelUrl = useMemo(
-    () => getMachineBedModelUrl(deviceProfileId),
-    [deviceProfileId],
+    () => enabled ? getMachineBedModelUrl(deviceProfileId) : "",
+    [deviceProfileId, enabled],
   );
   const requestKey = JSON.stringify([deviceProfileId, modelUrl, printableWidthMm, printableHeightMm]);
   const [loaded, setLoaded] = useState<{
@@ -140,12 +141,18 @@ function useNativeBedGeometry(
 interface BedPlatformProps {
   surfaceModelActive?: boolean;
   gridVisible?: boolean;
+  /** Request the slicer-native STL from the backend; off for local-only scenes. */
+  nativeGeometryEnabled?: boolean;
+  /** Move the camera to the bed when no model is loaded; off when the caller frames it. */
+  autoFit?: boolean;
   onReadyChange?: (ready: boolean) => void;
 }
 
 export default function BedPlatform({
   surfaceModelActive = false,
   gridVisible = true,
+  nativeGeometryEnabled = true,
+  autoFit = true,
   onReadyChange,
 }: BedPlatformProps) {
   const bed_label = useConverterStore((s) => s.bed_label);
@@ -187,6 +194,7 @@ export default function BedPlatform({
     deviceProfileId,
     bedDims.w,
     bedDims.h,
+    nativeGeometryEnabled,
   );
 
   // Find current bed dimensions and its printer-specific visual palette.
@@ -269,7 +277,7 @@ export default function BedPlatform({
 
   // Auto-fit camera when bed changes and no model is loaded
   useEffect(() => {
-    if (modelUrl || previewGlbUrl || batchPreviewItems.length > 0 || surfaceModelActive) {
+    if (!autoFit || modelUrl || previewGlbUrl || batchPreviewItems.length > 0 || surfaceModelActive) {
       return;
     }
 
@@ -296,7 +304,7 @@ export default function BedPlatform({
       oc.minDistance = pose.fitDistance * 0.1;
       oc.update();
     }
-  }, [bedDims, modelUrl, previewGlbUrl, batchPreviewItems.length, surfaceModelActive, camera, controls]);
+  }, [autoFit, bedDims, modelUrl, previewGlbUrl, batchPreviewItems.length, surfaceModelActive, camera, controls]);
 
   return <primitive object={bedMesh} />;
 }
