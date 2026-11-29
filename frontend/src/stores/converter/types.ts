@@ -160,6 +160,8 @@ export interface ConverterDocumentState {
   modelSurfacePlacement: ModelSurfacePlacement;
   modelSurfaceModelRotation: ModelSurfaceModelRotation;
   source_version: SourceVersion;
+  /** IndexedDB id of the selected browser-local LUT, or empty for backend/project sources. */
+  localLutId: string;
   lut_name: string;
   lut_names: string[];
   selectedNativeBrandKey: string;
@@ -546,6 +548,7 @@ export interface ConverterActions {
 
   // 参数 setter
   setLutName: (name: string) => void;
+  setLocalLutSelection: (selection: { id: string; name: string; colorMode: string } | null) => void;
   setLegacyLutNames: (names: string[]) => void;
   setTargetWidthMm: (width: number) => void;
   setTargetHeightMm: (height: number) => void;

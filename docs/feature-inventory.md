@@ -47,7 +47,7 @@ session does not infer status from the old "current state" wording.
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
-| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete foundation done (JSON/NPY/NPZ, IndexedDB); apply and five-color open |
+| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete (JSON/NPY/NPZ, IndexedDB) and four-color LUT apply in the local 4-color generation path are done; five-color and 6/8-color LUT apply open |
 | P1-10 Orca/other targets + custom templates | Open |
 | P2-11 geometry ports | Open |
 | P2-12 vector input | Open |
@@ -56,11 +56,11 @@ session does not infer status from the old "current state" wording.
 | P2-15 local editing | Open |
 | P3 cloud/workshop/external | Open |
 
-Next queue: P1-9 LUT/five-color (local LUT import foundation done; apply and
-five-color remain, which unlock the remaining precision/Hue controls), P1-10
-Orca and custom templates, then P2 geometry/vector/calibration/editing. The
-30-layer and 6x8/8x7 questions remain in P1-6 as exact-vs-sampled catalog
-decisions.
+Next queue: P1-9 LUT/five-color (four-color local LUT apply is done; five-color
+and 6/8-color LUT apply remain, which unlock the remaining precision/Hue
+controls), P1-10 Orca and custom templates, then P2
+geometry/vector/calibration/editing. The 30-layer and 6x8/8x7 questions remain
+in P1-6 as exact-vs-sampled catalog decisions.
 
 ## 1. Input and conversion core
 

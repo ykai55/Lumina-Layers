@@ -4,6 +4,7 @@
  */
 
 import { create } from "zustand";
+import { useConverterStore } from "../stores/converter";
 import {
   deleteLocalLut,
   importLocalLutFile,
@@ -106,6 +107,9 @@ export const useLocalLutLibraryStore = create<
     set({ deletingId: id, error: null });
     try {
       await deleteLocalLut(id);
+      if (useConverterStore.getState().localLutId === id) {
+        useConverterStore.getState().setLocalLutSelection(null);
+      }
       set((state) => ({
         items: state.items.filter((item) => item.id !== id),
         deletingId: null,

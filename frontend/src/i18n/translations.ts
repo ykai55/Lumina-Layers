@@ -7111,6 +7111,10 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "项目未内嵌材料包：只读取所选耗材档案数据，生成仍在浏览器内完成。",
     en: "No embedded material bundle: only the selected material data is fetched; generation still runs in the browser.",
   },
+  local_wasm_lut_source_note: {
+    zh: "使用本地 LUT 的颜色表和材料配方，生成在浏览器内完成。",
+    en: "Uses the local LUT's color table and material recipes; generation runs in the browser.",
+  },
   local_image_preview_failed: {
     zh: "浏览器无法解码这张图片，请换用 PNG、JPG、WebP、GIF 或 BMP。",
     en: "The browser could not decode this image; use PNG, JPG, WebP, GIF, or BMP.",
@@ -7199,6 +7203,10 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "材料类型读取自耗材档案；未识别类型回退 PLA Basic，使用前请核对切片结果。",
     en: "Material types come from the material library; unknown types fall back to PLA Basic. Verify the slice before printing.",
   },
+  local_wasm_warning_lut_palette: {
+    zh: "本地 LUT 提供颜色和材料配方；耗材槽位按 LUT 调色板顺序映射，使用前请核对切片结果。",
+    en: "The local LUT supplies colors and material recipes; filament slots follow the LUT palette order. Verify the slice before printing.",
+  },
   local_wasm_issue_image: {
     zh: "请先添加图片。",
     en: "Add an image first.",
@@ -7208,8 +7216,20 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "The local path supports raster images only; keep using the backend for SVG.",
   },
   local_wasm_issue_source: {
-    zh: "本地路径只支持材料档案来源。",
-    en: "The local path supports the material-archive source only.",
+    zh: "本地路径支持耗材档案来源或已选用的四色本地 LUT。",
+    en: "The local path supports the material-archive source or a selected four-color local LUT.",
+  },
+  local_wasm_issue_lut_mode: {
+    zh: "本地生成目前只支持四色 LUT；五色、六色和八色 LUT 尚不可用。",
+    en: "Local generation currently supports four-color LUTs only; five-, six- and eight-color LUTs are not available yet.",
+  },
+  local_wasm_issue_lut_selection: {
+    zh: "请先打开本地 LUT 库并选用一个四色 LUT。",
+    en: "Open the local LUT library and choose a four-color LUT first.",
+  },
+  local_wasm_issue_lut_layers: {
+    zh: "该 LUT 的配方层数与本地四色路径不兼容。",
+    en: "This LUT's recipe layers are not compatible with the local four-color path.",
   },
   local_wasm_issue_materials: {
     zh: "本地路径需要 4、6 或 8 种耗材。",
@@ -13120,8 +13140,48 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Local LUT library",
   },
   local_lut_intro: {
-    zh: "导入的 LUT 保存在此浏览器的 IndexedDB 中，不会上传到服务器。当前仅提供导入、查看和删除；把 LUT 应用到转换和五色查询尚未接入。",
-    en: "Imported LUTs stay in this browser's IndexedDB and are never uploaded. This foundation only supports import, inspection and deletion; applying a LUT to conversion and five-color lookup is not connected yet.",
+    zh: "导入的 LUT 保存在此浏览器的 IndexedDB 中，不会上传到服务器。当前本地生成支持四色 LUT；五色、六色和八色仍不可用。",
+    en: "Imported LUTs stay in this browser's IndexedDB and are never uploaded. Local generation currently supports four-color LUTs; five-, six- and eight-color LUTs are not available yet.",
+  },
+  local_lut_use: {
+    zh: "使用",
+    en: "Use",
+  },
+  local_lut_selected: {
+    zh: "已选用",
+    en: "Selected",
+  },
+  local_lut_use_aria: {
+    zh: "使用 {name}",
+    en: "Use {name}",
+  },
+  local_lut_unsupported_generation: {
+    zh: "本地生成暂只支持四色 LUT",
+    en: "Local generation supports four-color LUTs only",
+  },
+  local_source_version_label: {
+    zh: "颜色来源",
+    en: "Color source",
+  },
+  local_source_material: {
+    zh: "耗材档案",
+    en: "Material archive",
+  },
+  local_source_lut: {
+    zh: "本地 LUT",
+    en: "Local LUT",
+  },
+  local_lut_source_selected: {
+    zh: "当前 LUT：{name}（{mode}）",
+    en: "Selected LUT: {name} ({mode})",
+  },
+  local_lut_source_none: {
+    zh: "尚未选择本地 LUT。打开本地 LUT 库并选用一个四色 LUT。",
+    en: "No local LUT selected. Open the local LUT library and choose a four-color LUT.",
+  },
+  local_lut_source_note: {
+    zh: "本地 LUT 会提供颜色表和材料配方；背板固定使用白色通道，生成过程不调用后端。",
+    en: "The local LUT supplies the color table and material recipes; the backing uses the white channel. Generation does not call the backend.",
   },
   local_lut_import: {
     zh: "导入 LUT 文件",
@@ -13304,8 +13364,12 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "The project's primary image is not a locally supported raster image: {detail}",
   },
   local_project_issue_source: {
-    zh: "本地只支持材料档案来源；项目来源为 {detail}。",
-    en: "Local generation supports the material-archive source only; the project uses {detail}.",
+    zh: "本地只支持耗材档案或四色本地 LUT 来源；项目来源为 {detail}。",
+    en: "Local generation supports the material-archive source or a four-color local LUT; the project uses {detail}.",
+  },
+  local_project_issue_lut: {
+    zh: "本地 LUT 无法用于本地生成：{detail}",
+    en: "The local LUT cannot be used for local generation: {detail}",
   },
   local_project_issue_materials: {
     zh: "项目选择了 {detail} 种耗材；本地生成只支持 4、6 或 8 种。",

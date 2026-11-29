@@ -57,12 +57,12 @@ export function resolveProjectDeviceSettings(
 
 export function converterSourceKey(state: Pick<ConverterState,
   "source_version" | "lut_name" | "lut_names" | "selectedNativeBrandKey" | "selectedNativeDbNames" | "selectedMaterialDirNames"
->): string {
+> & { localLutId?: string }): string {
   return JSON.stringify(state.source_version === "material"
     ? ["material", state.selectedMaterialDirNames]
     : state.source_version === "native"
       ? ["native", state.selectedNativeBrandKey, state.selectedNativeDbNames]
-      : ["legacy", state.lut_name, state.lut_names]);
+      : ["legacy", state.localLutId ?? "", state.lut_name, state.lut_names]);
 }
 
 export function boundProjectResources(state: ConverterState) {

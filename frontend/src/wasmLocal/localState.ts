@@ -22,9 +22,14 @@ export function localConverterStatePatch(
   const keepsImportedMaterials =
     state.projectMaterialArchiveFile !== null &&
     state.projectSourceKey === converterSourceKey(state);
+  const keepsImportedLut =
+    state.projectLutFile !== null &&
+    state.projectSourceKey === converterSourceKey(state);
 
   if (state.projectSettings !== null) patch.projectSettings = null;
-  if (state.projectLutFile !== null) patch.projectLutFile = null;
+  if (!keepsImportedLut && state.projectLutFile !== null) {
+    patch.projectLutFile = null;
+  }
   if (!keepsImportedMaterials) {
     if (state.projectMaterialArchiveFile !== null) patch.projectMaterialArchiveFile = null;
     if (state.projectSourceKey !== null) patch.projectSourceKey = null;

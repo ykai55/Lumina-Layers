@@ -38,6 +38,12 @@ import {
 } from "./localCapabilities";
 import { applyLocalBambuDevice } from "./localDeviceSettings";
 import {
+  LocalLutApplyError,
+  LOCAL_LUT_COLOR_LAYERS,
+  buildLocalLutRuntime,
+  type LocalLutRuntime,
+} from "./localLutApply";
+import {
   LumProjectError,
   readLumProject,
   type LumProject,
@@ -58,6 +64,7 @@ export type LumProjectIssueKey =
   | "local_project_issue_invalid"
   | "local_project_issue_image"
   | "local_project_issue_source"
+  | "local_project_issue_lut"
   | "local_project_issue_materials"
   | "local_project_issue_material_archive"
   | "local_project_issue_layers"
@@ -82,7 +89,9 @@ export interface LumProjectIssue {
 export interface LocalLumProjectPlan {
   projectName: string;
   projectId: string;
+  source: "material" | "local-lut";
   colorMode: ColorMode;
+  lut: LocalLutRuntime | null;
   targetWidthMm: number;
   targetHeightMm: number;
   colorLayers: number;
@@ -94,13 +103,15 @@ export interface LocalLumProjectPlan {
   separateBacking: boolean;
   backingOutput: LocalBackingOutput;
   materialDirectories: string[];
-  backingMaterialDirectoryName: string;
+  backingMaterialDirectoryName: string | null;
   device: ResolvedLocalBambuDevice;
 }
 
 export interface LocalLumProjectSummary {
   projectName: string;
   projectId: string;
+  source: "material" | "local-lut";
+  lutName: string | null;
   materialCount: number;
   colorLayers: number;
   targetWidthMm: number;
@@ -376,7 +387,8 @@ export function inspectLocalLumProject(
     issues.push(issue("local_project_issue_image", project.image.filename));
   }
 
-  if (settings.sourceVersion !== "material") {
+  const isLutSource = settings.sourceVersion === "legacy";
+  if (!isLutSource && settings.sourceVersion !== "material") {
     issues.push(
       issue(
         "local_project_issue_source",
@@ -385,31 +397,58 @@ export function inspectLocalLumProject(
     );
   }
 
-  const directories = [...new Set(settings.selectedMaterialDirectories)];
-  if (directories.length !== settings.selectedMaterialDirectories.length) {
+  let lut: LocalLutRuntime | null = null;
+  if (isLutSource) {
+    if (!project.lut) {
+      issues.push(issue("local_project_issue_lut", "missing LUT asset"));
+    } else {
+      try {
+        lut = buildLocalLutRuntime(project.lut.filename, project.lut.bytes, {
+          expectedName: settings.lutName ?? undefined,
+          expectedColorMode: settings.colorMode ?? undefined,
+        });
+      } catch (error) {
+        issues.push(
+          issue(
+            "local_project_issue_lut",
+            error instanceof LocalLutApplyError || error instanceof Error
+              ? error.message
+              : String(error),
+          ),
+        );
+      }
+    }
+  }
+
+  const directories = isLutSource
+    ? []
+    : [...new Set(settings.selectedMaterialDirectories)];
+  if (!isLutSource && directories.length !== settings.selectedMaterialDirectories.length) {
     issues.push(issue("local_project_issue_materials", "duplicate directories"));
   }
-  if (!directories.every(isSafeMaterialDirectory)) {
+  if (!isLutSource && !directories.every(isSafeMaterialDirectory)) {
     issues.push(issue("local_project_issue_materials", "unsafe directory name"));
   }
   const materialCount = directories.length;
-  const materialCountSupported = localSupportsMaterialCount(materialCount);
-  if (!materialCountSupported) {
+  const materialCountSupported =
+    !isLutSource && localSupportsMaterialCount(materialCount);
+  if (!isLutSource && !materialCountSupported) {
     issues.push(issue("local_project_issue_materials", String(materialCount)));
   }
 
-  if (settings.dynamicLayerCount) {
+  if (!isLutSource && settings.dynamicLayerCount) {
     issues.push(issue("local_project_issue_dynamic_layers"));
   }
-  const colorLayers = settings.layerCount;
+  const colorLayers = isLutSource ? LOCAL_LUT_COLOR_LAYERS : settings.layerCount;
   const maxColorLayers = materialCountSupported
     ? localMaxColorLayers(materialCount)
     : null;
   if (
-    !Number.isInteger(colorLayers) ||
-    colorLayers === null ||
-    colorLayers < MIN_COLOR_LAYERS ||
-    (maxColorLayers !== null && colorLayers > maxColorLayers)
+    !isLutSource &&
+    (!Number.isInteger(colorLayers) ||
+      colorLayers === null ||
+      colorLayers < MIN_COLOR_LAYERS ||
+      (maxColorLayers !== null && colorLayers > maxColorLayers))
   ) {
     issues.push(
       issue(
@@ -480,15 +519,22 @@ export function inspectLocalLumProject(
       ? "separate_project"
       : "same_project";
 
-  let backingMaterialDirectoryName = settings.backingMaterialDirectoryName;
+  let backingMaterialDirectoryName = isLutSource
+    ? null
+    : settings.backingMaterialDirectoryName;
   if (
+    !isLutSource &&
     backingMaterialDirectoryName &&
     !directories.includes(backingMaterialDirectoryName)
   ) {
     issues.push(
       issue("local_project_issue_backing", `backing: ${backingMaterialDirectoryName}`),
     );
-  } else if (!backingMaterialDirectoryName && directories.length > 0) {
+  } else if (
+    !isLutSource &&
+    !backingMaterialDirectoryName &&
+    directories.length > 0
+  ) {
     backingMaterialDirectoryName = inferDefaultMaterialBackingDirName(directories);
   }
 
@@ -550,32 +596,34 @@ export function inspectLocalLumProject(
 
   const device = resolveStrictDevice(project, issues);
 
-  if (!project.materials) {
-    issues.push(issue("local_project_issue_material_archive", "missing materials.zip"));
-  } else if (materialCountSupported && directories.length > 0) {
-    let entries: Map<string, Uint8Array>;
-    try {
-      entries = readMaterialArchive(project.materials.bytes, directories);
-    } catch (error) {
-      issues.push(
-        issue(
-          "local_project_issue_material_archive",
-          error instanceof Error ? error.message : String(error),
-        ),
-      );
-      entries = new Map();
-    }
-    for (const directory of directories) {
-      if (
-        !materialFilePresent(entries, directory, "material.json") ||
-        !materialFilePresent(entries, directory, "stage_A_parameters.json")
-      ) {
+  if (!isLutSource) {
+    if (!project.materials) {
+      issues.push(issue("local_project_issue_material_archive", "missing materials.zip"));
+    } else if (materialCountSupported && directories.length > 0) {
+      let entries: Map<string, Uint8Array>;
+      try {
+        entries = readMaterialArchive(project.materials.bytes, directories);
+      } catch (error) {
         issues.push(
           issue(
             "local_project_issue_material_archive",
-            `${directory} (material.json + stage_A_parameters.json)`,
+            error instanceof Error ? error.message : String(error),
           ),
         );
+        entries = new Map();
+      }
+      for (const directory of directories) {
+        if (
+          !materialFilePresent(entries, directory, "material.json") ||
+          !materialFilePresent(entries, directory, "stage_A_parameters.json")
+        ) {
+          issues.push(
+            issue(
+              "local_project_issue_material_archive",
+              `${directory} (material.json + stage_A_parameters.json)`,
+            ),
+          );
+        }
       }
     }
   }
@@ -583,14 +631,16 @@ export function inspectLocalLumProject(
   if (issues.length > 0 || !device) {
     return { plan: null, issues };
   }
-  const colorMode = localColorModeForMaterialCount(materialCount);
+  const colorMode = isLutSource
+    ? (lut?.colorMode as ColorMode | undefined) ?? settings.colorMode ?? null
+    : localColorModeForMaterialCount(materialCount);
   const backingInfillDensityPercent = normalizeLocalBackingInfillDensityPercent(
     settings.backingInfillDensityPercent ?? 100,
   );
   if (
     !colorMode ||
     colorLayers === null ||
-    !backingMaterialDirectoryName ||
+    (!isLutSource && !backingMaterialDirectoryName) ||
     settings.quantizeColors === null ||
     settings.targetWidthMm === null ||
     settings.targetHeightMm === null
@@ -607,11 +657,15 @@ export function inspectLocalLumProject(
     plan: {
       projectName: project.name,
       projectId: project.projectId,
-      colorMode,
+      source: isLutSource ? "local-lut" : "material",
+      colorMode: colorMode as ColorMode,
+      lut,
       targetWidthMm: settings.targetWidthMm,
       targetHeightMm: settings.targetHeightMm,
       colorLayers,
-      layerHeightMm: settings.layerHeightMm ?? SUPPORTED_LAYER_HEIGHT_MM,
+      layerHeightMm: isLutSource
+        ? SUPPORTED_LAYER_HEIGHT_MM
+        : settings.layerHeightMm ?? SUPPORTED_LAYER_HEIGHT_MM,
       quantizeColors: settings.quantizeColors,
       cleanupEnabled: settings.cleanupEnabled ?? true,
       autoDynamicRange: settings.autoDynamicRange ?? false,
@@ -628,10 +682,12 @@ export function inspectLocalLumProject(
 
 function buildLocalProjectStatePatch(
   plan: LocalLumProjectPlan,
-  materialsFile: File,
+  materialsFile: File | null,
+  lutFile: File | null,
 ): Partial<ConverterState> {
   return {
-    source_version: "material",
+    source_version: plan.source === "local-lut" ? "legacy" : "material",
+    localLutId: "",
     color_mode: plan.colorMode,
     modeling_mode: ModelingMode.HIGH_FIDELITY,
     target_width_mm: plan.targetWidthMm,
@@ -660,7 +716,7 @@ function buildLocalProjectStatePatch(
     materialLayerBenefitScope: "all_printable_pixels",
     materialLayerBenefitPixelCount: 0,
     projectSettings: null,
-    projectLutFile: null,
+    projectLutFile: lutFile,
     projectMaterialArchiveFile: materialsFile,
     projectResourceSessionIds: [],
     conversionParameterContext: "project",
@@ -682,8 +738,8 @@ function buildLocalProjectStatePatch(
     recipe_overrides: [],
     free_color_set: new Set<string>(),
     colorRemapMap: {},
-    lut_name: "",
-    lut_names: [],
+    lut_name: plan.lut?.name ?? "",
+    lut_names: plan.lut ? [plan.lut.name] : [],
     selectedNativeBrandKey: "",
     selectedNativeDbNames: [],
   };
@@ -694,9 +750,14 @@ export function importLocalLumProject(
   plan: LocalLumProjectPlan,
 ): LocalLumProjectSummary {
   const materials = project.materials;
-  if (!materials) {
+  if (plan.source === "material" && !materials) {
     throw new LumProjectImportError([
       issue("local_project_issue_material_archive", "missing materials.zip"),
+    ]);
+  }
+  if (plan.source === "local-lut" && !project.lut) {
+    throw new LumProjectImportError([
+      issue("local_project_issue_lut", "missing LUT asset"),
     ]);
   }
   const imageFile = new File([project.image.bytes], project.image.filename, {
@@ -714,10 +775,18 @@ export function importLocalLumProject(
       }),
     );
   }
-  const materialsFile = new File([materials.bytes], materials.filename, {
-    type: "application/zip",
-    lastModified: Date.now(),
-  });
+  const materialsFile = materials
+    ? new File([materials.bytes], materials.filename, {
+        type: "application/zip",
+        lastModified: Date.now(),
+      })
+    : null;
+  const lutFile = project.lut
+    ? new File([project.lut.bytes], project.lut.filename, {
+        type: project.lut.mimeType,
+        lastModified: Date.now(),
+      })
+    : null;
 
   applyLocalBambuDevice(plan.device);
 
@@ -728,7 +797,7 @@ export function importLocalLumProject(
   useConverterStore.setState({ enableCrop: false, cropModalOpen: false });
   store.setImageFile(imageFile);
 
-  const patch = buildLocalProjectStatePatch(plan, materialsFile);
+  const patch = buildLocalProjectStatePatch(plan, materialsFile, lutFile);
   patch.enableCrop = previousEnableCrop;
   const staged = {
     ...useConverterStore.getState(),
@@ -740,7 +809,9 @@ export function importLocalLumProject(
   return {
     projectName: plan.projectName,
     projectId: plan.projectId,
-    materialCount: plan.materialDirectories.length,
+    source: plan.source,
+    lutName: plan.lut?.name ?? null,
+    materialCount: plan.source === "material" ? plan.materialDirectories.length : 4,
     colorLayers: plan.colorLayers,
     targetWidthMm: plan.targetWidthMm,
     targetHeightMm: plan.targetHeightMm,

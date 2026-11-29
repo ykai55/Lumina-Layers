@@ -209,6 +209,9 @@ export function localBatchPlanSignature(plan: LocalBatchPlan): string {
       ? [
           first.targetWidthMm,
           first.targetHeightMm,
+          first.source,
+          first.localLut?.id ?? "",
+          first.localLut?.colorMode ?? "",
           first.meshWidth,
           first.meshHeight,
           first.pixelScaleMm,

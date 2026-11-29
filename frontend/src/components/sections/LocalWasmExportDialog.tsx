@@ -428,9 +428,11 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
                 />
               )}
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                {plan.usesEmbeddedMaterials
-                  ? t("local_wasm_materials_embedded")
-                  : t("local_wasm_materials_remote")}
+                {plan.source === "local-lut"
+                  ? t("local_wasm_lut_source_note")
+                  : plan.usesEmbeddedMaterials
+                    ? t("local_wasm_materials_embedded")
+                    : t("local_wasm_materials_remote")}
               </span>
             </div>
           )}

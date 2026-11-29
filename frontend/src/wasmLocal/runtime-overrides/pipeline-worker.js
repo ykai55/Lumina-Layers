@@ -357,7 +357,21 @@ function normalizeConfig(raw) {
     imageMime: input.imageMime || "image/png",
     materialsBytes: input.materialsBytes || null,
     materialsKey: input.materialsKey || null,
-    catalogSource: input.catalogSource === "saved" ? "saved" : "project",
+    catalogSource:
+      input.catalogSource === "saved"
+        ? "saved"
+        : input.catalogSource === "lut"
+          ? "lut"
+          : "project",
+    lutRgb: Array.isArray(input.lutRgb) ? input.lutRgb : null,
+    lutStacks: Array.isArray(input.lutStacks) ? input.lutStacks : null,
+    lutSlotNames: Array.isArray(input.lutSlotNames) ? input.lutSlotNames : [],
+    lutSlotColors: Array.isArray(input.lutSlotColors) ? input.lutSlotColors : [],
+    lutColorMode: typeof input.lutColorMode === "string" ? input.lutColorMode : null,
+    lutName: typeof input.lutName === "string" ? input.lutName : null,
+    lutBackingIndex: Number.isInteger(input.lutBackingIndex) ? input.lutBackingIndex : 0,
+    lutLayerCount: Math.max(1, intOr(input.lutLayerCount, DEFAULTS.colorLayers)),
+    lutRowCount: Math.max(0, intOr(input.lutRowCount, 0)),
     selectedMaterialDirectories: Array.isArray(input.selectedMaterialDirectories)
       ? input.selectedMaterialDirectories
       : [],
@@ -1103,6 +1117,80 @@ from PIL import Image
 cfg = json.loads(PIPELINE_CONFIG)
 raw = open("/tmp/bridge_input.png", "rb").read()
 
+lut_rgb = None
+lut_stacks = None
+if cfg.get("catalog_source") == "lut":
+    lut_rgb = np.asarray(json.loads(PIPELINE_LUT_RGB), dtype=np.uint8).reshape(-1, 3)
+    lut_stacks = np.asarray(json.loads(PIPELINE_LUT_STACKS), dtype=np.int32)
+    lut_stacks = lut_stacks.reshape(-1, int(cfg["lut_layer_count"]))
+    if lut_rgb.shape[0] != lut_stacks.shape[0]:
+        raise ValueError("LUT RGB and recipe rows disagree")
+
+
+def _legacy_lab(rgb_u8):
+    return cv2.cvtColor(
+        np.ascontiguousarray(rgb_u8, dtype=np.uint8).reshape(-1, 1, 3),
+        cv2.COLOR_RGB2LAB,
+    ).reshape(-1, 3).astype(np.float64)
+
+
+def _lab_lch(lab):
+    a = lab[:, 1] - 128.0
+    b = lab[:, 2] - 128.0
+    return np.stack(
+        [lab[:, 0], np.sqrt(a * a + b * b), np.degrees(np.arctan2(b, a)) % 360.0],
+        axis=1,
+    )
+
+
+def _match_legacy_lut(centers_u8, lut_rgb):
+    query_lab = _legacy_lab(centers_u8)
+    db_lab = _legacy_lab(lut_rgb)
+    deltas = query_lab[:, None, :] - db_lab[None, :, :]
+    d2 = np.sum(deltas * deltas, axis=2)
+    indices = np.argmin(d2, axis=1).astype(np.int32)
+    query_rgb = centers_u8.astype(np.int64)
+    # Backend tie-break: among LUT rows at the same quantized Lab distance,
+    # choose the smallest RGB distance, then the smallest row index.
+    for row in range(query_lab.shape[0]):
+        best = float(np.min(d2[row]))
+        candidates = np.flatnonzero(np.abs(d2[row] - best) <= 1e-12)
+        if candidates.size > 1:
+            rgb_delta = lut_rgb[candidates].astype(np.int64) - query_rgb[row]
+            rgb_d2 = np.sum(rgb_delta * rgb_delta, axis=1)
+            candidates = candidates[rgb_d2 == int(np.min(rgb_d2))]
+            indices[row] = int(np.min(candidates))
+    # Backend neutral preference: prefer nearby achromatic LUT rows for
+    # grayscale source colors.
+    input_lch = _lab_lch(query_lab)
+    neutral_rows = np.flatnonzero(input_lch[:, 1] <= 4.0)
+    if neutral_rows.size > 0:
+        distance = np.sqrt(d2)
+        k = min(128, db_lab.shape[0])
+        for row in neutral_rows:
+            order = np.argsort(distance[row], kind="stable")[:k]
+            candidate_lch = _lab_lch(db_lab[order])
+            current = float(distance[row, int(indices[row])])
+            allowed_lightness = max(72.0, current * 3.0)
+            allowed_distance = current * 3.0 + 16.0
+            acceptable = (
+                (candidate_lch[:, 1] <= 8.0)
+                & (np.abs(candidate_lch[:, 0] - input_lch[row, 0]) <= allowed_lightness)
+                & (distance[row, order] <= allowed_distance)
+            )
+            if not np.any(acceptable):
+                continue
+            scores = np.where(
+                acceptable,
+                distance[row, order] + candidate_lch[:, 1] * 4.0,
+                np.inf,
+            )
+            best_local = int(np.argmin(scores))
+            if np.isfinite(scores[best_local]):
+                indices[row] = int(order[best_local])
+    return indices
+
+
 t = time.perf_counter()
 bgr = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
 if bgr is None:
@@ -1125,6 +1213,15 @@ dynamic_range = {
 }
 if dynamic_range["enabled"]:
     target = cfg.get("dynamic_range_target")
+    if not target and lut_rgb is not None:
+        lut_true_lab = cv2.cvtColor(
+            lut_rgb.astype(np.float32) / 255.0,
+            cv2.COLOR_RGB2LAB,
+        ).reshape(-1, 3)
+        target = [
+            float(np.min(lut_true_lab[:, 0])),
+            float(np.max(lut_true_lab[:, 0])),
+        ]
     if not target:
         dynamic_range["reason"] = "no_target_range"
     else:
@@ -1215,6 +1312,12 @@ if palette_source != "reference":
     centers_lab = cv2.cvtColor(f32.reshape(-1, 1, 3), cv2.COLOR_RGB2LAB).reshape(-1, 3).astype(np.float64)
 lab_ms = (time.perf_counter() - t_lab) * 1000.0
 
+lut_indices = None
+lut_recipes = None
+if cfg.get("catalog_source") == "lut":
+    lut_indices = _match_legacy_lut(centers_u8, lut_rgb)
+    lut_recipes = lut_stacks[lut_indices].tolist()
+
 t = time.perf_counter()
 # Upstream unconstrained quantize_colors maps pixels to centres in RGB,
 # not Lab.  Match that here for the interactive 300x375 preview.
@@ -1288,6 +1391,8 @@ json.dumps({
     "compactness": None if compactness is None else float(compactness),
     "centers_srgb": centers_u8.tolist(),
     "centers_lab": centers_lab.tolist(),
+    "lut_indices": None if lut_indices is None else lut_indices.tolist(),
+    "lut_recipes": lut_recipes,
     "cluster_counts": counts.tolist(),
     "mesh_cluster_counts": mesh_counts.tolist(),
     "unique_centers": int(np.unique(centers_u8, axis=0).shape[0]),
@@ -1605,6 +1710,27 @@ async function runPipeline(runId, mode, rawConfig) {
     search_verify_ms: null,
   };
   const config = normalizeConfig(rawConfig);
+  const isLut = config.catalogSource === "lut";
+  if (isLut) {
+    if (
+      !config.lutRgb ||
+      !config.lutStacks ||
+      config.lutSlotNames.length !== 4 ||
+      config.lutSlotColors.length !== 4 ||
+      config.lutLayerCount !== config.colorLayers ||
+      config.lutRowCount <= 0 ||
+      config.lutRgb.length !== config.lutRowCount * 3 ||
+      config.lutStacks.length !== config.lutRowCount * config.lutLayerCount
+    ) {
+      throw new Error("legacy LUT input is incomplete or inconsistent");
+    }
+    if (!/^4-Color/.test(config.lutColorMode || "")) {
+      throw new Error("local LUT generation supports 4-color lookup tables only");
+    }
+    if (!(config.lutBackingIndex >= 0 && config.lutBackingIndex < 4)) {
+      throw new Error("legacy LUT backing index is outside the palette");
+    }
+  }
   if (config.paletteSource === "reference" && !config.referenceAllowed) {
     throw new Error("reference palette is not available for this project");
   }
@@ -1615,19 +1741,28 @@ async function runPipeline(runId, mode, rawConfig) {
 
   const runStart = now();
   progress("initialising runtime…");
-  await Promise.all([ensurePyodide(run), ensureAssets(run), ensureImage(config, run)]);
-  await ensureMaterials(config, run);
+  await Promise.all([
+    ensurePyodide(run),
+    isLut ? Promise.resolve() : ensureAssets(run),
+    ensureImage(config, run),
+  ]);
+  if (!isLut) await ensureMaterials(config, run);
 
-  progress("catalog: resolving project material descriptors…");
-  const catalog = await selectCatalog(config, run);
+  progress(
+    isLut
+      ? "catalog: loading legacy 4-color LUT recipes…"
+      : "catalog: resolving project material descriptors…",
+  );
+  const catalog = isLut ? null : await selectCatalog(config, run);
   // Auto dynamic range targets the L* range the catalog can actually print:
   // the same role the backend material-archive branch gives the solver
   // cache's achieved Lab centers. Local jobs build a catalog for exactly the
   // selected palette and layer count, so these rows are the reachable set for
   // this job rather than a persisted legacy cache.
-  const dynamicRangeTarget = config.autoDynamicRange
-    ? localDynamicRangeTarget(catalog.arrays && catalog.arrays.lab)
-    : null;
+  const dynamicRangeTarget =
+    config.autoDynamicRange && catalog
+      ? localDynamicRangeTarget(catalog.arrays && catalog.arrays.lab)
+      : null;
 
   const pyodide = state.pyodide;
   const pyStart = now();
@@ -1639,6 +1774,7 @@ async function runPipeline(runId, mode, rawConfig) {
     mesh_height: config.meshHeight,
     quantize_colors: config.quantizeColors,
     palette_source: config.paletteSource,
+    catalog_source: config.catalogSource,
     seed: config.seed,
     sample_size: config.sampleSize,
     kmeans_attempts: config.kmeansAttempts,
@@ -1647,9 +1783,15 @@ async function runPipeline(runId, mode, rawConfig) {
     label_chunk: config.labelChunk,
     auto_dynamic_range: config.autoDynamicRange,
     dynamic_range_target: dynamicRangeTarget,
+    lut_layer_count: config.lutLayerCount,
   }));
-  pyodide.globals.set("PIPELINE_REFERENCE_SRGB", JSON.stringify(Array.from(state.reference.targetSrgb)));
-  pyodide.globals.set("PIPELINE_REFERENCE_LAB", JSON.stringify(Array.from(state.reference.targetLab)));
+  if (isLut) {
+    pyodide.globals.set("PIPELINE_LUT_RGB", JSON.stringify(config.lutRgb));
+    pyodide.globals.set("PIPELINE_LUT_STACKS", JSON.stringify(config.lutStacks));
+  } else {
+    pyodide.globals.set("PIPELINE_REFERENCE_SRGB", JSON.stringify(Array.from(state.reference.targetSrgb)));
+    pyodide.globals.set("PIPELINE_REFERENCE_LAB", JSON.stringify(Array.from(state.reference.targetLab)));
+  }
   progress(`Pyodide: decode → ${config.autoDynamicRange ? "auto dynamic range → " : ""}300x375 preview → ${config.paletteSource === "reference" ? "reference palette" : "K-Means " + config.quantizeColors} → 120x150 mesh labels`);
   const rawResult = await pyodide.runPythonAsync(PYTHON_PIPELINE);
   const pythonMs = now() - pyStart;
@@ -1669,27 +1811,56 @@ async function runPipeline(runId, mode, rawConfig) {
     throw new Error(`palette has ${result.centers_srgb.length} colours, expected ${config.quantizeColors}`);
   }
 
-  const targetLab = config.paletteSource === "reference"
-    ? state.reference.targetLab
-    : Float64Array.from(result.centers_lab.flat());
-
-  progress(`WASM: exact CIEDE2000 search over ${catalog.rows.toLocaleString()} candidates…`);
-  const pipeline = searchWithWasm(targetLab, config, catalog);
-  const negativeIndices = pipeline.indices.filter((index) => index < 0).length;
-  const outOfRange = pipeline.indices.filter((index) => index >= catalog.rows).length;
-  const nonFinite = pipeline.values.filter((value) => !Number.isFinite(value)).length;
-
   let meshRecipes = null;
   let meshRecipeError = null;
-  try {
-    meshRecipes = buildMeshRecipes(catalog, pipeline.indices, config);
-  } catch (error) {
-    meshRecipeError = String(error.message || error);
-    progress(`mesh recipes unavailable: ${meshRecipeError}`);
+  let backingMaterial = null;
+  let pipeline = null;
+  let negativeIndices = 0;
+  let outOfRange = 0;
+  let nonFinite = 0;
+
+  if (isLut) {
+    if (
+      !Array.isArray(result.lut_recipes) ||
+      result.lut_recipes.length !== config.quantizeColors ||
+      !Array.isArray(result.lut_indices) ||
+      result.lut_indices.length !== config.quantizeColors
+    ) {
+      throw new Error("LUT matching did not produce one recipe per quantized colour");
+    }
+    const recipes = result.lut_recipes.flat();
+    if (recipes.length !== config.quantizeColors * config.colorLayers) {
+      throw new Error("LUT recipes do not match the requested colour layers");
+    }
+    for (const material of recipes) {
+      if (!(Number.isInteger(material) && material >= 0 && material < config.lutSlotNames.length)) {
+        throw new Error(`LUT recipe material ${material} is outside the palette`);
+      }
+    }
+    meshRecipes = recipes;
+    backingMaterial = config.lutBackingIndex;
+    progress(`LUT: matched ${config.quantizeColors} colours to ${config.lutRowCount.toLocaleString()} rows`);
+  } else {
+    const targetLab = config.paletteSource === "reference"
+      ? state.reference.targetLab
+      : Float64Array.from(result.centers_lab.flat());
+
+    progress(`WASM: exact CIEDE2000 search over ${catalog.rows.toLocaleString()} candidates…`);
+    pipeline = searchWithWasm(targetLab, config, catalog);
+    negativeIndices = pipeline.indices.filter((index) => index < 0).length;
+    outOfRange = pipeline.indices.filter((index) => index >= catalog.rows).length;
+    nonFinite = pipeline.values.filter((value) => !Number.isFinite(value)).length;
+
+    try {
+      meshRecipes = buildMeshRecipes(catalog, pipeline.indices, config);
+    } catch (error) {
+      meshRecipeError = String(error.message || error);
+      progress(`mesh recipes unavailable: ${meshRecipeError}`);
+    }
+    // Never invent a backing slot: the app fails closed when the project
+    // catalog does not report one.
+    backingMaterial = catalog.backing_index_user ?? null;
   }
-  // Never invent a backing slot: the app fails closed when the project
-  // catalog does not report one.
-  const backingMaterial = catalog.backing_index_user ?? null;
 
   // Cleanup runs after target mapping and recipe resolution, before the
   // preview/mesh consume the labels. Both grids use the same target->recipe
@@ -1736,7 +1907,12 @@ async function runPipeline(runId, mode, rawConfig) {
   let searchCompare = null;
   let referenceSearch = null;
 
-  if (catalog.source === "project") {
+  if (isLut) {
+    verification = {
+      available: false,
+      reason: "legacy 4-color LUT source; recipes matched locally",
+    };
+  } else if (catalog.source === "project") {
     const savedExpected = canVerify ? compareWithExpected(pipeline, state.expected) : null;
     verification = {
       available: true,
@@ -1809,7 +1985,7 @@ async function runPipeline(runId, mode, rawConfig) {
     }
   }
 
-  const paletteCompare = config.paletteSource === "reference" || result.centers_srgb.length !== EXPECTED_TARGETS
+  const paletteCompare = isLut || config.paletteSource === "reference" || result.centers_srgb.length !== EXPECTED_TARGETS
     ? {
         computed_to_reference_max: 0,
         computed_to_reference_mean: 0,
@@ -1823,49 +1999,96 @@ async function runPipeline(runId, mode, rawConfig) {
         (_, i) => Array.from(state.reference.targetSrgb.subarray(i * 3, i * 3 + 3)),
       ));
 
-  const centerLabDiff = result.centers_lab.length === EXPECTED_TARGETS
+  const centerLabDiff = !isLut && result.centers_lab.length === EXPECTED_TARGETS
     ? maxAbsLabDifference(result.centers_lab, state.reference.targetLab)
     : null;
 
-  const catalogSummary = {
-    source: catalog.source,
-    key: catalog.key,
-    rows: catalog.rows,
-    rows_before_dedup: catalog.rows_before_dedup ?? null,
-    saved_rows: catalog.saved_rows ?? 43345,
-    descriptor_hash: catalog.descriptor_hash || null,
-    descriptor_match_saved: catalog.descriptor_match_saved ?? null,
-    saved_descriptor_hash: catalog.saved_descriptor_hash || state.savedCatalogInfo?.descriptor_hash || null,
-    saved_catalog_stale: catalog.descriptor_match_saved == null
-      ? catalog.source !== "project"
-      : catalog.descriptor_match_saved === false,
-    fallback_reason: catalog.fallback_reason || null,
-    build_ms: catalog.cache_hit ? null : catalog.wall_ms,
-    cache_hit: catalog.cache_hit ?? null,
-    heap_before_bytes: catalog.heap_before_bytes ?? null,
-    heap_after_bytes: catalog.heap_after_bytes ?? null,
-    heap_growth_bytes: catalog.heap_growth_bytes ?? null,
-    catalog_hash: catalog.catalog_hash || null,
-    array_sha256: catalog.array_sha256 || null,
-    build_seconds: catalog.build_seconds ?? null,
-    layers: catalog.layers || null,
-    dedup_seconds: catalog.dedup_seconds ?? null,
-    lab_seconds: catalog.lab_seconds ?? null,
-    dynamic_order: catalog.dynamic_order || null,
-    backing_index_canonical: catalog.backing_index_canonical ?? null,
-    backing_index_user: catalog.backing_index_user ?? null,
-    min_layers: catalog.min_layers ?? null,
-    max_layers: catalog.max_layers ?? null,
-    layer_height_mm: catalog.layer_height_mm ?? null,
-    recipes_width: catalog.recipes_width ?? null,
-    material_order_matched: catalog.material_order_matched ?? null,
-    materials: catalog.materials || null,
-    material_palette: catalog.material_palette || null,
-    mesh_recipe_error: meshRecipeError,
-  };
+  const catalogSummary = isLut
+    ? {
+        source: "lut",
+        key: `lut:${config.lutName || "local"}:${config.lutRowCount}`,
+        rows: config.lutRowCount,
+        rows_before_dedup: config.lutRowCount,
+        saved_rows: null,
+        descriptor_hash: null,
+        descriptor_match_saved: null,
+        saved_descriptor_hash: null,
+        saved_catalog_stale: null,
+        fallback_reason: null,
+        build_ms: null,
+        cache_hit: true,
+        heap_before_bytes: null,
+        heap_after_bytes: null,
+        heap_growth_bytes: null,
+        catalog_hash: null,
+        array_sha256: null,
+        build_seconds: null,
+        layers: config.lutLayerCount,
+        dedup_seconds: null,
+        lab_seconds: null,
+        dynamic_order: null,
+        backing_index_canonical: config.lutBackingIndex,
+        backing_index_user: config.lutBackingIndex,
+        min_layers: config.lutLayerCount,
+        max_layers: config.lutLayerCount,
+        layer_height_mm: null,
+        recipes_width: config.lutLayerCount,
+        material_order_matched: null,
+        materials: null,
+        material_palette: config.lutSlotNames.map((name, index) => ({
+          name,
+          estimated_rgb: (() => {
+            const hex = String(config.lutSlotColors[index] || "#ffffff").replace("#", "");
+            return [
+              parseInt(hex.slice(0, 2), 16) || 0,
+              parseInt(hex.slice(2, 4), 16) || 0,
+              parseInt(hex.slice(4, 6), 16) || 0,
+            ];
+          })(),
+        })),
+        lut_name: config.lutName,
+        lut_color_mode: config.lutColorMode,
+        mesh_recipe_error: meshRecipeError,
+      }
+    : {
+        source: catalog.source,
+        key: catalog.key,
+        rows: catalog.rows,
+        rows_before_dedup: catalog.rows_before_dedup ?? null,
+        saved_rows: catalog.saved_rows ?? 43345,
+        descriptor_hash: catalog.descriptor_hash || null,
+        descriptor_match_saved: catalog.descriptor_match_saved ?? null,
+        saved_descriptor_hash: catalog.saved_descriptor_hash || state.savedCatalogInfo?.descriptor_hash || null,
+        saved_catalog_stale: catalog.descriptor_match_saved == null
+          ? catalog.source !== "project"
+          : catalog.descriptor_match_saved === false,
+        fallback_reason: catalog.fallback_reason || null,
+        build_ms: catalog.cache_hit ? null : catalog.wall_ms,
+        cache_hit: catalog.cache_hit ?? null,
+        heap_before_bytes: catalog.heap_before_bytes ?? null,
+        heap_after_bytes: catalog.heap_after_bytes ?? null,
+        heap_growth_bytes: catalog.heap_growth_bytes ?? null,
+        catalog_hash: catalog.catalog_hash || null,
+        array_sha256: catalog.array_sha256 || null,
+        build_seconds: catalog.build_seconds ?? null,
+        layers: catalog.layers || null,
+        dedup_seconds: catalog.dedup_seconds ?? null,
+        lab_seconds: catalog.lab_seconds ?? null,
+        dynamic_order: catalog.dynamic_order || null,
+        backing_index_canonical: catalog.backing_index_canonical ?? null,
+        backing_index_user: catalog.backing_index_user ?? null,
+        min_layers: catalog.min_layers ?? null,
+        max_layers: catalog.max_layers ?? null,
+        layer_height_mm: catalog.layer_height_mm ?? null,
+        recipes_width: catalog.recipes_width ?? null,
+        material_order_matched: catalog.material_order_matched ?? null,
+        materials: catalog.materials || null,
+        material_palette: catalog.material_palette || null,
+        mesh_recipe_error: meshRecipeError,
+      };
 
   state.runSerial += 1;
-  const runKey = `${state.runSerial}:${state.imageKey}:${config.paletteSource}:${config.quantizeColors}:${config.minCap}-${config.maxCap}:${catalog.key}:${config.autoDynamicRange ? "dr" : "plain"}`;
+  const runKey = `${state.runSerial}:${state.imageKey}:${config.paletteSource}:${config.quantizeColors}:${config.minCap}-${config.maxCap}:${catalogSummary.key}:${config.autoDynamicRange ? "dr" : "plain"}`;
   state.lastRun = {
     runKey,
     imageKey: state.imageKey,
@@ -1902,23 +2125,23 @@ async function runPipeline(runId, mode, rawConfig) {
     labels,
     meshLabels,
     meshPreviewRgb,
-    candidateSrgb: catalog.arrays.srgb,
+    candidateSrgb: isLut ? Uint8Array.from(config.lutRgb) : catalog.arrays.srgb,
     meshRecipes,
     backingMaterial,
     targetSrgb: result.centers_srgb,
     targetLab: result.centers_lab,
     clusterCounts: result.cluster_counts,
     meshClusterCounts: result.mesh_cluster_counts,
-    bestIndices: pipeline.indices,
-    bestValues: pipeline.values,
+    bestIndices: isLut ? [] : pipeline.indices,
+    bestValues: isLut ? [] : pipeline.values,
     pipelineSearch: {
       negative_indices: negativeIndices,
       out_of_range: outOfRange,
       non_finite: nonFinite,
-      first_index: pipeline.indices[0],
-      first_value: pipeline.values[0],
-      catalog_source: catalog.source,
-      catalog_rows: catalog.rows,
+      first_index: isLut ? null : pipeline.indices[0],
+      first_value: isLut ? null : pipeline.values[0],
+      catalog_source: catalogSummary.source,
+      catalog_rows: catalogSummary.rows,
     },
     verification,
     pipelineCheck,
@@ -1949,20 +2172,20 @@ async function runPipeline(runId, mode, rawConfig) {
       mesh_lab_ms: result.mesh_lab_ms,
       mesh_labels_ms: result.mesh_labels_ms,
       cleanup_ms: cleanup.durationMs,
-      search_pipeline_ms: pipeline.elapsed_ms,
+      search_pipeline_ms: isLut ? null : pipeline.elapsed_ms,
       search_verify_ms: verification.search_ms ?? null,
       worker_total_ms: now() - runStart,
     },
     env: {
       target_count: config.quantizeColors,
-      candidate_count: catalog.rows,
-      catalog_source: catalog.source,
-      catalog_key: catalog.key,
+      candidate_count: catalogSummary.rows,
+      catalog_source: catalogSummary.source,
+      catalog_key: catalogSummary.key,
       cap_count: config.capCount,
       min_cap: config.minCap,
       max_cap: config.maxCap,
-      wasm_bytes: state.wasm.bytes,
-      wasm_memory_bytes: pipeline.memory_bytes,
+      wasm_bytes: state.wasm ? state.wasm.bytes : null,
+      wasm_memory_bytes: isLut ? null : pipeline.memory_bytes,
       cv2_version: result.cv2_version,
       numpy_version: result.numpy_version,
       pillow_version: result.pillow_version,

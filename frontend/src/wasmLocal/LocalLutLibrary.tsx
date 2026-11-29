@@ -4,6 +4,7 @@ import ResourceDialog from "../components/ui/ResourceDialog";
 import TransientBanner from "../components/ui/TransientBanner";
 import { StatusBanner } from "../components/ui/panelPrimitives";
 import { useI18n } from "../i18n/context";
+import { useConverterStore } from "../stores/converter";
 import { MAX_LOCAL_LUT_BYTES, type LocalLutErrorCode } from "./localLutParser";
 import type { LocalLutEntry } from "./localLutStorage";
 import { useLocalLutLibraryStore } from "./localLutLibraryStore";
@@ -88,6 +89,10 @@ export default function LocalLutLibrary() {
   const remove = useLocalLutLibraryStore((state) => state.remove);
   const clearError = useLocalLutLibraryStore((state) => state.clearError);
   const clearLastImported = useLocalLutLibraryStore((state) => state.clearLastImported);
+  const selectedLutId = useConverterStore((state) => state.localLutId);
+  const setLocalLutSelection = useConverterStore(
+    (state) => state.setLocalLutSelection,
+  );
 
   useEffect(() => {
     void load();
@@ -203,18 +208,43 @@ export default function LocalLutLibrary() {
                         {entry.fileName}
                       </p>
                     </div>
-                    <Button
-                      label={t("local_lut_delete")}
-                      variant="secondary"
-                      tone="danger"
-                      size="sm"
-                      loading={deletingId === entry.id}
-                      disabled={deletingId === entry.id}
-                      title={t("local_lut_delete_aria").replace("{name}", entry.name)}
-                      onClick={() => void remove(entry.id)}
-                      data-testid={`local-lut-delete-${entry.id}`}
-                    />
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Button
+                        label={
+                          selectedLutId === entry.id
+                            ? t("local_lut_selected")
+                            : t("local_lut_use")
+                        }
+                        variant={selectedLutId === entry.id ? "primary" : "secondary"}
+                        size="sm"
+                        title={t("local_lut_use_aria").replace("{name}", entry.name)}
+                        onClick={() =>
+                          setLocalLutSelection({
+                            id: entry.id,
+                            name: entry.name,
+                            colorMode: entry.colorMode,
+                          })
+                        }
+                        data-testid={`local-lut-use-${entry.id}`}
+                      />
+                      <Button
+                        label={t("local_lut_delete")}
+                        variant="secondary"
+                        tone="danger"
+                        size="sm"
+                        loading={deletingId === entry.id}
+                        disabled={deletingId === entry.id}
+                        title={t("local_lut_delete_aria").replace("{name}", entry.name)}
+                        onClick={() => void remove(entry.id)}
+                        data-testid={`local-lut-delete-${entry.id}`}
+                      />
+                    </div>
                   </div>
+                  {!entry.colorMode.startsWith("4-Color") && (
+                    <p className="mt-1 text-[11px] leading-4 text-amber-700 dark:text-amber-300">
+                      {t("local_lut_unsupported_generation")}
+                    </p>
+                  )}
                   <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
                     {field(t("local_lut_color_mode"), entry.colorMode || t("local_lut_unknown"))}
                     {field(

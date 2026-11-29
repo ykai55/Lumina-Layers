@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 import { ColorMode, StructureMode } from "../../api/types";
 import { converterSourceKey } from "../../stores/converter/project";
@@ -81,6 +83,32 @@ function settings(overrides: Partial<Record<string, unknown>> = {}): SettingsSta
     buildPlateId: "textured-pei-plate",
     ...overrides,
   } as unknown as SettingsState;
+}
+
+function tinyLutFile(): File {
+  const path = resolve(
+    process.cwd(),
+    "src/wasmLocal/__tests__/fixtures/tiny_4c.npz",
+  );
+  return new File([readFileSync(path)], "tiny_4c.npz", {
+    type: "application/octet-stream",
+  });
+}
+
+function localLutState(mode = ColorMode.FOUR_COLOR_RYBW): ConverterState {
+  const converter = state({
+    source_version: "legacy",
+    localLutId: "",
+    lut_name: "tiny_4c",
+    lut_names: ["tiny_4c"],
+    color_mode: mode,
+    color_layers: 5,
+    layer_height_mm: 0.08,
+    materialLayerCount: 5,
+    projectLutFile: tinyLutFile(),
+  });
+  converter.projectSourceKey = converterSourceKey(converter);
+  return converter;
 }
 
 describe("inspectLocalWasm", () => {
@@ -501,5 +529,56 @@ describe("localConverterStatePatch", () => {
       .toBe(255);
     expect(localConverterStatePatch(state({ quantize_colors: 4 })).quantize_colors)
       .toBe(8);
+  });
+
+  it("builds a four-color local LUT plan and worker input", async () => {
+    const converter = localLutState();
+    const { plan, input } = await buildLocalWasmInput(converter, settings());
+
+    expect(plan.available).toBe(true);
+    expect(plan.source).toBe("local-lut");
+    expect(plan.colorMode).toBe(ColorMode.FOUR_COLOR_RYBW);
+    expect(plan.colorLayers).toBe(5);
+    expect(plan.materialCount).toBe(4);
+    expect(plan.materialNames).toEqual(["white", "red", "yellow", "blue"]);
+    expect(plan.backingIndex).toBe(0);
+    expect(plan.localLut?.name).toBe("tiny_4c");
+
+    expect(input.source).toBe("local-lut");
+    expect(input.localLut?.rowCount).toBe(4);
+    expect(input.localLut?.layerCount).toBe(5);
+    expect(input.localLut?.stacks).toEqual([
+      0, 0, 0, 0, 0,
+      0, 0, 0, 0, 1,
+      0, 0, 0, 0, 2,
+      0, 0, 0, 0, 3,
+    ]);
+    expect(input.colorLayers).toBe(5);
+    expect(input.backingIndex).toBe(0);
+  });
+
+  it("reports unsupported local LUT modes instead of building an input", () => {
+    const converter = localLutState(ColorMode.SIX_COLOR);
+    converter.projectLutFile = null;
+    converter.localLutId = "six-color-id";
+    converter.projectSourceKey = converterSourceKey(converter);
+    const plan = inspectLocalWasm(converter, settings());
+
+    expect(plan.available).toBe(false);
+    expect(plan.issues).toContainEqual({
+      key: "local_wasm_issue_lut_mode",
+      detail: ColorMode.SIX_COLOR,
+    });
+  });
+
+  it("requires a selected local LUT for the legacy local source", () => {
+    const converter = state({
+      source_version: "legacy",
+      localLutId: "",
+      projectLutFile: null,
+    });
+    const plan = inspectLocalWasm(converter, settings());
+    expect(plan.available).toBe(false);
+    expect(plan.issues).toContainEqual({ key: "local_wasm_issue_source" });
   });
 });

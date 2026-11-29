@@ -44,6 +44,8 @@ function input(): LocalWasmInput {
   return {
     title: "art",
     image: new File([new Uint8Array([137, 80, 78, 71])], "art.png", { type: "image/png" }),
+    source: "material",
+    localLut: null,
     materialsBytes: new Uint8Array([1, 2, 3, 4]),
     materialsFilename: "lumina_materials_6.zip",
     materialTypes: PALETTE.map(() => "PLA"),

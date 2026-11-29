@@ -76,6 +76,8 @@ function input(overrides: Partial<LocalWasmInput> = {}): LocalWasmInput {
   return {
     title: "art",
     image: new File([new Uint8Array([1])], "art.png", { type: "image/png" }),
+    source: "material",
+    localLut: null,
     materialsBytes: new Uint8Array(),
     materialsFilename: "lumina_materials_6.zip",
     materialTypes: ["PLA", "PLA", "PETG", "ABS", "ASA", "TPU"],
@@ -425,6 +427,7 @@ describe("buildLocalGenerationConfig", () => {
       backing_infill_density_percent: 100,
       layer_height_mm: 0.08,
       material_count: 6,
+      local_lut: null,
     });
   });
 

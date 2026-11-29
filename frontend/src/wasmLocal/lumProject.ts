@@ -27,6 +27,12 @@ export interface LumProjectMaterialArchive {
   filename: string;
 }
 
+export interface LumProjectLut {
+  bytes: Uint8Array;
+  filename: string;
+  mimeType: string;
+}
+
 export interface LumProjectDeviceSettings {
   printerModel: string | null;
   slicerSoftware: string | null;
@@ -37,6 +43,7 @@ export interface LumProjectDeviceSettings {
 
 export interface LumProjectSettings {
   sourceVersion: string | null;
+  lutName: string | null;
   colorMode: string | null;
   modelingMode: string | null;
   targetWidthMm: number | null;
@@ -90,6 +97,7 @@ export interface LumProject {
   image: LumProjectImage;
   original: LumProjectImage | null;
   materials: LumProjectMaterialArchive | null;
+  lut: LumProjectLut | null;
   settings: LumProjectSettings;
 }
 
@@ -223,6 +231,10 @@ export async function readLumProject(
   const files = record(payload.files, "converter.payload.files");
   const recipe = record(payload.recipe, "converter.payload.recipe");
   const base = record(recipe.base, "converter.payload.recipe.base");
+  const lutReference = optionalRecord(
+    base.lut,
+    "converter.payload.recipe.base.lut",
+  );
   const source = optionalRecord(
     recipe.source,
     "converter.payload.recipe.source",
@@ -285,8 +297,11 @@ export async function readLumProject(
     "converter.payload.files.original",
   );
   const materialsToken =
-    stringId(files.materials, "converter.payload.files.materials") ??
-    "converter.materials";
+    files.materials === null
+      ? null
+      : stringId(files.materials, "converter.payload.files.materials") ??
+        "converter.materials";
+  const lutToken = stringId(files.lut, "converter.payload.files.lut");
   const primary = imageAsset(snapshot, primaryToken, "primary image");
   if (!primary) {
     throw new LumProjectError("Project has no primary image");
@@ -296,6 +311,7 @@ export async function readLumProject(
     materialsToken,
     "material archive",
   );
+  const lutAsset = assetByToken(snapshot, lutToken, "LUT");
   const original = imageAsset(snapshot, originalToken, "original image");
   const templateToken = stringId(
     files.template,
@@ -310,6 +326,10 @@ export async function readLumProject(
   const selectedMaterialDirectories = stringArray(
     source?.selected_material_dir_names ?? [],
     "converter.payload.recipe.source.selected_material_dir_names",
+  );
+  const selectedLegacyLutNames = stringArray(
+    source?.selected_legacy_lut_names ?? [],
+    "converter.payload.recipe.source.selected_legacy_lut_names",
   );
   const gearDevice = {
     printerModel: optionalText(
@@ -398,11 +418,29 @@ export async function readLumProject(
           filename: materialsAsset.filename || "materials.zip",
         }
       : null,
+    lut: lutAsset
+      ? {
+          bytes: lutAsset.data,
+          filename: lutAsset.filename || "local-lut.bin",
+          mimeType: lutAsset.mediaType || "application/octet-stream",
+        }
+      : null,
     settings: {
       sourceVersion: optionalText(
         source?.source_version,
         "converter.payload.recipe.source.source_version",
       ),
+      lutName:
+        optionalText(
+          selectedLegacyLutNames[0],
+          "converter.payload.recipe.source.selected_legacy_lut_names[0]",
+        ) ??
+        (lutReference
+          ? optionalText(
+              lutReference.name,
+              "converter.payload.recipe.base.lut.name",
+            )
+          : null),
       colorMode: optionalText(
         base.color_mode,
         "converter.payload.recipe.base.color_mode",

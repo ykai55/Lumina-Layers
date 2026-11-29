@@ -18,6 +18,7 @@ import {
 import {
   buildLocalMaterialBundle,
   buildLocalWasmInputForPlan,
+  loadLocalLutRuntime,
   type LocalWasmIssue,
 } from "./prepareLocalExport";
 import { useLocalWasmUi } from "./uiStore";
@@ -147,10 +148,21 @@ export const useLocalBatchStore = create<LocalBatchUiState>((set, get) => ({
       error: null,
     });
     try {
-      const materials = await buildLocalMaterialBundle(
-        state,
-        plan.files[0].plan.materialDirectories,
-      );
+      const firstPlan = plan.files[0].plan;
+      const lut =
+        firstPlan.source === "local-lut"
+          ? await loadLocalLutRuntime(state, firstPlan)
+          : null;
+      const materials = lut
+        ? {
+            bytes: new Uint8Array(),
+            filename: "",
+            materialTypes: lut.slotNames.map(() => "PLA Basic"),
+          }
+        : await buildLocalMaterialBundle(
+            state,
+            firstPlan.materialDirectories,
+          );
       if (token !== batchToken) return;
       if (get().cancelRequested) {
         set((current) => ({
@@ -164,7 +176,7 @@ export const useLocalBatchStore = create<LocalBatchUiState>((set, get) => ({
       }
       const run = await runLocalBatchPlan(plan, {
         buildInput: async (file) =>
-          buildLocalWasmInputForPlan(file.plan, file.file, materials),
+          buildLocalWasmInputForPlan(file.plan, file.file, materials, lut),
         generate: generateLocalProduction3mf,
         isCancelled: () => token !== batchToken || get().cancelRequested,
         onUpdate: (index, update) => {

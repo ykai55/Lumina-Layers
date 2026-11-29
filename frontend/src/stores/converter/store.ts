@@ -1969,6 +1969,7 @@ export const DEFAULT_STATE: ConverterState = {
   modelSurfaceWarnings: [],
   sessionId: null,
   source_version: "material",
+  localLutId: "",
   lut_name: DEFAULT_LUT_NAME,
   lut_names: normalizeLegacyLutNames([], DEFAULT_LUT_NAME),
   nativeBrandGroups: [],
@@ -2946,6 +2947,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         : null;
       const updates: Partial<ConverterState> = {
         source_version: "legacy",
+        localLutId: "",
         lut_name: name,
         lut_names: name ? [name] : [],
         selectedLutInfo: null,
@@ -3032,6 +3034,42 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
       }
     }),
 
+    setLocalLutSelection: documentCommand(
+      (selection: { id: string; name: string; colorMode: string } | null) =>
+        set((state) => {
+          if (!selection) {
+            return {
+              source_version: "material",
+              localLutId: "",
+              lut_name: "",
+              lut_names: [],
+              projectLutFile: null,
+              projectSourceKey: null,
+              ...buildPreviewSessionResetState(state, true),
+            };
+          }
+          const mode = selection.colorMode.trim() || state.color_mode;
+          return {
+            source_version: "legacy",
+            localLutId: selection.id,
+            lut_name: selection.name,
+            lut_names: [selection.name],
+            color_mode: normalizePublicColorMode(mode),
+            color_layers: 5,
+            layer_height_mm: 0.08,
+            materialLayerCount: 5,
+            materialLayerHeightMm: 0.08,
+            materialDynamicLayerCountEnabled: false,
+            projectLutFile: null,
+            projectSourceKey: null,
+            selectedLutInfo: null,
+            selectedNativeBrandKey: "",
+            selectedNativeDbNames: [],
+            ...buildPreviewSessionResetState(state, true),
+          };
+        }),
+    ),
+
     setLegacyLutNames: documentCommand((names: string[]) => {
       const state = _get();
       const normalized = normalizeLegacyLutNames(names, "");
@@ -3054,6 +3092,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         : null;
       const updates: Partial<ConverterState> = {
         source_version: "legacy",
+        localLutId: "",
         lut_name: primaryName,
         lut_names: normalized,
         selectedLutInfo: null,

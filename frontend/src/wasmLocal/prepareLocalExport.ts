@@ -23,6 +23,14 @@ import {
 } from "./localCapabilities";
 import { resolveLocalBambuDevice } from "./bambuDevices";
 import { buildSelectedMaterialArchive } from "./localMaterials";
+import {
+  LOCAL_LUT_COLOR_LAYERS,
+  buildLocalLutRuntime,
+  localLutApplyErrorMessage,
+  localLutPlanSlots,
+  type LocalLutRuntime,
+} from "./localLutApply";
+import { getLocalLutFile } from "./localLutStorage";
 
 const SUPPORTED_LAYER_HEIGHT_MM = 0.08;
 const SUPPORTED_BACKING_LAYERS = 15;
@@ -34,10 +42,23 @@ export interface LocalWasmIssue {
   detail?: string;
 }
 
+export type LocalWasmSource = "material" | "local-lut";
+
+export interface LocalLutPlan {
+  id: string;
+  name: string;
+  format: string | null;
+  rowCount: number | null;
+  colorMode: string;
+  slotNames: string[];
+}
+
 export interface LocalWasmPlan {
   available: boolean;
   issues: LocalWasmIssue[];
   warnings: LocalWasmIssue[];
+  source: LocalWasmSource;
+  localLut: LocalLutPlan | null;
   title: string;
   targetWidthMm: number;
   targetHeightMm: number;
@@ -113,15 +134,47 @@ export function inspectLocalWasm(
     pixelScaleMm,
   );
   const requestedColorLayers = Number(state.materialLayerCount);
-  const materialDirectories = [...(state.selectedMaterialDirNames || [])];
+  const source: LocalWasmSource =
+    state.source_version === "legacy" &&
+    (Boolean(state.localLutId) || state.projectLutFile !== null)
+      ? "local-lut"
+      : "material";
+  const lutSlots =
+    source === "local-lut" ? localLutPlanSlots(state.color_mode) : null;
+  const localLut: LocalLutPlan | null =
+    source === "local-lut"
+      ? {
+          id: state.localLutId || "project-lut",
+          name: state.lut_name || state.projectLutFile?.name || "",
+          format: state.projectLutFile
+            ? state.projectLutFile.name.split(".").pop()?.toUpperCase() ?? null
+            : null,
+          rowCount: null,
+          colorMode: state.color_mode,
+          slotNames: lutSlots ?? [],
+        }
+      : null;
+  const materialDirectories =
+    source === "local-lut"
+      ? (lutSlots ?? ["Slot 1", "Slot 2", "Slot 3", "Slot 4"]).map(
+          (slot) => `local-lut/${slot.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+        )
+      : [...(state.selectedMaterialDirNames || [])];
   const materialCount = materialDirectories.length;
-  const maxColorLayers = localMaxColorLayers(materialCount) ?? 10;
-  const colorLayers = Number.isInteger(requestedColorLayers) &&
-    requestedColorLayers >= MIN_COLOR_LAYERS &&
-    requestedColorLayers <= maxColorLayers
-    ? requestedColorLayers
-    : MIN_COLOR_LAYERS;
-  const layerHeightMm = Number(state.materialLayerHeightMm);
+  const maxColorLayers =
+    source === "local-lut"
+      ? LOCAL_LUT_COLOR_LAYERS
+      : localMaxColorLayers(materialCount) ?? 10;
+  const colorLayers =
+    source === "local-lut"
+      ? LOCAL_LUT_COLOR_LAYERS
+      : Number.isInteger(requestedColorLayers) &&
+          requestedColorLayers >= MIN_COLOR_LAYERS &&
+          requestedColorLayers <= maxColorLayers
+        ? requestedColorLayers
+        : MIN_COLOR_LAYERS;
+  const layerHeightMm =
+    source === "local-lut" ? SUPPORTED_LAYER_HEIGHT_MM : Number(state.materialLayerHeightMm);
   const backingMm = (colorLayers + SUPPORTED_BACKING_LAYERS) * SUPPORTED_LAYER_HEIGHT_MM;
   const requestedQuantizeColors = Number(state.quantize_colors);
   const quantizeColors = localSupportsQuantizeColors(requestedQuantizeColors)
@@ -140,23 +193,39 @@ export function inspectLocalWasm(
     ? normalizeLocalBackingOutput(state.backingOutput)
     : "same_project";
   const materialNames = materialDirectories.map(lastSegment);
-  const backingName = state.materialBackingMaterialDirName
-    ? lastSegment(state.materialBackingMaterialDirName)
-    : null;
-  const backingIndex = state.materialBackingMaterialDirName
-    ? materialDirectories.indexOf(state.materialBackingMaterialDirName)
-    : null;
-  const embedded = boundProjectResources(state).materials;
+  const backingName =
+    source === "local-lut"
+      ? lutSlots?.[0] ?? "White"
+      : state.materialBackingMaterialDirName
+        ? lastSegment(state.materialBackingMaterialDirName)
+        : null;
+  const backingIndex =
+    source === "local-lut"
+      ? 0
+      : state.materialBackingMaterialDirName
+        ? materialDirectories.indexOf(state.materialBackingMaterialDirName)
+        : null;
+  const embedded =
+    source === "material" ? boundProjectResources(state).materials : null;
 
   if (!state.imageFile) {
     issues.push({ key: "local_wasm_issue_image" });
   } else if (isSvg(state.imageFile)) {
     issues.push({ key: "local_wasm_issue_svg" });
   }
-  if (state.source_version !== "material") {
+  if (state.source_version === "material") {
+    // Material-archive source: the existing validation stays unchanged.
+  } else if (source === "local-lut") {
+    if (!lutSlots) {
+      issues.push({
+        key: "local_wasm_issue_lut_mode",
+        detail: state.color_mode || "",
+      });
+    }
+  } else {
     issues.push({ key: "local_wasm_issue_source" });
   }
-  if (!localSupportsMaterialCount(materialCount)) {
+  if (source === "material" && !localSupportsMaterialCount(materialCount)) {
     issues.push({
       key: "local_wasm_issue_materials",
       detail: String(materialCount),
@@ -165,10 +234,13 @@ export function inspectLocalWasm(
   if (!localSupportsQuantizeColors(requestedQuantizeColors)) {
     issues.push({ key: "local_wasm_issue_quantize", detail: String(state.quantize_colors) });
   }
-  if (state.materialDynamicLayerCountEnabled ||
+  if (
+    source === "material" &&
+    (state.materialDynamicLayerCountEnabled ||
       !Number.isInteger(requestedColorLayers) ||
       requestedColorLayers < MIN_COLOR_LAYERS ||
-      requestedColorLayers > maxColorLayers) {
+      requestedColorLayers > maxColorLayers)
+  ) {
     const exceedsMaterialCap = materialCount !== 4 &&
       localSupportsMaterialCount(materialCount) &&
       Number.isInteger(requestedColorLayers) &&
@@ -180,7 +252,10 @@ export function inspectLocalWasm(
         }
       : { key: "local_wasm_issue_layers" });
   }
-  if (Math.abs(Number(state.materialLayerHeightMm) - SUPPORTED_LAYER_HEIGHT_MM) > 1e-6) {
+  if (
+    source === "material" &&
+    Math.abs(Number(state.materialLayerHeightMm) - SUPPORTED_LAYER_HEIGHT_MM) > 1e-6
+  ) {
     issues.push({
       key: "local_wasm_issue_layer_height",
       detail: String(state.materialLayerHeightMm),
@@ -211,7 +286,7 @@ export function inspectLocalWasm(
   ) {
     issues.push({ key: "local_wasm_issue_edits" });
   }
-  if (backingIndex != null && backingIndex < 0) {
+  if (source === "material" && backingIndex != null && backingIndex < 0) {
     issues.push({ key: "local_wasm_issue_backing_missing", detail: backingName || "" });
   }
   if (!Number.isFinite(targetWidthMm) || !Number.isFinite(targetHeightMm) ||
@@ -229,15 +304,21 @@ export function inspectLocalWasm(
   if (!/^BambuStudio/i.test(resolved.slicerSoftware || "")) {
     issues.push({ key: "local_wasm_issue_slicer", detail: resolved.slicerSoftware || "" });
   }
-  if (!embedded) {
-    warnings.push({ key: "local_wasm_warning_materials_fetch" });
+  if (source === "material") {
+    if (!embedded) {
+      warnings.push({ key: "local_wasm_warning_materials_fetch" });
+    }
+    warnings.push({ key: "local_wasm_warning_pla" });
+  } else {
+    warnings.push({ key: "local_wasm_warning_lut_palette" });
   }
-  warnings.push({ key: "local_wasm_warning_pla" });
 
   return {
     available: issues.length === 0,
     issues,
     warnings,
+    source,
+    localLut,
     title: localSafeTitle(state.imageFile),
     targetWidthMm,
     targetHeightMm,
@@ -256,7 +337,10 @@ export function inspectLocalWasm(
     separateBacking,
     backingOutput,
     materialCount,
-    colorMode: localColorModeForMaterialCount(materialCount),
+    colorMode:
+      source === "local-lut"
+        ? (localLutPlanSlots(state.color_mode) ? state.color_mode : null)
+        : localColorModeForMaterialCount(materialCount),
     maxColorLayers,
     materialNames,
     backingIndex: backingIndex != null && backingIndex >= 0 ? backingIndex : null,
@@ -321,32 +405,90 @@ export async function buildLocalMaterialBundle(
   return { bytes, filename: embedded.name, materialTypes };
 }
 
-/** Combine one validated per-image plan with a material bundle. */
+/** Resolve the selected local LUT bytes without any backend request. */
+export async function loadSelectedLocalLutFile(
+  state: ConverterState,
+): Promise<{ fileName: string; bytes: ArrayBuffer }> {
+  const embedded = boundProjectResources(state).lut;
+  if (embedded) {
+    return { fileName: embedded.name, bytes: await embedded.arrayBuffer() };
+  }
+  if (!state.localLutId) {
+    throw new Error("local_wasm_issue_lut_selection");
+  }
+  const stored = await getLocalLutFile(state.localLutId);
+  if (!stored) {
+    throw new Error("local_wasm_issue_lut_selection");
+  }
+  return { fileName: stored.entry.fileName, bytes: stored.bytes };
+}
+
+/** Resolve the selected local LUT bytes without any backend request. */
+export async function loadLocalLutRuntime(
+  state: ConverterState,
+  plan: LocalWasmPlan,
+): Promise<LocalLutRuntime> {
+  const expected = plan.localLut;
+  const source = await loadSelectedLocalLutFile(state);
+  try {
+    return buildLocalLutRuntime(source.fileName, source.bytes, {
+      expectedName: expected?.name,
+      expectedColorMode: plan.colorMode ?? undefined,
+    });
+  } catch (error) {
+    throw new Error(localLutApplyErrorMessage(error));
+  }
+}
+
+/** Combine one validated per-image plan with a material bundle or local LUT. */
 export function buildLocalWasmInputForPlan(
   plan: LocalWasmPlan,
   image: File,
   materials: LocalMaterialBundle,
+  localLut: LocalLutRuntime | null = null,
 ): LocalWasmInput {
   if (!plan.available || !plan.colorMode) {
     throw new Error(plan.issues[0]?.key || "local_wasm_issue_unavailable");
   }
+  const lut = plan.source === "local-lut" ? localLut : null;
+  if (plan.source === "local-lut" && !lut) {
+    throw new Error("local_wasm_issue_lut_selection");
+  }
   return {
     title: plan.title,
     image,
-    materialsBytes: materials.bytes,
-    materialsFilename: materials.filename,
-    materialTypes: materials.materialTypes,
+    source: plan.source,
+    localLut: lut
+      ? {
+          name: lut.name,
+          fileName: lut.fileName,
+          format: lut.format,
+          colorMode: lut.colorMode,
+          rowCount: lut.rowCount,
+          layerCount: lut.layerCount,
+          rgb: lut.rgb,
+          stacks: lut.stacks,
+          slotNames: lut.slotNames,
+          slotColors: lut.slotColors,
+          backingIndex: lut.backingIndex,
+        }
+      : null,
+    materialsBytes: lut ? new Uint8Array() : materials.bytes,
+    materialsFilename: lut ? "" : materials.filename,
+    materialTypes: lut
+      ? lut.slotNames.map(() => "PLA Basic")
+      : materials.materialTypes,
     materialDirectories: plan.materialDirectories,
-    backingIndex: plan.backingIndex,
+    backingIndex: lut ? lut.backingIndex : plan.backingIndex,
     targetWidthMm: plan.targetWidthMm,
     targetHeightMm: plan.targetHeightMm,
     meshWidth: plan.meshWidth,
     meshHeight: plan.meshHeight,
     pixelScaleMm: plan.pixelScaleMm,
     layerHeightMm: plan.layerHeightMm,
-    colorLayers: plan.colorLayers,
+    colorLayers: lut ? lut.layerCount : plan.colorLayers,
     backingLayers: plan.backingLayers,
-    colorMode: plan.colorMode,
+    colorMode: lut ? lut.colorMode : plan.colorMode,
     quantizeColors: plan.quantizeColors,
     enableCleanup: plan.enableCleanup,
     autoDynamicRange: plan.autoDynamicRange,
@@ -368,6 +510,18 @@ export async function buildLocalWasmInput(
   const plan = inspectLocalWasm(state, settings, pixelScaleMm);
   if (!plan.available || !state.imageFile || !plan.colorMode) {
     throw new Error(plan.issues[0]?.key || "local_wasm_issue_unavailable");
+  }
+  if (plan.source === "local-lut") {
+    const lut = await loadLocalLutRuntime(state, plan);
+    const materials: LocalMaterialBundle = {
+      bytes: new Uint8Array(),
+      filename: "",
+      materialTypes: lut.slotNames.map(() => "PLA Basic"),
+    };
+    return {
+      plan,
+      input: buildLocalWasmInputForPlan(plan, state.imageFile, materials, lut),
+    };
   }
   const materials = await buildLocalMaterialBundle(state, plan.materialDirectories);
   return {

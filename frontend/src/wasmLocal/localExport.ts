@@ -22,9 +22,25 @@ const MIN_MESH_EDGE = 32;
 const RUN_TIMEOUT_MS = 15 * 60 * 1000;
 const IDLE_TERMINATE_MS = 5 * 60 * 1000;
 
+export interface LocalLutInput {
+  name: string;
+  fileName: string;
+  format: string;
+  colorMode: string;
+  rowCount: number;
+  layerCount: number;
+  rgb: number[];
+  stacks: number[];
+  slotNames: string[];
+  slotColors: string[];
+  backingIndex: number;
+}
+
 export interface LocalWasmInput {
   title: string;
   image: File;
+  source: "material" | "local-lut";
+  localLut: LocalLutInput | null;
   materialsBytes: Uint8Array;
   materialsFilename: string;
   materialTypes: string[];
@@ -754,6 +770,14 @@ export function buildLocalGenerationConfig(
   backing_infill_density_percent: number;
   layer_height_mm: number;
   material_count: number;
+  local_lut: {
+    name: string;
+    file_name: string;
+    format: string;
+    color_mode: string;
+    row_count: number;
+    layer_count: number;
+  } | null;
 } {
   return {
     schema: "lumina-local-generation-v1",
@@ -770,6 +794,16 @@ export function buildLocalGenerationConfig(
     ),
     layer_height_mm: input.layerHeightMm,
     material_count: input.materialDirectories.length,
+    local_lut: input.localLut
+      ? {
+          name: input.localLut.name,
+          file_name: input.localLut.fileName,
+          format: input.localLut.format,
+          color_mode: input.localLut.colorMode,
+          row_count: input.localLut.rowCount,
+          layer_count: input.localLut.layerCount,
+        }
+      : null,
   };
 }
 
@@ -1027,7 +1061,7 @@ function settlePreview(run: PreviewRun, payload: PipelinePayload): void {
   run.pipelineMs = payload.stage?.worker_total_ms ?? round(now() - run.startedAt);
   const compatReason = !payload.meshRecipes || payload.meshRecipes.length === 0
     ? `Project catalog did not provide ${run.input.colorLayers}-layer recipes`
-    : payload.catalog.source !== "project"
+    : payload.catalog.source !== "project" && payload.catalog.source !== "lut"
       ? "Project catalog is unavailable"
       : null;
   if (compatReason) {
@@ -1095,7 +1129,7 @@ function onPipelineMessage(event: MessageEvent): void {
     run.pipelineMs = payload.stage?.worker_total_ms ?? round(now() - run.startedAt);
     const compatReason = !payload.meshRecipes || payload.meshRecipes.length === 0
       ? `Project catalog did not provide ${run.input.colorLayers}-layer recipes`
-      : payload.catalog.source !== "project"
+      : payload.catalog.source !== "project" && payload.catalog.source !== "lut"
         ? "Project catalog is unavailable"
         : null;
     if (compatReason) {
@@ -1352,12 +1386,15 @@ interface ImageMaterialCache {
 
 function imageMaterialCache(input: LocalWasmInput): ImageMaterialCache {
   const imageKey = `${input.image.name}:${input.image.size}:${input.image.lastModified}`;
-  const materialsKey = `${input.materialsFilename}:${input.materialsBytes.length}:${input.materialDirectories.join("|")}`;
+  const materialsKey =
+    input.source === "local-lut"
+      ? `lut:${input.localLut?.name ?? ""}:${input.localLut?.rowCount ?? 0}:${input.localLut?.stacks.length ?? 0}`
+      : `${input.materialsFilename}:${input.materialsBytes.length}:${input.materialDirectories.join("|")}`;
   return {
     imageKey,
     materialsKey,
     sendImage: imageKey !== lastImageKey,
-    sendMaterials: materialsKey !== lastMaterialsKey,
+    sendMaterials: input.source !== "local-lut" && materialsKey !== lastMaterialsKey,
   };
 }
 
@@ -1387,7 +1424,7 @@ function postPipelineRun(
       mode: "lumina-local",
       config: {
         paletteSource: "browser",
-        catalogSource: "project",
+        catalogSource: input.source === "local-lut" ? "lut" : "project",
         referenceAllowed: false,
         imageKey: cache.imageKey,
         imageMime: input.image.type || "image/png",
@@ -1401,6 +1438,19 @@ function postPipelineRun(
         meshWidth: mesh.width,
         meshHeight: mesh.height,
         settings: localPipelineSettings(input),
+        ...(input.source === "local-lut" && input.localLut
+          ? {
+              lutRgb: input.localLut.rgb,
+              lutStacks: input.localLut.stacks,
+              lutSlotNames: input.localLut.slotNames,
+              lutSlotColors: input.localLut.slotColors,
+              lutColorMode: input.localLut.colorMode,
+              lutName: input.localLut.name,
+              lutBackingIndex: input.localLut.backingIndex,
+              lutLayerCount: input.localLut.layerCount,
+              lutRowCount: input.localLut.rowCount,
+            }
+          : {}),
         project: {
           name: input.title,
           colorMode: input.colorMode,
@@ -1463,7 +1513,13 @@ export function generateLocalProduction3mf(
     run.timeout = window.setTimeout(() => {
       fail(run, new Error(`Browser-local generation timed out after ${Math.round(RUN_TIMEOUT_MS / 1000)} s`));
     }, RUN_TIMEOUT_MS);
-    sendProgress(run, "fetching image + material archive…", "prepare");
+    sendProgress(
+      run,
+      input.source === "local-lut"
+        ? "fetching image + local LUT…"
+        : "fetching image + material archive…",
+      "prepare",
+    );
     void input.image.arrayBuffer().then((imageBytes) => {
       const materialsCopy = cache.sendMaterials ? input.materialsBytes.slice() : null;
       sendProgress(run, "starting Pyodide catalog + WASM search…", "catalog");
@@ -1514,7 +1570,13 @@ export function generateLocalPreview(
     run.timeout = window.setTimeout(() => {
       fail(run, new Error(`Browser-local preview timed out after ${Math.round(RUN_TIMEOUT_MS / 1000)} s`));
     }, RUN_TIMEOUT_MS);
-    sendProgress(run, "fetching image + material archive…", "prepare");
+    sendProgress(
+      run,
+      input.source === "local-lut"
+        ? "fetching image + local LUT…"
+        : "fetching image + material archive…",
+      "prepare",
+    );
     void input.image.arrayBuffer().then((imageBytes) => {
       const materialsCopy = cache.sendMaterials ? input.materialsBytes.slice() : null;
       sendProgress(run, "starting Pyodide catalog + WASM search…", "catalog");

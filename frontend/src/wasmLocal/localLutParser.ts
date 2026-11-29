@@ -382,7 +382,7 @@ function parseJsonLut(fileName: string, bytes: Uint8Array): ParsedLocalLut {
   };
 }
 
-interface NpyHeader {
+export interface NpyHeader {
   kind: string;
   itemsize: number;
   littleEndian: boolean;
@@ -395,7 +395,7 @@ function dataView(bytes: Uint8Array): DataView {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
-function readNpyHeader(bytes: Uint8Array, errorCode: LocalLutErrorCode): NpyHeader {
+export function readNpyHeader(bytes: Uint8Array, errorCode: LocalLutErrorCode): NpyHeader {
   const view = dataView(bytes);
   if (
     bytes.length < 10 ||
@@ -486,11 +486,11 @@ function readNpyHeader(bytes: Uint8Array, errorCode: LocalLutErrorCode): NpyHead
   };
 }
 
-function shapeElementCount(shape: number[]): number {
+export function shapeElementCount(shape: number[]): number {
   return shape.reduce((total, dimension) => total * dimension, 1);
 }
 
-function readNpyNumber(
+export function readNpyNumber(
   view: DataView,
   header: NpyHeader,
   elementIndex: number,
@@ -611,7 +611,7 @@ function readNpyString(bytes: Uint8Array): string {
   throw new LocalLutError("npy-dtype", "NPY metadata must be a string array");
 }
 
-function parseNpzMetadata(raw: Uint8Array | undefined): Record<string, unknown> | null {
+export function parseNpzMetadata(raw: Uint8Array | undefined): Record<string, unknown> | null {
   if (!raw) return null;
   try {
     const text = readNpyString(raw);
@@ -679,6 +679,184 @@ function parseNpzLut(fileName: string, bytes: Uint8Array): ParsedLocalLut {
       rgb.swatches,
     ),
   };
+}
+
+export interface LocalLutTableData {
+  format: LocalLutFormat;
+  /** Flat row-major RGB triples, N * 3 bytes. */
+  rgb: Uint8Array;
+  rows: number;
+  /** JSON payload or usable JSON entries, for recipe extraction. */
+  jsonPayload?: unknown;
+  jsonEntries?: unknown[];
+  /** NPZ members, for explicit stacks and metadata. */
+  npzFiles?: Record<string, Uint8Array>;
+}
+
+function appendRgb(
+  target: Uint8Array,
+  offset: number,
+  rgb: readonly number[],
+): void {
+  for (let channel = 0; channel < 3; channel += 1) {
+    const value = Number(rgb[channel]);
+    target[offset + channel] = Number.isFinite(value)
+      ? Math.max(0, Math.min(255, Math.round(value)))
+      : 0;
+  }
+}
+
+/**
+ * Read the full RGB table from the same bytes the library stored. Metadata
+ * parsing intentionally stays separate: listing an import must not decode a
+ * large table, while applying a LUT needs every row.
+ */
+export function readLocalLutTable(
+  fileName: string,
+  input: ArrayBuffer | Uint8Array,
+): LocalLutTableData {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  if (bytes.byteLength === 0) {
+    throw new LocalLutError("invalid-json-entries", "LUT file is empty");
+  }
+  if (bytes.byteLength > MAX_LOCAL_LUT_BYTES) {
+    throw new LocalLutError(
+      "file-too-large",
+      `LUT file exceeds the ${MAX_LOCAL_LUT_BYTES} byte local limit`,
+    );
+  }
+  const extension = fileExtension(fileName);
+
+  if (extension === ".json") {
+    let payload: unknown;
+    try {
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      payload = JSON.parse(text.replace(/^\uFEFF/, ""));
+    } catch (error) {
+      throw new LocalLutError("invalid-json", "LUT JSON could not be parsed", {
+        cause: error,
+      });
+    }
+    let entries: unknown;
+    if (Array.isArray(payload)) {
+      entries = payload;
+    } else if (isRecord(payload)) {
+      entries = payload.entries;
+    } else {
+      throw new LocalLutError(
+        "invalid-json-entries",
+        "LUT JSON must be an entries object or a flat entry list",
+      );
+    }
+    if (!Array.isArray(entries)) {
+      throw new LocalLutError(
+        "invalid-json-entries",
+        "LUT JSON contains no color entries",
+      );
+    }
+    const usable = entries.filter(isUsableColorEntry);
+    if (usable.length === 0) {
+      throw new LocalLutError(
+        "invalid-json-entries",
+        "LUT JSON contains no usable color entries",
+      );
+    }
+    const rgb = new Uint8Array(usable.length * 3);
+    for (let row = 0; row < usable.length; row += 1) {
+      const value = rgbFromEntry(usable[row]);
+      if (!value) {
+        throw new LocalLutError(
+          "invalid-json-entries",
+          "LUT JSON rows need an RGB or hex value for local generation",
+        );
+      }
+      appendRgb(rgb, row * 3, value);
+    }
+    return {
+      format: "json",
+      rgb,
+      rows: usable.length,
+      jsonPayload: payload,
+      jsonEntries: usable,
+    };
+  }
+
+  if (extension === ".npy") {
+    const header = readNpyHeader(bytes, "invalid-npy");
+    if (header.fortranOrder) {
+      throw new LocalLutError("npy-order", "Fortran-order NPY LUTs are not supported");
+    }
+    if (
+      header.kind !== "b" &&
+      header.kind !== "u" &&
+      header.kind !== "i" &&
+      header.kind !== "f"
+    ) {
+      throw new LocalLutError("npy-dtype", `NPY dtype ${header.kind} is not an RGB array`);
+    }
+    const total = shapeElementCount(header.shape);
+    if (total === 0 || total % 3 !== 0) {
+      throw new LocalLutError(
+        "invalid-npy",
+        "NPY RGB data must contain a whole number of RGB triples",
+      );
+    }
+    if (header.dataOffset + total * header.itemsize > bytes.length) {
+      throw new LocalLutError("invalid-npy", "NPY data is truncated");
+    }
+    const view = dataView(bytes);
+    const rgb = new Uint8Array(total);
+    for (let index = 0; index < total; index += 1) {
+      const value = readNpyNumber(view, header, index);
+      rgb[index] = Number.isFinite(value)
+        ? Math.max(0, Math.min(255, Math.round(value)))
+        : 0;
+    }
+    return { format: "npy", rgb, rows: total / 3 };
+  }
+
+  if (extension === ".npz") {
+    let files: Record<string, Uint8Array>;
+    try {
+      files = unzipSync(bytes);
+    } catch (error) {
+      throw new LocalLutError("invalid-npz", "NPZ LUT archive could not be read", {
+        cause: error,
+      });
+    }
+    const rgbBytes = files["rgb.npy"] ?? files["rgb"];
+    if (!rgbBytes) {
+      throw new LocalLutError(
+        "npz-missing-rgb",
+        "NPZ LUT does not contain an rgb array",
+      );
+    }
+    try {
+      const table = readLocalLutTable("rgb.npy", rgbBytes);
+      return {
+        format: "npz",
+        rgb: table.rgb,
+        rows: table.rows,
+        npzFiles: files,
+      };
+    } catch (error) {
+      if (error instanceof LocalLutError) {
+        throw new LocalLutError("invalid-npz", error.message, { cause: error });
+      }
+      throw error;
+    }
+  }
+
+  if (extension === ".msgpack") {
+    throw new LocalLutError(
+      "msgpack-unsupported",
+      "MSG pack LUTs are not supported by the browser-local library yet",
+    );
+  }
+  throw new LocalLutError(
+    "unsupported-format",
+    `Unsupported LUT extension ${extension || "(none)"}`,
+  );
 }
 
 /**

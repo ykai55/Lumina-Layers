@@ -1,4 +1,6 @@
 import { unzipSync, zipSync } from "fflate";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ColorMode, ModelingMode, StructureMode } from "../../api/types";
@@ -204,6 +206,64 @@ async function embeddedProjectBytes(
   return serializeProject(snapshot);
 }
 
+function tinyLutBytes(): Uint8Array {
+  const path = resolve(
+    process.cwd(),
+    "src/wasmLocal/__tests__/fixtures/tiny_4c.npz",
+  );
+  return new Uint8Array(readFileSync(path));
+}
+
+async function embeddedLutProjectBytes(): Promise<Uint8Array> {
+  const image = await createProjectAsset(
+    "converter.image",
+    PNG_BYTES,
+    "image/png",
+    "art.png",
+  );
+  const lut = await createProjectAsset(
+    "converter.lut",
+    tinyLutBytes(),
+    "application/octet-stream",
+    "tiny_4c.npz",
+    "resource",
+  );
+  const payload = converterPayload([]);
+  const recipe = payload.recipe as Record<string, unknown>;
+  recipe.base = {
+    ...(recipe.base as Record<string, unknown>),
+    lut: { name: "tiny_4c", color_mode: "4-Color (RYBW)" },
+  };
+  recipe.source = {
+    source_version: "legacy",
+    selected_legacy_lut_names: ["tiny_4c"],
+    selected_material_dir_names: [],
+    color_layers: 5,
+    layer_height_mm: 0.08,
+    model_enable: false,
+    model_only: false,
+  };
+  (payload.files as Record<string, unknown>).lut = "converter.lut";
+  (payload.files as Record<string, unknown>).materials = null;
+  (payload.files as Record<string, unknown>).original = null;
+  const document: WorkflowDocument = {
+    documentId: "converter.main",
+    kind: "converter",
+    schemaVersion: 2,
+    payload,
+    inputRevisionIds: [],
+    resourceRefs: ["converter.image", "converter.lut"],
+    requiredCapabilities: ["converter.recipe-v5"],
+  };
+  const snapshot = createProjectSnapshot({
+    name: "Embedded LUT project",
+    workflowKinds: ["converter"],
+    documents: [document],
+    assets: [image, lut],
+  });
+  return serializeProject(snapshot);
+}
+
 function localState(
   directories: string[],
   options: {
@@ -219,6 +279,7 @@ function localState(
     imageFile: new File([PNG_BYTES], "art.png", { type: "image/png" }),
     imagePreviewUrl: null,
     source_version: "material",
+    localLutId: "",
     color_mode: localColorModeForMaterialCount(directories.length) ?? ColorMode.FOUR_COLOR_RYBW,
     modeling_mode: ModelingMode.HIGH_FIDELITY,
     selectedMaterialDirNames: directories,
@@ -673,5 +734,46 @@ describe("buildLocalLumProject", () => {
     ).rejects.toMatchObject({
       issues: [{ key: "local_project_issue_export_secure_context" }],
     });
+  });
+
+  it("round-trips a four-color local LUT project without materials", async () => {
+    const fixtureBytes = await embeddedLutProjectBytes();
+    const fixture = await readLumProject(fixtureBytes);
+    const inspected = inspectLocalLumProject(fixture);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan?.source).toBe("local-lut");
+    expect(inspected.plan?.lut?.name).toBe("tiny_4c");
+    expect(inspected.plan?.materialDirectories).toEqual([]);
+    expect(fixture.materials).toBeNull();
+    expect(fixture.lut?.filename).toBe("tiny_4c.npz");
+
+    importLocalLumProject(fixture, inspected.plan!);
+    const state = useConverterStore.getState();
+    expect(state.source_version).toBe("legacy");
+    expect(state.localLutId).toBe("");
+    expect(state.projectLutFile?.name).toBe("tiny_4c.npz");
+    expect(state.projectMaterialArchiveFile).toBeNull();
+
+    const built = await buildLocalWasmInput(state, useSettingsStore.getState());
+    expect(built.plan.available).toBe(true);
+    expect(built.plan.source).toBe("local-lut");
+    expect(built.input.localLut?.rowCount).toBe(4);
+    expect(built.input.localLut?.stacks.slice(0, 5)).toEqual([0, 0, 0, 0, 0]);
+
+    const exported = await buildLocalLumProject(
+      useConverterStore.getState(),
+      useSettingsStore.getState(),
+    );
+    expect(exported.source).toBe("local-lut");
+    expect(exported.lutName).toBe("tiny_4c");
+    expect(exported.materialCount).toBe(4);
+
+    const reread = await readLumProject(exported.bytes);
+    expect(reread.materials).toBeNull();
+    expect(reread.lut?.filename).toBe("tiny_4c.npz");
+    expect(new Uint8Array(reread.lut!.bytes)).toEqual(tinyLutBytes());
+    const rereadPlan = inspectLocalLumProject(reread);
+    expect(rereadPlan.issues).toEqual([]);
+    expect(rereadPlan.plan?.source).toBe("local-lut");
   });
 });

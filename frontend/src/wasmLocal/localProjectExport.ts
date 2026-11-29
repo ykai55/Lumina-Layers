@@ -26,7 +26,7 @@ import {
   type LocalBackingOutput,
 } from "./localCapabilities";
 import { buildSelectedMaterialArchive } from "./localMaterials";
-import { inspectLocalWasm } from "./prepareLocalExport";
+import { inspectLocalWasm, loadSelectedLocalLutFile } from "./prepareLocalExport";
 
 const DOCUMENT_ID = "converter.main";
 const DOCUMENT_SCHEMA = 2;
@@ -39,6 +39,8 @@ export interface LocalProjectExportIssue {
 export interface LocalProjectExportPlan {
   name: string;
   filename: string;
+  source: "material" | "local-lut";
+  lutName: string | null;
   materialDirectories: string[];
   colorLayers: number;
   quantizeColors: number;
@@ -55,6 +57,8 @@ export interface LocalProjectExportResult {
   name: string;
   projectId: string;
   revisionId: string;
+  source: "material" | "local-lut";
+  lutName: string | null;
   materialCount: number;
   colorLayers: number;
   targetWidthMm: number;
@@ -119,6 +123,8 @@ export function inspectLocalProjectExport(
     plan: {
       name: wasm.title,
       filename: `${wasm.title}.lum`,
+      source: wasm.source,
+      lutName: wasm.localLut?.name ?? null,
       materialDirectories: wasm.materialDirectories,
       colorLayers: wasm.colorLayers,
       quantizeColors: wasm.quantizeColors,
@@ -178,34 +184,58 @@ export async function buildLocalLumProject(
     assets.push(original);
   }
 
-  let materialsBytes: Uint8Array;
-  let materialsFilename: string;
-  const embedded = boundProjectResources(state).materials;
-  if (embedded) {
-    materialsBytes = new Uint8Array(await embedded.arrayBuffer());
-    materialsFilename = plainFilename(embedded.name, "materials.zip");
-  } else {
+  let materialsAsset: ProjectAsset | null = null;
+  let lutAsset: ProjectAsset | null = null;
+  let materialsBytes: Uint8Array | null = null;
+  let materialsFilename = "";
+  if (plan.source === "local-lut") {
+    let lutSource: { fileName: string; bytes: ArrayBuffer };
     try {
-      const archive = await buildSelectedMaterialArchive(state);
-      materialsBytes = archive.bytes;
-      materialsFilename = archive.filename;
+      lutSource = await loadSelectedLocalLutFile(state);
     } catch (error) {
       throw new LumProjectExportError([
         issue(
-          "local_project_issue_material_archive",
+          "local_project_issue_lut",
           error instanceof Error ? error.message : String(error),
         ),
       ]);
     }
+    lutAsset = await createProjectAsset(
+      "converter.lut",
+      new Uint8Array(lutSource.bytes),
+      "application/octet-stream",
+      plainFilename(lutSource.fileName, "local-lut.npy"),
+      "resource",
+    );
+    assets.push(lutAsset);
+  } else {
+    const embedded = boundProjectResources(state).materials;
+    if (embedded) {
+      materialsBytes = new Uint8Array(await embedded.arrayBuffer());
+      materialsFilename = plainFilename(embedded.name, "materials.zip");
+    } else {
+      try {
+        const archive = await buildSelectedMaterialArchive(state);
+        materialsBytes = archive.bytes;
+        materialsFilename = archive.filename;
+      } catch (error) {
+        throw new LumProjectExportError([
+          issue(
+            "local_project_issue_material_archive",
+            error instanceof Error ? error.message : String(error),
+          ),
+        ]);
+      }
+    }
+    materialsAsset = await createProjectAsset(
+      "converter.materials",
+      materialsBytes,
+      "application/zip",
+      materialsFilename,
+      "resource",
+    );
+    assets.push(materialsAsset);
   }
-  const materials = await createProjectAsset(
-    "converter.materials",
-    materialsBytes,
-    "application/zip",
-    materialsFilename,
-    "resource",
-  );
-  assets.push(materials);
 
   const directories = plan.materialDirectories;
   const backingMaterialDirectoryName =
@@ -214,10 +244,13 @@ export async function buildLocalLumProject(
       ? state.materialBackingMaterialDirName
       : inferDefaultMaterialBackingDirName(directories);
   const colorMode =
-    localColorModeForMaterialCount(directories.length) ?? state.color_mode;
+    plan.source === "local-lut"
+      ? state.color_mode
+      : localColorModeForMaterialCount(directories.length) ?? state.color_mode;
   const exportState: ConverterState = {
     ...state,
-    source_version: "material",
+    source_version: plan.source === "local-lut" ? "legacy" : "material",
+    localLutId: "",
     color_mode: colorMode,
     modeling_mode: ModelingMode.HIGH_FIDELITY,
     color_layers: plan.colorLayers,
@@ -228,8 +261,10 @@ export async function buildLocalLumProject(
     materialMinLayerCount: plan.colorLayers,
     materialMaxLayerCount: plan.colorLayers,
     materialLayersUnlocked: false,
-    selectedMaterialDirNames: directories,
-    materialBackingMaterialDirName: backingMaterialDirectoryName,
+    selectedMaterialDirNames:
+      plan.source === "material" ? directories : [],
+    materialBackingMaterialDirName:
+      plan.source === "material" ? backingMaterialDirectoryName : null,
     quantize_colors: plan.quantizeColors,
     quantize_colors_unlocked: false,
     enable_cleanup: state.enable_cleanup !== false,
@@ -267,8 +302,8 @@ export async function buildLocalLumProject(
     original: original?.assetId ?? null,
     heightmap: null,
     editor: null,
-    lut: null,
-    materials: materials.assetId,
+    lut: lutAsset?.assetId ?? null,
+    materials: materialsAsset?.assetId ?? null,
     model: null,
     template: null,
     batch: [] as string[],
@@ -321,11 +356,13 @@ export async function buildLocalLumProject(
     name: snapshot.manifest.name,
     projectId: snapshot.manifest.projectId,
     revisionId: snapshot.manifest.revisionId,
-    materialCount: directories.length,
+    source: plan.source,
+    lutName: plan.lutName,
+    materialCount: plan.source === "material" ? directories.length : 4,
     colorLayers: plan.colorLayers,
     targetWidthMm: plan.targetWidthMm,
     targetHeightMm: plan.targetHeightMm,
-    usesEmbeddedMaterials: Boolean(embedded),
+    usesEmbeddedMaterials: Boolean(boundProjectResources(state).materials),
     hasThumbnail: snapshot.thumbnail !== null,
   };
 }

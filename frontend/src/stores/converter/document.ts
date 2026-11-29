@@ -15,6 +15,7 @@ const fields: Record<keyof ConverterDocumentState, true> = {
   modelSurfacePlacement: true,
   modelSurfaceModelRotation: true,
   source_version: true,
+  localLutId: true,
   lut_name: true,
   lut_names: true,
   selectedNativeBrandKey: true,

@@ -121,6 +121,8 @@ function fakeInput(title: string): LocalWasmInput {
   return {
     title,
     image: png(`${title}.png`),
+    source: "material",
+    localLut: null,
     materialsBytes: new Uint8Array(),
     materialsFilename: "materials.zip",
     materialTypes: ["PLA", "PLA", "PLA", "PLA"],

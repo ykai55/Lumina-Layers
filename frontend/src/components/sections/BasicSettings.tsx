@@ -13,6 +13,7 @@ import {
   RAW_EXTENSIONS_CONVERTER,
 } from "../../stores/converter";
 import { LOCAL_ONLY } from "../../wasmLocal/localMode";
+import LocalLutLibrary from "../../wasmLocal/LocalLutLibrary";
 import { localConverterStatePatch } from "../../wasmLocal/localState";
 import {
   importLocalLumProjectFile,
@@ -603,7 +604,13 @@ export default function BasicSettings() {
   useEffect(() => {
     if (!LOCAL_ONLY) return;
     const state = useConverterStore.getState();
-    if (state.source_version !== "material") {
+    if (
+      state.source_version !== "material" &&
+      !(
+        state.source_version === "legacy" &&
+        (Boolean(state.localLutId) || state.projectLutFile !== null)
+      )
+    ) {
       setSourceVersion("material");
     }
     const patch = localConverterStatePatch(state);
@@ -718,10 +725,21 @@ export default function BasicSettings() {
     [handleLocalProjectFile, setImageFile],
   );
 
-  const sourceVersionOptions = [
-    { label: t("basic_source_version_material"), value: "material" },
-    { label: t("basic_source_version_legacy"), value: "legacy" },
-  ];
+  const sourceVersionOptions = LOCAL_ONLY
+    ? [
+        {
+          label: t("local_source_material"),
+          value: "material",
+        },
+        {
+          label: t("local_source_lut"),
+          value: "legacy",
+        },
+      ]
+    : [
+        { label: t("basic_source_version_material"), value: "material" },
+        { label: t("basic_source_version_legacy"), value: "legacy" },
+      ];
 
   const clearLegacyCatalogRetry = useCallback(() => {
     if (legacyCatalogRetryTimerRef.current === null) return;
@@ -1539,7 +1557,8 @@ export default function BasicSettings() {
                     isLoading ||
                     isCropping ||
                     localProjectExporting ||
-                    selectedMaterialDirNames.length === 0
+                    (source_version === "material" &&
+                      selectedMaterialDirNames.length === 0)
                   }
                   loading={localProjectExporting}
                   data-testid="local-project-export"
@@ -1601,18 +1620,16 @@ export default function BasicSettings() {
           operationError={materialImportError}
         />
         <input ref={materialImportRef} type="file" accept=".zip" className="hidden" onChange={(event) => void handleMaterialImport(event)} />
-        {!LOCAL_ONLY && (
-          <div data-tutorial="color-source-mode" className="min-w-0">
-            <RadioGroup
-              label={t("basic_source_version_label")}
-              tooltip={t("basic_source_version_hint")}
-              wikiPath={WIKI_DOCS.sourceType}
-              value={source_version}
-              options={sourceVersionOptions}
-              onChange={(value) => setSourceVersion(value as "legacy" | "material")}
-            />
-          </div>
-        )}
+        <div data-tutorial="color-source-mode" className="min-w-0">
+          <RadioGroup
+            label={t(LOCAL_ONLY ? "local_source_version_label" : "basic_source_version_label")}
+            tooltip={LOCAL_ONLY ? undefined : t("basic_source_version_hint")}
+            wikiPath={LOCAL_ONLY ? undefined : WIKI_DOCS.sourceType}
+            value={source_version}
+            options={sourceVersionOptions}
+            onChange={(value) => setSourceVersion(value as "legacy" | "material")}
+          />
+        </div>
 
         {source_version === "material" ? (
           <div className="flex min-w-0 flex-col gap-5">
@@ -1787,6 +1804,23 @@ export default function BasicSettings() {
                 </p>
               </div>
             )}
+          </div>
+        ) : LOCAL_ONLY && source_version === "legacy" ? (
+          <div className="flex min-w-0 flex-col gap-3">
+            <p
+              className="text-xs leading-5 text-slate-600 dark:text-slate-300"
+              data-testid="local-lut-selected-summary"
+            >
+              {lut_name
+                ? t("local_lut_source_selected")
+                    .replace("{name}", lut_name)
+                    .replace("{mode}", color_mode)
+                : t("local_lut_source_none")}
+            </p>
+            <LocalLutLibrary />
+            <p className="text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+              {t("local_lut_source_note")}
+            </p>
           </div>
         ) : !LOCAL_ONLY && source_version === "legacy" && !isPredictiveLutSource(selectedLutInfo?.source_kind) ? (
           <div className="flex min-w-0 flex-col gap-5">

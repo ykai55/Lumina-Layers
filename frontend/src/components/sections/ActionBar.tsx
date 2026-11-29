@@ -104,6 +104,7 @@ export default function ActionBar() {
   const batchResult = useConverterStore((s) => s.batchResult)
   const submitBatch = useConverterStore((s) => s.submitBatch)
   const localBatchRunning = useLocalBatchStore((s) => s.running)
+  const { plan: localPlan } = useLocalWasmPlan()
 
   const fetchLayerImages = useConverterStore((s) => s.fetchLayerImages)
   const layerImagesLoading = useConverterStore((s) => s.layerImagesLoading)
@@ -230,7 +231,16 @@ export default function ActionBar() {
   if (LOCAL_ONLY) {
     const localMaterialCount = selectedMaterialDirNames.length;
     const localMaterialsReady = localSupportsMaterialCount(localMaterialCount);
+    const localLutSource = sourceVersion === "legacy";
+    const localSourceReady = localLutSource
+      ? localPlan.available
+      : canSubmit && localMaterialsReady;
     const localBatchActive = batchFiles.length > 0;
+    const localIssueKey = localLutSource
+      ? localPlan.issues[0]?.key ?? "local_wasm_issue_lut_selection"
+      : localMaterialCount > 0 && !localMaterialsReady
+        ? "local_only_need_materials"
+        : singleSubmitHintKey;
     return (
       <div className="flex flex-col gap-3">
         <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
@@ -238,11 +248,9 @@ export default function ActionBar() {
         </p>
         <LocalDevicePicker />
         <LocalLutLibrary />
-        {!canSubmit && !localBatchActive && (
+        {!localSourceReady && !localBatchActive && (
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {localMaterialCount > 0 && !localMaterialsReady
-              ? t("local_only_need_materials")
-              : singleSubmitHintKey ? t(singleSubmitHintKey) : null}
+            {localIssueKey ? t(localIssueKey) : null}
           </p>
         )}
         <div className="flex flex-wrap gap-2">
@@ -251,8 +259,7 @@ export default function ActionBar() {
             variant="primary"
             onClick={() => openLocalWasmDialog(true)}
             disabled={
-              !canSubmit ||
-              !localMaterialsReady ||
+              !localSourceReady ||
               isLoading ||
               isGenerating ||
               localBatchRunning

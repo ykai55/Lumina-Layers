@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { translations } from "../../i18n/translations";
+import { useConverterStore } from "../../stores/converter";
 import LocalLutLibrary from "../LocalLutLibrary";
 import { resetLocalLutLibraryStore, useLocalLutLibraryStore } from "../localLutLibraryStore";
 import { clearLocalLutLibrary, listLocalLuts } from "../localLutStorage";
@@ -36,6 +37,12 @@ describe("LocalLutLibrary", () => {
   beforeEach(async () => {
     resetLocalLutLibraryStore();
     await clearLocalLutLibrary();
+    useConverterStore.setState({
+      source_version: "material",
+      localLutId: "",
+      lut_name: "",
+      lut_names: [],
+    });
   });
 
   it("imports an NPY LUT, shows metadata, persists across remount and deletes it", async () => {
@@ -110,5 +117,30 @@ describe("LocalLutLibrary", () => {
     expect(screen.getByText(zh("local_lut_intro"))).toBeInTheDocument();
     expect(screen.getByText(zh("local_lut_accepts"))).toBeInTheDocument();
     expect(screen.getByText(zh("local_lut_storage_note"))).toBeInTheDocument();
+  });
+
+  it("selects an imported LUT into converter state as a legacy source", async () => {
+    const input = fixture(
+      "../../../../tests/fixtures/frozen_assets/luts/4c/Aliz&PLA&4色CMYW&20260223.npy",
+    );
+    render(<LocalLutLibrary />);
+    await waitFor(() => expect(useLocalLutLibraryStore.getState().loaded).toBe(true));
+    await openLibrary();
+    await upload(fileFrom(input));
+    await screen.findByTestId("local-lut-item");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: zh("local_lut_use") }),
+    );
+
+    const state = useConverterStore.getState();
+    expect(state.source_version).toBe("legacy");
+    expect(state.localLutId).toBe(
+      useLocalLutLibraryStore.getState().items[0]?.id,
+    );
+    expect(state.lut_name).toBe("Aliz&PLA&4色CMYW&20260223");
+    expect(state.color_mode).toBe("4-Color (CMYW)");
+    expect(screen.getByRole("button", { name: zh("local_lut_selected") }))
+      .toBeInTheDocument();
   });
 });
