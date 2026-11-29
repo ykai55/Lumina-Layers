@@ -636,35 +636,11 @@ change:
    could have prebuilt 6/8 catalogs for common PLA sets. This trades disk for
    runtime and avoids Pyodide catalog build. It does not solve arbitrary
    imported materials.
-4. **Persist catalogs in OPFS/IndexedDB.** The current cache is in-memory /
-   Pyodide FS per worker lifetime. Persisting descriptor-hash-keyed arrays
-   would make repeated 6/8 runs fast without changing correctness. This is a
-   performance/caching feature, not a candidate-universe change.
-
 Do not mix sampling with exactness claims. If sampling is adopted, document
 that 6x9+ uses a bounded candidate set, and keep the exact path for 6x7 /
 8x6.
 
-## 7. Phase 4: catalog optimization (after correctness)
-
-Ordered by value/risk:
-
-1. Cache project catalogs across worker restarts (OPFS/IndexedDB) keyed by
-   the existing `catalog_key` descriptor hash.
-2. Reduce catalog build working memory for large candidate counts:
-   - avoid the full 16.7M `seen` / `reaches_maximum` bool arrays for small
-     candidate counts; size them to the actual packed range or use a hash set;
-   - chunk `_predict_linear` and `np.unique` more aggressively;
-   - release intermediate arrays before allocating the next layer.
-3. Exact budget extension to 2,097,152 (6x8 / 8x7), if the exact build
-   completes.
-4. Sampling/pruning for 6x9+ / 8x8+.
-5. Precompute/ship catalogs for common offline 6/8 material sets.
-6. Do not change the recipe order, backing padding, or `dynamic_order` mapping;
-   those are correctness contracts covered by
-   `integration-app/validation/verify_recipe_mapping.py`.
-
-## 8. Printer / profile constraints
+## 7. Printer / profile constraints
 
 - Local path is BambuStudio only. OrcaSlicer is not local.
 - Nozzle size is 0.4 mm in the current validated path; 0.2/0.6 are not part of
@@ -695,7 +671,7 @@ Ordered by value/risk:
   `printer_id="bambu-a1-mini"` and `slicer="BambuStudio"` for tower
   placement. Do not copy that hardcode into the local path.
 
-## 9. Recommended first implementation task
+## 8. Recommended first implementation task
 
 **Task: "Local 6-color, 5-layer vertical slice with correct production
 mapping."**
@@ -732,7 +708,7 @@ yet fixed); do not ship the second without the first. If the subagent must
 choose one, choose the mapping fix plus the app gate together, because a
 6-color 3MF with a wrong assembly id is worse than a disabled button.
 
-## 10. Open decisions for the user
+## 9. Open decisions for the user
 
 1. **Exactness policy for larger layer counts.** Keep exact-only and cap at
    6x7 / 8x6, or allow a bounded exact 2M budget, or adopt sampling? The
@@ -747,7 +723,7 @@ choose one, choose the mapping fix plus the app gate together, because a
    fails, or keep the current warning + core 3MF? The 6/8 path should fail
    closed regardless.
 
-## 11. Current line anchors (commit 23226ef)
+## 10. Current line anchors (commit 23226ef)
 
 Use these only as a starting point; re-check after concurrent edits.
 
@@ -766,7 +742,7 @@ Use these only as a starting point; re-check after concurrent edits.
 | `lumina-wasm-kernel/neroued-wasm/native/n3mf_wasm.cpp` | 269-283 assembly id |
 | `lumina-wasm-kernel/neroued-wasm/upstream/src/opc.cpp` | 148-153 assembly id |
 
-## 12. File reference index
+## 11. File reference index
 
 Frontend:
 

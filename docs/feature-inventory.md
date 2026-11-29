@@ -323,7 +323,8 @@ optional enhancements, not prerequisites.
      and re-measuring catalog build time and memory.
    - Validate FatCat metadata, external filaments, assembly parts and
      BambuStudio parsing.
-   - Treat catalog size and build time as optimization work after correctness.
+   - Treat catalog size as a correctness envelope; never substitute sampling
+     for exactness without documenting it as a different candidate universe.
 7. **Project import/export and embedded materials**
    - `.lum` import is local for the converter subset: the page parses the
      project ZIP, loads the primary image and embedded `materials.zip`, maps
