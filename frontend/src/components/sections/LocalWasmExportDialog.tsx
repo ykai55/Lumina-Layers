@@ -4,7 +4,6 @@ import { useI18n } from "../../i18n/context";
 import { useConverterStore } from "../../stores/converter";
 import { useSettingsStore } from "../../stores/settingsStore";
 import Button from "../ui/Button";
-import Checkbox from "../ui/Checkbox";
 import CloseButton from "../ui/CloseButton";
 import {
   buildLocalWasmInput,
@@ -50,14 +49,10 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
   const [error, setError] = useState<string | null>(null);
   const { plan, planKey, result } = useLocalWasmPlan();
   const setLastResult = useLocalWasmUi((state) => state.setLastResult);
-  const highFidelity = useLocalWasmUi((state) => state.highFidelity);
-  const setHighFidelity = useLocalWasmUi((state) => state.setHighFidelity);
   const [runtimeReady, setRuntimeReady] = useState<boolean | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   const autoStarted = useRef(false);
-
-  const pixelScaleMm = highFidelity ? 0.2 : 0.4;
 
   useEffect(() => {
     mounted.current = true;
@@ -117,10 +112,6 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
     };
   }, [open, busy, onClose]);
 
-  const updateHighFidelity = useCallback((value: boolean) => {
-    setHighFidelity(value);
-  }, [setHighFidelity]);
-
   const start = useCallback(async () => {
     if (busy || !plan.available || runtimeReady !== true) return;
     setBusy(true);
@@ -130,7 +121,7 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
     try {
       const state = useConverterStore.getState();
       const currentSettings = useSettingsStore.getState();
-      const { input } = await buildLocalWasmInput(state, currentSettings, pixelScaleMm);
+      const { input } = await buildLocalWasmInput(state, currentSettings);
       if (!mounted.current) return;
       setProgress((items) => [
         ...items,
@@ -157,7 +148,7 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
     } finally {
       if (mounted.current) setBusy(false);
     }
-  }, [busy, plan.available, planKey, pixelScaleMm, runtimeReady, setLastResult, t]);
+  }, [busy, plan.available, planKey, runtimeReady, setLastResult, t]);
 
   useEffect(() => {
     if (!open) {
@@ -259,19 +250,6 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
               {bambuBuildPlateLabel(plan.buildPlateId, lang)} · BambuStudio 02.09.01.70
             </dd>
           </dl>
-
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <Checkbox
-              label={t("local_wasm_high_fidelity")}
-              checked={highFidelity}
-              onChange={updateHighFidelity}
-              disabled={busy}
-              tooltip={t("local_wasm_high_fidelity_hint")}
-            />
-            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-              {t("local_wasm_high_fidelity_note")}
-            </span>
-          </div>
 
           {(plan.issues.length > 0 || runtimeReady === false) && (
             <div className="mt-3 rounded-xl border border-amber-300/70 bg-amber-50/80 p-3 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-200">

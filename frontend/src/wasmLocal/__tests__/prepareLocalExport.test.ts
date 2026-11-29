@@ -132,12 +132,13 @@ function localLutState(
 }
 
 describe("inspectLocalWasm", () => {
-  it("accepts the validated 4-colour 120x150 project and derives Bambu ids", () => {
+  it("accepts the validated 4-colour 480x600 project and derives Bambu ids", () => {
     const plan = inspectLocalWasm(state(), settings());
     expect(plan.available).toBe(true);
     expect(plan.issues).toEqual([]);
-    expect(plan.meshWidth).toBe(120);
-    expect(plan.meshHeight).toBe(150);
+    expect(plan.meshWidth).toBe(480);
+    expect(plan.meshHeight).toBe(600);
+    expect(plan.pixelScaleMm).toBeCloseTo(0.1);
     expect(plan.materialCount).toBe(4);
     expect(plan.colorMode).toBe(ColorMode.FOUR_COLOR_RYBW);
     expect(plan.maxColorLayers).toBe(10);
@@ -443,12 +444,12 @@ describe("inspectLocalWasm", () => {
     expect(plan.backingMm).toBeCloseTo(2);
   });
 
-  it("supports a 0.2 mm/px high-fidelity mesh", () => {
-    const plan = inspectLocalWasm(state(), settings(), 0.2);
+  it("uses the backend high-fidelity 10 px/mm grid", () => {
+    const plan = inspectLocalWasm(state(), settings());
     expect(plan.available).toBe(true);
-    expect(plan.meshWidth).toBe(240);
-    expect(plan.meshHeight).toBe(300);
-    expect(plan.pixelScaleMm).toBeCloseTo(0.2);
+    expect(plan.meshWidth).toBe(480);
+    expect(plan.meshHeight).toBe(600);
+    expect(plan.pixelScaleMm).toBeCloseTo(0.1);
   });
 
   it("rejects out-of-range or dynamic layers, local edits and non-Bambu printers", () => {

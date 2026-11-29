@@ -7027,18 +7027,6 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "再生成一次",
     en: "Generate again",
   },
-  local_wasm_high_fidelity: {
-    zh: "高保真像素（0.2 mm/px）",
-    en: "High-fidelity pixels (0.2 mm/px)",
-  },
-  local_wasm_high_fidelity_hint: {
-    zh: "同一成品尺寸使用约 4 倍像素和三角形；生成更慢、3MF 更大。",
-    en: "Uses about 4× the pixels and triangles for the same physical size; generation is slower and the 3MF is larger.",
-  },
-  local_wasm_high_fidelity_note: {
-    zh: "标准为 0.4 mm/px；高保真适合细节较多的图。",
-    en: "Standard is 0.4 mm/px; high fidelity suits detailed artwork.",
-  },
   local_wasm_result_production: {
     zh: "Production 3MF 已生成",
     en: "Production 3MF generated",

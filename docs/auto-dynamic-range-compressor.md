@@ -190,10 +190,11 @@ catalog = selectCatalog()（本次任务的耗材 + 层数精确目录）
   └─ 本地 LUT：lut_rgb → dynamic_range_target(lut_rgb=...)（float RGB→Lab）
   │
   ▼
-Pyodide 阶段：imdecode → apply_dynamic_range() → dynamic_range_compressor.py
+Pyodide 阶段：PIL 解码 → NEAREST 缩放至 10 px/mm 目标网格
+  │            → apply_dynamic_range() → dynamic_range_compressor.py
   │            compute_target_l_range() + apply_auto_dynamic_range()
   ▼
-预览缩放 / K-Means 调色板 / 120×150 网格标签 / 配方检索全部使用压缩后的源图
+共享 raster_quantize / 目标网格标签 / 配方检索全部使用压缩后的源图
 ```
 
 **目标范围来源**：后端耗材档案分支使用持久化求解缓存的 `lab_centers`（exact 模式下即各配方实际打印出的 Lab）。本地没有该缓存，改用本次任务项目目录的 `catalog.arrays.lab`——WASM 搜索用的候选行就是所选耗材与固定层数能实际打印出的 Lab 集合，因此同样是“可达范围”，并且针对当前任务而不是历史缓存。两者都不是像素级同一数据：本地目录受 `minCap/maxCap`（本地固定为所选层数）、去重和 1,048,576 候选预算约束。
@@ -215,7 +216,7 @@ Pyodide 阶段：imdecode → apply_dynamic_range() → dynamic_range_compressor
 的真实 L\* 范围确实更窄时会正常压缩。耗材档案/目录路径原本就使用真实
 L\*，行为不变。
 
-**作用范围**：本地页面固定使用高保真模式，压缩在解码后、任何缩放之前对整幅图执行一次，等价于后端高保真分支的处理位置；透明像素与其 RGB 一起参与（后端该分支同样只看 RGB）。压缩结果同时进入预览 RGB、K-Means 调色板、120×150 网格标签与配方检索，因此预览和 3MF 配色一致。
+**作用范围**：本地页面固定使用高保真模式，解码后先以 NEAREST 缩放到后端同款 10 px/mm 目标网格，再对整幅图执行一次压缩；透明像素与其 RGB 一起参与（后端该分支同样只看 RGB）。压缩结果同时进入共享量化器、目标网格标签与配方检索；300×375 预览目标网格标签的显示用降采样，因此预览和 3MF 配色一致。
 
 ## 4. 算法细节
 

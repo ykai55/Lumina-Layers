@@ -19,7 +19,7 @@
  * Module worker so it can import the dependency-free ES modules copied from
  * mesh-prototype.  The pipeline worker resolves the project catalog into 48
  * cap-5 recipes already in the page's material order (top-to-bottom), so this
- * worker only expands the 120x150 palette labels into the 5 color layers plus
+ * worker only expands the target-resolution palette labels into the 5 color layers plus
  * the backing layer and writes the 3MF.
  */
 import { meshLayers, validateMesh } from "./mesher.mjs";

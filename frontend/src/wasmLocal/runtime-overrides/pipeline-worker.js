@@ -21,9 +21,8 @@
  * Classic worker: Pyodide + NumPy + OpenCV + Pillow + SciPy, the project's dynamic
  * candidate catalog (built on demand with catalog_builder.py), the Rust WASM
  * CIEDE2000 search, and both label sets needed by the page:
- *   - 300x375 preview labels (interactive preview, RGB nearest centre)
- *   - 120x150 pixel-mode labels for the mesh (Pillow LANCZOS + Lab nearest
- *     reference target, matching mesh-prototype's real fixture).
+ *   - target-resolution labels for the mesh, on the shared 10 px/mm grid
+ *   - a display-only downsample of those labels for the interactive preview
  *
  * Catalog sources:
  *   project - build from the actual .lum materials.zip, lab_mode=opencv,
@@ -59,13 +58,6 @@ const DEFAULTS = {
   colorLayers: 5,
   previewMaxWidth: 300,
   previewMaxHeight: 375,
-  meshWidth: 120,
-  meshHeight: 150,
-  seed: 20261127,
-  sampleSize: 200000,
-  kmeansAttempts: 3,
-  kmeansIter: 30,
-  kmeansEps: 0.5,
   labelChunk: 16384,
 };
 
@@ -126,13 +118,7 @@ function normalizeConfig(raw) {
     autoDynamicRange: input.autoDynamicRange === true || settings.autoDynamicRange === true,
     previewMaxWidth: Math.max(32, intOr(input.previewMaxWidth, DEFAULTS.previewMaxWidth)),
     previewMaxHeight: Math.max(32, intOr(input.previewMaxHeight, DEFAULTS.previewMaxHeight)),
-    meshWidth: Math.max(1, intOr(input.meshWidth, DEFAULTS.meshWidth)),
-    meshHeight: Math.max(1, intOr(input.meshHeight, DEFAULTS.meshHeight)),
-    seed: intOr(input.seed, DEFAULTS.seed),
-    sampleSize: Math.max(1, intOr(input.sampleSize, DEFAULTS.sampleSize)),
-    kmeansAttempts: Math.max(1, intOr(input.kmeansAttempts, DEFAULTS.kmeansAttempts)),
-    kmeansIter: Math.max(1, intOr(input.kmeansIter, DEFAULTS.kmeansIter)),
-    kmeansEps: Number.isFinite(Number(input.kmeansEps)) ? Number(input.kmeansEps) : DEFAULTS.kmeansEps,
+    targetWidthMm: Math.max(1, Number(input.targetWidthMm) || 1),
     labelChunk: Math.max(1024, intOr(input.labelChunk, DEFAULTS.labelChunk)),
     imageKey: input.imageKey || "fallback:lynx.png",
     imageBytes: input.imageBytes || null,
@@ -213,11 +199,18 @@ const PYTHON_MODULES = [
   ["python/core/recipe_order.py", "/tmp/python/core/recipe_order.py"],
   ["python/core/pipeline/__init__.py", "/tmp/python/core/pipeline/__init__.py"],
   ["python/core/pipeline/processing_ops/__init__.py", "/tmp/python/core/pipeline/processing_ops/__init__.py"],
+  ["python/core/pipeline/processing_ops/bilateral_filter.py", "/tmp/python/core/pipeline/processing_ops/bilateral_filter.py"],
+  ["python/core/pipeline/processing_ops/color_histogram.py", "/tmp/python/core/pipeline/processing_ops/color_histogram.py"],
   ["python/core/pipeline/processing_ops/dynamic_range_compressor.py", "/tmp/python/core/pipeline/processing_ops/dynamic_range_compressor.py"],
+  ["python/core/pipeline/processing_ops/kmeans_quantizer.py", "/tmp/python/core/pipeline/processing_ops/kmeans_quantizer.py"],
   ["python/core/pipeline/processing_ops/lut_color_matcher.py", "/tmp/python/core/pipeline/processing_ops/lut_color_matcher.py"],
+  ["python/core/pipeline/processing_ops/median_filter.py", "/tmp/python/core/pipeline/processing_ops/median_filter.py"],
+  ["python/core/pipeline/processing_ops/raster_quantize.py", "/tmp/python/core/pipeline/processing_ops/raster_quantize.py"],
+  ["python/core/pipeline/processing_ops/raster_scale.py", "/tmp/python/core/pipeline/processing_ops/raster_scale.py"],
   ["python/utils/lut_manager.py", "/tmp/python/utils/lut_manager.py"],
   ["python/local_algorithms.py", "/tmp/python/local_algorithms.py"],
   ["python/local_lut_bridge.py", "/tmp/python/local_lut_bridge.py"],
+  ["python/local_pipeline.py", "/tmp/python/local_pipeline.py"],
 ];
 
 const PYTHON_ASSETS = [
@@ -726,7 +719,7 @@ function configureCatalog(catalog) {
   return state.catalogBuffers;
 }
 
-function buildMeshRecipes(catalog, bestIndices, config) {
+function buildMeshRecipes(catalog, bestIndices, config, targetCount) {
   if (catalog.source !== "project") return null;
   const colorLayers = config.colorLayers;
   const capOffset = colorLayers - config.minCap;
@@ -737,8 +730,8 @@ function buildMeshRecipes(catalog, bestIndices, config) {
   if (!Array.isArray(dynamicOrder) || dynamicOrder.length === 0) {
     throw new Error("project catalog dynamic order is missing");
   }
-  const output = new Int32Array(config.quantizeColors * colorLayers);
-  for (let target = 0; target < config.quantizeColors; target++) {
+  const output = new Int32Array(targetCount * colorLayers);
+  for (let target = 0; target < targetCount; target++) {
     const candidate = bestIndices[target * config.capCount + capOffset];
     if (!Number.isInteger(candidate) || candidate < 0 || candidate >= catalog.rows) {
       throw new Error(`target ${target} has invalid candidate ${candidate}`);
@@ -756,8 +749,8 @@ function buildMeshRecipes(catalog, bestIndices, config) {
   return output;
 }
 
-function configureSearch(config) {
-  const key = `${config.quantizeColors}:${config.minCap}:${config.maxCap}`;
+function configureSearch(config, targetCount) {
+  const key = `${targetCount}:${config.minCap}:${config.maxCap}`;
   if (state.search && state.search.key === key) return state.search;
 
   const { exports } = state.wasm;
@@ -770,7 +763,6 @@ function configureSearch(config) {
     dealloc_bytes(old.ptr.fixed, old.sizes.fixed);
   }
 
-  const targetCount = config.quantizeColors;
   const capCount = config.capCount;
   const sizes = {
     target: targetCount * 3 * 8,
@@ -798,11 +790,11 @@ function configureSearch(config) {
   return state.search;
 }
 
-function searchWithWasm(targetLab, config, catalog) {
+function searchWithWasm(targetLab, config, catalog, targetCount) {
   const { exports } = state.wasm;
   const { memory, search } = exports;
   const buffers = configureCatalog(catalog);
-  const s = configureSearch(config);
+  const s = configureSearch(config, targetCount);
   if (targetLab.length !== s.targetCount * 3) {
     throw new Error(`target lab length ${targetLab.length}, expected ${s.targetCount * 3}`);
   }
@@ -960,13 +952,21 @@ function resourceSummary() {
 }
 
 const PYTHON_PIPELINE = `
-import cv2, numpy as np, json, time, io
+import cv2, numpy as np, json, time
 from PIL import Image
-from local_algorithms import apply_dynamic_range, dynamic_range_target
+from core.pipeline.processing_ops.raster_scale import HIGH_FIDELITY_PIXEL_SCALE_MM
 from local_lut_bridge import match_centers
+from local_pipeline import (
+    downsample_grid,
+    load_high_fidelity_raster,
+    run_browser_high_fidelity_raster,
+)
 
 cfg = json.loads(PIPELINE_CONFIG)
 raw = open("/tmp/bridge_input.png", "rb").read()
+quantize_colors = int(cfg["quantize_colors"])
+preview_w = int(cfg["preview_max_width"])
+preview_h = int(cfg["preview_max_height"])
 
 lut_rgb = None
 lut_stacks = None
@@ -977,196 +977,145 @@ if cfg.get("catalog_source") == "lut":
     if lut_rgb.shape[0] != lut_stacks.shape[0]:
         raise ValueError("LUT RGB and recipe rows disagree")
 
+catalog_lab = None
+if cfg.get("dynamic_range_target_lab"):
+    catalog_lab = np.fromfile(
+        cfg["dynamic_range_target_lab"],
+        dtype=np.float64,
+    ).reshape(-1, 3)
 
-t = time.perf_counter()
-bgr = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
-if bgr is None:
-    raise ValueError("cv2.imdecode returned None")
-decode_ms = (time.perf_counter() - t) * 1000.0
-
-# ---- Auto dynamic range: compress L* into the catalog's achievable range ----
-# Runs before the preview resize, K-Means and the mesh resize so every later
-# stage (palette, preview labels, mesh labels, recipe search) sees the same
-# compressed source. The algorithm is the backend's
-# dynamic_range_compressor.py; targets use true L* 0-100 from the catalog Lab
-# rows or the LUT's float-RGB conversion (never OpenCV's 0-255 lut_lab).
-t = time.perf_counter()
-dynamic_range = {
-    "enabled": bool(cfg["auto_dynamic_range"]),
-    "applied": False,
-    "reason": None,
-    "src_l_range": None,
-    "tgt_l_range": None,
-}
-if dynamic_range["enabled"]:
-    catalog_lab = None
-    if lut_rgb is None:
-        target_lab_path = cfg.get("dynamic_range_target_lab")
-        if target_lab_path:
-            catalog_lab = np.fromfile(target_lab_path, dtype=np.float64)
-    target = dynamic_range_target(lut_rgb=lut_rgb, catalog_lab=catalog_lab)
-    rgb_source = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    rgb_compressed, info = apply_dynamic_range(rgb_source, target)
-    dynamic_range.update(info)
-    if info.get("applied"):
-        bgr = cv2.cvtColor(rgb_compressed, cv2.COLOR_RGB2BGR)
-    del rgb_source, rgb_compressed
-dynamic_range_ms = (time.perf_counter() - t) * 1000.0
-
-t = time.perf_counter()
-h0, w0 = bgr.shape[:2]
-scale = min(
-    float(cfg["preview_max_width"]) / float(w0),
-    float(cfg["preview_max_height"]) / float(h0),
-)
-tw = max(1, int(round(w0 * scale)))
-th = max(1, int(round(h0 * scale)))
-small = cv2.resize(bgr, (tw, th), interpolation=cv2.INTER_AREA)
-rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
-resize_ms = (time.perf_counter() - t) * 1000.0
-
-n_colors = int(cfg["quantize_colors"])
-sample_ms = 0.0
-kmeans_ms = 0.0
-compactness = None
-sampled_pixels = 0
-rng_seeded = False
 palette_source = cfg["palette_source"]
-
-t = time.perf_counter()
-if palette_source == "reference":
-    centers_u8 = np.asarray(json.loads(PIPELINE_REFERENCE_SRGB), dtype=np.uint8).reshape(-1, 3)
-    centers_lab = np.asarray(json.loads(PIPELINE_REFERENCE_LAB), dtype=np.float64).reshape(-1, 3)
-    if centers_u8.shape[0] != n_colors:
-        raise ValueError("reference palette size does not match quantize_colors")
-else:
-    full_rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    pixels = np.ascontiguousarray(full_rgb.reshape(-1, 3))
-    t_sample = time.perf_counter()
-    rng = np.random.default_rng(int(cfg["seed"]))
-    size = min(int(cfg["sample_size"]), len(pixels))
-    sample = pixels[rng.choice(len(pixels), size=size, replace=False)]
-    sample_ms = (time.perf_counter() - t_sample) * 1000.0
-    sampled_pixels = int(len(sample))
-
-    t_kmeans = time.perf_counter()
-    cv2.setRNGSeed(int(cfg["seed"]))
-    rng_seeded = True
-    effective_k = max(1, min(n_colors, len(sample)))
-    criteria = (
-        cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER,
-        int(cfg["kmeans_iter"]),
-        float(cfg["kmeans_eps"]),
-    )
-    compactness, _labels, centers = cv2.kmeans(
-        sample.astype(np.float32),
-        effective_k,
-        None,
-        criteria,
-        int(cfg["kmeans_attempts"]),
-        cv2.KMEANS_PP_CENTERS,
-    )
-    kmeans_ms = (time.perf_counter() - t_kmeans) * 1000.0
-    centers_u8 = np.clip(np.rint(centers), 0, 255).astype(np.uint8)
-    luma = centers_u8.astype(np.float64) @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float64)
-    centers_u8 = np.ascontiguousarray(centers_u8[np.argsort(luma)])
-
-t_lab = time.perf_counter()
-if palette_source != "reference":
-    f32 = centers_u8.astype(np.float32) / 255.0
-    centers_lab = cv2.cvtColor(f32.reshape(-1, 1, 3), cv2.COLOR_RGB2LAB).reshape(-1, 3).astype(np.float64)
-lab_ms = (time.perf_counter() - t_lab) * 1000.0
-
 lut_indices = None
 lut_recipes = None
-if cfg.get("catalog_source") == "lut":
-    lut_indices = match_centers(cfg["lut_handle"], centers_u8)
-    lut_recipes = lut_stacks[lut_indices].tolist()
-
-t = time.perf_counter()
-# Upstream unconstrained quantize_colors maps pixels to centres in RGB,
-# not Lab.  Match that here for the interactive 300x375 preview.
-pixels_preview = rgb.reshape(-1, 3).astype(np.float32)
-centers_f32 = centers_u8.astype(np.float32)
-labels = np.empty(pixels_preview.shape[0], dtype=np.uint8)
-chunk = int(cfg["label_chunk"])
-for start in range(0, pixels_preview.shape[0], chunk):
-    block = pixels_preview[start:start + chunk]
-    d = np.sum((block[:, None, :] - centers_f32[None, :, :]) ** 2, axis=2)
-    labels[start:start + chunk] = np.argmin(d, axis=1).astype(np.uint8)
-labels_ms = (time.perf_counter() - t) * 1000.0
-counts = np.bincount(labels, minlength=centers_u8.shape[0]).astype(np.int64)
-
-# Pixel-mode mesh labels: 120x150, Pillow LANCZOS (the same resize as the
-# mesh-prototype real fixture), then Lab nearest palette entry.
-t = time.perf_counter()
-mesh_w = int(cfg["mesh_width"])
-mesh_h = int(cfg["mesh_height"])
-# A compressed source must feed this resize too, otherwise the mesh labels
-# would keep the original L* distribution while the preview and palette use
-# the compressed one.
-if dynamic_range["applied"]:
-    pil_image = Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+if palette_source == "reference":
+    prepared = load_high_fidelity_raster(
+        raw,
+        target_width_mm=float(cfg["target_width_mm"]),
+        auto_dynamic_range=bool(cfg["auto_dynamic_range"]),
+        lut_rgb=lut_rgb,
+        catalog_lab=catalog_lab,
+    )
+    rgb = prepared["rgb"]
+    th, tw = rgb.shape[:2]
+    centers_u8 = np.asarray(
+        json.loads(PIPELINE_REFERENCE_SRGB),
+        dtype=np.uint8,
+    ).reshape(-1, 3)
+    centers_lab = np.asarray(
+        json.loads(PIPELINE_REFERENCE_LAB),
+        dtype=np.float64,
+    ).reshape(-1, 3)
+    if centers_u8.shape[0] != quantize_colors:
+        raise ValueError("reference palette size does not match quantize_colors")
+    chunk = int(cfg["label_chunk"])
+    pixels_rgb = rgb.reshape(-1, 3).astype(np.float32)
+    centers_f32 = centers_u8.astype(np.float32)
+    labels = np.empty(pixels_rgb.shape[0], dtype=np.uint8)
+    for start in range(0, pixels_rgb.shape[0], chunk):
+        block = pixels_rgb[start:start + chunk]
+        distance = np.sum(
+            (block[:, None, :] - centers_f32[None, :, :]) ** 2,
+            axis=2,
+        )
+        labels[start:start + chunk] = np.argmin(distance, axis=1).astype(np.uint8)
+    mesh_lab = cv2.cvtColor(
+        rgb.astype(np.float32) / 255.0,
+        cv2.COLOR_RGB2LAB,
+    ).reshape(-1, 3).astype(np.float64)
+    mesh_labels = np.empty(mesh_lab.shape[0], dtype=np.uint8)
+    for start in range(0, mesh_lab.shape[0], chunk):
+        block = mesh_lab[start:start + chunk]
+        distance = np.sum(
+            (block[:, None, :] - centers_lab[None, :, :]) ** 2,
+            axis=2,
+        )
+        mesh_labels[start:start + chunk] = np.argmin(distance, axis=1).astype(np.uint8)
+    labels = labels.reshape(th, tw)
+    mesh_labels = mesh_labels.reshape(th, tw)
+    preview_labels = downsample_grid(labels, preview_w, preview_h)
+    preview_rgb = downsample_grid(rgb, preview_w, preview_h)
+    preview_counts = np.bincount(
+        preview_labels.reshape(-1),
+        minlength=centers_u8.shape[0],
+    ).astype(np.int64)
+    mesh_counts = np.bincount(
+        mesh_labels.reshape(-1),
+        minlength=centers_u8.shape[0],
+    ).astype(np.int64)
+    palette = centers_u8
+    dynamic_range = prepared["dynamic_range"]
+    timings = dict(prepared["timings"])
+    source_size = prepared["source_size"]
 else:
-    pil_image = Image.open(io.BytesIO(raw)).convert("RGB")
-mesh_image = pil_image.resize((mesh_w, mesh_h), Image.Resampling.LANCZOS)
-mesh_rgb = np.asarray(mesh_image, dtype=np.uint8)
-mesh_resize_ms = (time.perf_counter() - t) * 1000.0
+    analyzed = run_browser_high_fidelity_raster(
+        raw,
+        target_width_mm=float(cfg["target_width_mm"]),
+        quantize_colors=quantize_colors,
+        auto_dynamic_range=bool(cfg["auto_dynamic_range"]),
+        lut_rgb=lut_rgb,
+        catalog_lab=catalog_lab,
+        preview_max_width=preview_w,
+        preview_max_height=preview_h,
+    )
+    rgb = analyzed["rgb"]
+    th, tw = rgb.shape[:2]
+    palette = analyzed["palette"]
+    if palette.shape[0] == 0:
+        raise ValueError("The image has no printable pixels after transparency masking")
+    if palette.shape[0] > quantize_colors:
+        raise ValueError("The visible palette exceeds the requested quantize budget")
+    preview_labels = analyzed["preview_labels"]
+    mesh_labels = analyzed["labels"]
+    preview_rgb = analyzed["preview_rgb"]
+    preview_counts = np.bincount(
+        preview_labels.reshape(-1),
+        minlength=palette.shape[0],
+    ).astype(np.int64)
+    mesh_counts = np.bincount(
+        mesh_labels.reshape(-1),
+        minlength=palette.shape[0],
+    ).astype(np.int64)
+    centers_lab = cv2.cvtColor(
+        (palette.astype(np.float32) / 255.0).reshape(-1, 1, 3),
+        cv2.COLOR_RGB2LAB,
+    ).reshape(-1, 3).astype(np.float64)
+    dynamic_range = analyzed["dynamic_range"]
+    timings = dict(analyzed["timings"])
+    source_size = analyzed["source_size"]
+    if cfg.get("catalog_source") == "lut":
+        lut_indices = match_centers(cfg["lut_handle"], palette)
+        lut_recipes = lut_stacks[lut_indices].tolist()
 
-t = time.perf_counter()
-mesh_lab = cv2.cvtColor(
-    mesh_rgb.astype(np.float32) / 255.0,
-    cv2.COLOR_RGB2LAB,
-).reshape(-1, 3).astype(np.float64)
-mesh_lab_ms = (time.perf_counter() - t) * 1000.0
-
-t = time.perf_counter()
-mesh_labels = np.empty(mesh_lab.shape[0], dtype=np.uint8)
-for start in range(0, mesh_lab.shape[0], chunk):
-    block = mesh_lab[start:start + chunk]
-    d = np.sum((block[:, None, :] - centers_lab[None, :, :]) ** 2, axis=2)
-    mesh_labels[start:start + chunk] = np.argmin(d, axis=1).astype(np.uint8)
-mesh_labels_ms = (time.perf_counter() - t) * 1000.0
-mesh_counts = np.bincount(mesh_labels, minlength=centers_u8.shape[0]).astype(np.int64)
-
-with open("/tmp/bridge_resized.rgb", "wb") as f:
-    f.write(np.ascontiguousarray(rgb).tobytes())
-with open("/tmp/bridge_labels.u8", "wb") as f:
-    f.write(labels.tobytes())
-with open("/tmp/bridge_mesh_labels.u8", "wb") as f:
-    f.write(mesh_labels.tobytes())
-with open("/tmp/bridge_mesh_preview.rgb", "wb") as f:
-    f.write(np.ascontiguousarray(mesh_rgb).tobytes())
+with open("/tmp/bridge_preview.rgb", "wb") as handle:
+    handle.write(np.ascontiguousarray(preview_rgb, dtype=np.uint8).tobytes())
+with open("/tmp/bridge_mesh_preview.rgb", "wb") as handle:
+    handle.write(np.ascontiguousarray(rgb, dtype=np.uint8).tobytes())
+with open("/tmp/bridge_preview_labels.u8", "wb") as handle:
+    handle.write(np.ascontiguousarray(preview_labels, dtype=np.uint8).tobytes())
+with open("/tmp/bridge_mesh_labels.u8", "wb") as handle:
+    handle.write(np.ascontiguousarray(mesh_labels, dtype=np.uint8).tobytes())
 
 json.dumps({
-    "shape": [int(th), int(tw)],
-    "full_shape": [int(h0), int(w0)],
-    "mesh_shape": [mesh_h, mesh_w],
-    "decode_ms": round(decode_ms, 2),
+    "preview_shape": [int(preview_labels.shape[0]), int(preview_labels.shape[1])],
+    "mesh_shape": [int(th), int(tw)],
+    "full_shape": [int(source_size[0]), int(source_size[1])],
+    "target_size_mm": [
+        round(float(tw) * HIGH_FIDELITY_PIXEL_SCALE_MM, 6),
+        round(float(th) * HIGH_FIDELITY_PIXEL_SCALE_MM, 6),
+    ],
+    "pixel_scale_mm": HIGH_FIDELITY_PIXEL_SCALE_MM,
     "dynamic_range": dynamic_range,
-    "dynamic_range_ms": round(dynamic_range_ms, 2),
-    "resize_ms": round(resize_ms, 2),
-    "sample_ms": round(sample_ms, 2),
-    "kmeans_ms": round(kmeans_ms, 2),
-    "lab_ms": round(lab_ms, 2),
-    "labels_ms": round(labels_ms, 2),
-    "mesh_resize_ms": round(mesh_resize_ms, 2),
-    "mesh_lab_ms": round(mesh_lab_ms, 2),
-    "mesh_labels_ms": round(mesh_labels_ms, 2),
-    "compactness": None if compactness is None else float(compactness),
-    "centers_srgb": centers_u8.tolist(),
+    "timings": timings,
+    "centers_srgb": palette.tolist(),
     "centers_lab": centers_lab.tolist(),
     "lut_indices": None if lut_indices is None else lut_indices.tolist(),
     "lut_recipes": lut_recipes,
-    "cluster_counts": counts.tolist(),
+    "preview_cluster_counts": preview_counts.tolist(),
     "mesh_cluster_counts": mesh_counts.tolist(),
-    "unique_centers": int(np.unique(centers_u8, axis=0).shape[0]),
-    "sampled_pixels": sampled_pixels,
     "palette_source": palette_source,
     "cv2_version": cv2.__version__,
     "numpy_version": np.__version__,
     "pillow_version": Image.__version__,
-    "rng_seeded": bool(rng_seeded),
 })
 `;
 
@@ -1500,7 +1449,7 @@ async function computeFullRes(message) {
   }, [labels.buffer]);
 }
 
-async function runLocalCleanup(labels, previewShape, meshLabels, meshShape, recipes, config) {
+async function runLocalCleanup(labels, previewShape, meshLabels, meshShape, recipes, config, targetCount) {
   const pyodide = state.pyodide;
   const started = now();
   pyodide.FS.writeFile("/tmp/cleanup_preview_labels.u8", labels);
@@ -1508,7 +1457,7 @@ async function runLocalCleanup(labels, previewShape, meshLabels, meshShape, reci
   const hasRecipes =
     recipes != null &&
     Number.isFinite(Number(recipes.length)) &&
-    recipes.length >= config.quantizeColors * config.colorLayers;
+    recipes.length >= targetCount * config.colorLayers;
   if (hasRecipes) {
     pyodide.FS.writeFile(
       "/tmp/cleanup_recipes.i32",
@@ -1526,7 +1475,7 @@ async function runLocalCleanup(labels, previewShape, meshLabels, meshShape, reci
     mesh_width: meshShape.width,
     mesh_height: meshShape.height,
     color_layers: config.colorLayers,
-    target_count: config.quantizeColors,
+    target_count: targetCount,
     preview_output: "/tmp/cleanup_preview_labels_cleaned.u8",
     mesh_output: "/tmp/cleanup_mesh_labels_cleaned.u8",
   }));
@@ -1706,16 +1655,10 @@ async function runPipeline(runId, mode, rawConfig) {
   pyodide.globals.set("PIPELINE_CONFIG", JSON.stringify({
     preview_max_width: config.previewMaxWidth,
     preview_max_height: config.previewMaxHeight,
-    mesh_width: config.meshWidth,
-    mesh_height: config.meshHeight,
+    target_width_mm: config.targetWidthMm,
     quantize_colors: config.quantizeColors,
     palette_source: config.paletteSource,
     catalog_source: config.catalogSource,
-    seed: config.seed,
-    sample_size: config.sampleSize,
-    kmeans_attempts: config.kmeansAttempts,
-    kmeans_iter: config.kmeansIter,
-    kmeans_eps: config.kmeansEps,
     label_chunk: config.labelChunk,
     auto_dynamic_range: config.autoDynamicRange,
     dynamic_range_target_lab: dynamicRangeTargetLab,
@@ -1745,23 +1688,24 @@ async function runPipeline(runId, mode, rawConfig) {
     pyodide.globals.set("PIPELINE_REFERENCE_SRGB", JSON.stringify(Array.from(state.reference.targetSrgb)));
     pyodide.globals.set("PIPELINE_REFERENCE_LAB", JSON.stringify(Array.from(state.reference.targetLab)));
   }
-  progress(`Pyodide: decode → ${config.autoDynamicRange ? "auto dynamic range → " : ""}300x375 preview → ${config.paletteSource === "reference" ? "reference palette" : "K-Means " + config.quantizeColors} → 120x150 mesh labels`);
+  progress(`Pyodide: decode → ${config.autoDynamicRange ? "auto dynamic range → " : ""}10 px/mm target grid → ${config.paletteSource === "reference" ? "reference palette" : "shared high-fidelity palette"} → target-resolution mesh labels`);
   const rawResult = await pyodide.runPythonAsync(PYTHON_PIPELINE);
   const pythonMs = now() - pyStart;
   const result = JSON.parse(rawResult);
 
-  const sourceRgb = pyodide.FS.readFile("/tmp/bridge_resized.rgb").slice();
-  let labels = pyodide.FS.readFile("/tmp/bridge_labels.u8").slice();
+  const sourceRgb = pyodide.FS.readFile("/tmp/bridge_preview.rgb").slice();
+  let labels = pyodide.FS.readFile("/tmp/bridge_preview_labels.u8").slice();
   let meshLabels = pyodide.FS.readFile("/tmp/bridge_mesh_labels.u8").slice();
   const meshPreviewRgb = pyodide.FS.readFile("/tmp/bridge_mesh_preview.rgb").slice();
-  const pixelCount = result.shape[0] * result.shape[1];
+  const pixelCount = result.preview_shape[0] * result.preview_shape[1];
   const meshPixelCount = result.mesh_shape[0] * result.mesh_shape[1];
-  if (sourceRgb.length !== pixelCount * 3) throw new Error("resized RGB length mismatch");
-  if (labels.length !== pixelCount) throw new Error("label length mismatch");
+  if (sourceRgb.length !== pixelCount * 3) throw new Error("preview RGB length mismatch");
+  if (labels.length !== pixelCount) throw new Error("preview label length mismatch");
   if (meshLabels.length !== meshPixelCount) throw new Error("mesh label length mismatch");
   if (meshPreviewRgb.length !== meshPixelCount * 3) throw new Error("mesh preview RGB length mismatch");
-  if (result.centers_srgb.length !== config.quantizeColors) {
-    throw new Error(`palette has ${result.centers_srgb.length} colours, expected ${config.quantizeColors}`);
+  const targetCount = result.centers_srgb.length;
+  if (targetCount < 1 || targetCount > config.quantizeColors) {
+    throw new Error(`palette has ${targetCount} colours; expected 1..${config.quantizeColors}`);
   }
 
   let meshRecipes = null;
@@ -1775,14 +1719,14 @@ async function runPipeline(runId, mode, rawConfig) {
   if (isLut) {
     if (
       !Array.isArray(result.lut_recipes) ||
-      result.lut_recipes.length !== config.quantizeColors ||
+      result.lut_recipes.length !== targetCount ||
       !Array.isArray(result.lut_indices) ||
-      result.lut_indices.length !== config.quantizeColors
+      result.lut_indices.length !== targetCount
     ) {
       throw new Error("LUT matching did not produce one recipe per quantized colour");
     }
     const recipes = result.lut_recipes.flat();
-    if (recipes.length !== config.quantizeColors * config.colorLayers) {
+    if (recipes.length !== targetCount * config.colorLayers) {
       throw new Error("LUT recipes do not match the requested colour layers");
     }
     for (const material of recipes) {
@@ -1792,20 +1736,20 @@ async function runPipeline(runId, mode, rawConfig) {
     }
     meshRecipes = recipes;
     backingMaterial = config.lutBackingIndex;
-    progress(`LUT: matched ${config.quantizeColors} colours to ${config.lutRowCount.toLocaleString()} rows`);
+    progress(`LUT: matched ${targetCount} colours to ${config.lutRowCount.toLocaleString()} rows`);
   } else {
     const targetLab = config.paletteSource === "reference"
       ? state.reference.targetLab
       : Float64Array.from(result.centers_lab.flat());
 
     progress(`WASM: exact CIEDE2000 search over ${catalog.rows.toLocaleString()} candidates…`);
-    pipeline = searchWithWasm(targetLab, config, catalog);
+    pipeline = searchWithWasm(targetLab, config, catalog, targetCount);
     negativeIndices = pipeline.indices.filter((index) => index < 0).length;
     outOfRange = pipeline.indices.filter((index) => index >= catalog.rows).length;
     nonFinite = pipeline.values.filter((value) => !Number.isFinite(value)).length;
 
     try {
-      meshRecipes = buildMeshRecipes(catalog, pipeline.indices, config);
+      meshRecipes = buildMeshRecipes(catalog, pipeline.indices, config, targetCount);
     } catch (error) {
       meshRecipeError = String(error.message || error);
       progress(`mesh recipes unavailable: ${meshRecipeError}`);
@@ -1830,11 +1774,12 @@ async function runPipeline(runId, mode, rawConfig) {
   if (config.enableCleanup) {
     const cleaned = await runLocalCleanup(
       labels,
-      { width: result.shape[1], height: result.shape[0] },
+      { width: result.preview_shape[1], height: result.preview_shape[0] },
       meshLabels,
       { width: result.mesh_shape[1], height: result.mesh_shape[0] },
       meshRecipes,
       config,
+      targetCount,
     );
     labels = cleaned.previewLabels;
     meshLabels = cleaned.meshLabels;
@@ -1863,7 +1808,7 @@ async function runPipeline(runId, mode, rawConfig) {
       passed: negativeIndices === 0 && outOfRange === 0 && nonFinite === 0,
       palette_source: config.paletteSource,
       rows: catalog.rows,
-      target_count: config.quantizeColors,
+      target_count: targetCount,
       search_count: pipeline.indices.length,
       negative_indices: negativeIndices,
       out_of_range: outOfRange,
@@ -2046,19 +1991,16 @@ async function runPipeline(runId, mode, rawConfig) {
     runKey,
     mode,
     paletteSource: config.paletteSource,
-    shape: { width: result.shape[1], height: result.shape[0] },
+    shape: { width: result.preview_shape[1], height: result.preview_shape[0] },
     fullShape: { width: result.full_shape[1], height: result.full_shape[0] },
     meshShape: { width: result.mesh_shape[1], height: result.mesh_shape[0] },
+    targetCount,
     settings: {
       quantizeColors: config.quantizeColors,
       minCap: config.minCap,
       maxCap: config.maxCap,
       capCount: config.capCount,
       colorMode: config.project?.colorMode || null,
-      sampleSize: config.sampleSize,
-      kmeansIter: config.kmeansIter,
-      kmeansAttempts: config.kmeansAttempts,
-      seed: config.seed,
       enableCleanup: config.enableCleanup,
       autoDynamicRange: config.autoDynamicRange,
     },
@@ -2073,7 +2015,7 @@ async function runPipeline(runId, mode, rawConfig) {
     backingMaterial,
     targetSrgb: result.centers_srgb,
     targetLab: result.centers_lab,
-    clusterCounts: result.cluster_counts,
+    clusterCounts: result.preview_cluster_counts,
     meshClusterCounts: result.mesh_cluster_counts,
     bestIndices: isLut ? [] : pipeline.indices,
     bestValues: isLut ? [] : pipeline.values,
@@ -2107,23 +2049,20 @@ async function runPipeline(runId, mode, rawConfig) {
       catalog_total_ms: run.catalog_total_ms ?? null,
       catalog_build_ms: run.catalog_build_ms ?? null,
       python_total_ms: pythonMs,
-      decode_ms: result.decode_ms,
-      dynamic_range_ms: result.dynamic_range_ms,
-      resize_ms: result.resize_ms,
-      sample_ms: result.sample_ms,
-      kmeans_ms: result.kmeans_ms,
-      lab_ms: result.lab_ms,
-      labels_ms: result.labels_ms,
-      mesh_resize_ms: result.mesh_resize_ms,
-      mesh_lab_ms: result.mesh_lab_ms,
-      mesh_labels_ms: result.mesh_labels_ms,
+      resize_ms: result.timings.resize_ms ?? null,
+      dynamic_range_ms: result.timings.dynamic_range_ms ?? null,
+      quantize_ms: result.timings.quantize_ms ?? null,
+      palette_ms: result.timings.palette_ms ?? null,
+      preview_ms: result.timings.preview_ms ?? null,
       cleanup_ms: cleanup.durationMs,
       search_pipeline_ms: isLut ? null : pipeline.elapsed_ms,
       search_verify_ms: verification.search_ms ?? null,
       worker_total_ms: now() - runStart,
     },
     env: {
-      target_count: config.quantizeColors,
+      target_count: targetCount,
+      quantize_budget: config.quantizeColors,
+      pixel_scale_mm: result.pixel_scale_mm,
       candidate_count: catalogSummary.rows,
       catalog_source: catalogSummary.source,
       catalog_key: catalogSummary.key,
@@ -2136,10 +2075,6 @@ async function runPipeline(runId, mode, rawConfig) {
       numpy_version: result.numpy_version,
       pillow_version: result.pillow_version,
       pyodide_version: PYODIDE_VERSION,
-      rng_seeded: result.rng_seeded,
-      compactness: result.compactness,
-      unique_centers: result.unique_centers,
-      sampled_pixels: result.sampled_pixels,
       negative_indices: negativeIndices,
       image_bytes: state.imageBytes.length,
       image_key: state.imageKey,

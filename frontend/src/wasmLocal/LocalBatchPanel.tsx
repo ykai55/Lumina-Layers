@@ -78,7 +78,6 @@ export default function LocalBatchPanel() {
   const { t } = useI18n();
   const converter = useConverterStore();
   const settings = useSettingsStore();
-  const highFidelity = useLocalWasmUi((state) => state.highFidelity);
   const previewRunning = useLocalWasmUi((state) => state.previewRun.running);
   const running = useLocalBatchStore((state) => state.running);
   const files = useLocalBatchStore((state) => state.files);
@@ -90,8 +89,8 @@ export default function LocalBatchPanel() {
   const reset = useLocalBatchStore((state) => state.reset);
 
   const plan = useMemo(
-    () => planLocalBatch(converter, settings, highFidelity ? 0.2 : 0.4),
-    [converter, settings, highFidelity],
+    () => planLocalBatch(converter, settings),
+    [converter, settings],
   );
   const currentSignature = useMemo(() => localBatchPlanSignature(plan), [plan]);
   const hasAvailable = plan.files.some((item) => item.available);

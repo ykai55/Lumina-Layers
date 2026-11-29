@@ -42,12 +42,12 @@ session does not infer status from the old "current state" wording.
 | P0-1 offline shell/material cache | Done |
 | P0-2 local 2D preview and layer thumbnails | Done: uploaded-image, pre-generation color/layer and generated-result 2D previews, the generated-result layer strip, and the local 3D viewer |
 | P0-3 local device picker | Done |
-| P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors, backing infill, auto dynamic range and separate backing done; precise matching, hue, high-precision preview and 30-layer unlock open |
+| P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors, backing infill, auto dynamic range, separate backing and the backend 10 px/mm high-fidelity grid done; precise matching, hue and 30-layer unlock open |
 | P0-5 local 3D preview | Done |
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
-| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/6/8-color LUT apply run through the shared Python LUT manager and matcher in Pyodide; five-color query/apply and merge/compare remain open. K-Means alignment is the next shared-pipeline slice. |
+| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/6/8-color LUT apply run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; five-color query/apply and merge/compare remain open. |
 | P1-10 Orca/other targets + custom templates | Open |
 | P2-11 geometry ports | Open |
 | P2-12 vector input | Open |
@@ -57,11 +57,11 @@ session does not infer status from the old "current state" wording.
 | P3 cloud/workshop/external | Open |
 
 Next queue: P1-9 LUT/five-color (4/6/8-color local LUT parsing, recipes, exact
-matching and apply are done through Pyodide; K-Means alignment is the next
-shared-pipeline slice, then five-color query/apply and merge/compare, which
-unlock the remaining precision/Hue controls), P1-10 Orca and custom templates,
-then P2 geometry/vector/calibration/editing. The 30-layer and 6x8/8x7
-questions remain in P1-6 as exact-vs-sampled catalog decisions.
+matching and apply are done through Pyodide, on the shared high-fidelity raster
+grid; five-color query/apply and merge/compare are next, which unlock the
+remaining precision/Hue controls), P1-10 Orca and custom templates, then P2
+geometry/vector/calibration/editing. The 30-layer and 6x8/8x7 questions remain
+in P1-6 as exact-vs-sampled catalog decisions.
 
 ## Architecture reuse correction queue
 
@@ -90,19 +90,18 @@ Rules for every correction and every later feature:
 | A1 3D preview | Mesh-worker `viewerMeshes` become a GLB Blob URL through Three's `GLTFExporter`, then render in `Scene3D` with a local-only mode; `local3mfPreview.ts` and `LocalWasm3DViewer.tsx` are removed | Reuse `Scene3D`/the existing viewer; bridge the local mesh or GLB into it; keep only a thin browser loader if required | P0 | Done |
 | A2 isolated cleanup | The pipeline worker calls `core/isolated_pixel_cleanup.py` through Pyodide; the old JS detector is deleted | Reuse the shared Python cleanup through a label-grid bridge | P0 | Done |
 | A3 auto dynamic range | The pipeline worker calls `core/pipeline/processing_ops/dynamic_range_compressor.py` through Pyodide; the local JS Cineon curve is deleted and LUT targets use true L* | Reuse the shared Python compressor and true-L* targets | P0 | Done |
-| A4 LUT parse/apply | LUT parsing, color-mode canonicalization, 4/6/8-color recipe reconstruction and nearest-neighbor matching run through the shared `utils/lut_manager.py` and `lut_color_matcher.match_db_colors` in Pyodide; the worker only passes the LUT handle | Reuse `utils/lut_manager.py`, the shared matcher and the existing LUT/stack assets in Pyodide; keep IndexedDB/file UI as browser glue | P1 | Done for parsing/recipes/matching; K-Means alignment remains |
+| A4 LUT parse/apply | LUT parsing, color-mode canonicalization, 4/6/8-color recipe reconstruction, the backend 10 px/mm raster resize, shared bilateral/median/K-Means quantization, `count_visible_rgb` palette order and `lut_color_matcher.match_db_colors` all run through shared Python in Pyodide; the worker only passes the LUT handle | Reuse `utils/lut_manager.py`, `raster_scale.py`, `raster_quantize.py`, `color_histogram.py`, the shared matcher and the existing LUT/stack assets in Pyodide; keep IndexedDB/file UI as browser glue | P1 | Done for resolution/quantize/matching |
 | A5 `.lum` parser | `lumProject.ts` reads archives through `frontend/src/project/archive.ts::parseProject` and the shared `frontend/src/project/converterPayload.ts` reader; `localProjectImport.ts` keeps only local subset checks and nested `materials.zip` extraction | Reuse the canonical project parser and converter payload adapter; do not use the less strict kernel `lum-project.js` | P1 | Done |
 | A6 batch UI/results | The local batch queue maps its manifest through `localBatchResult.ts` to the shared `BatchResponse` and renders `BatchResultSummary`; only queue/progress/cancel and object URLs stay local | Reuse existing batch components/types for rows/results; keep only the browser queue/ZIP transport | P1 | Done |
 | A7 browser-only infra | Service Worker, IndexedDB LUT storage, ZIP download, static device table, preview panel chrome | Keep: no equivalent backend module; document the boundary | Keep | Accepted |
 | A8 worker overrides | `pipeline-worker.js`/`mesh-worker.js` are tracked copies with local patches; `wasm-local.lock.json` pins the kernel/override/generated hashes and `--check` verifies a temp copy | Audit against the kernel source; keep only patches that cannot live in shared modules | P1 | Partial: lock/check, headers and hunk audit done; upstreaming remains |
 
 P1-9 five-color/merge/compare remains paused until the rest of A4 settles. A4
-parsing, recipe reconstruction and exact matching are done; K-Means alignment
-is the next shared-pipeline slice. The frontend-only A5/A6 reuse corrections
-are done. A8 now has a kernel lock, a `--check` mode and a per-hunk
-disposition; its remaining work is to upstream the shared blocks. The next
-queue is K-Means alignment and that A8 upstreaming; the file-level audit with
-dependencies and deletion lists is in
+parsing, recipe reconstruction, resolution, quantization and exact matching are
+done. The frontend-only A5/A6 reuse corrections are done. A8 now has a kernel
+lock, a `--check` mode and a per-hunk disposition; its remaining work is to
+upstream the shared blocks. The next queue is that A8 upstreaming plus the
+remaining A4 differences listed in
 [local-web-reuse-audit.md](local-web-reuse-audit.md).
 
 ## 1. Input and conversion core
@@ -136,7 +135,7 @@ dependencies and deletion lists is in
 | 4-color RYBW/CMYW/BW | Local supports 4-color RYBW; CMYW/BW are not wired | Partial | Pyodide/JS | None |
 | 5/6/8-color | 4/6/8-color are local; four materials support 5–10 layers, six 5–7 and eight 5–6, and the 0.08 mm first-layer alignment for every local palette is validated | Local now | Pyodide + tracked runtime overrides | None |
 | LUT / predictive LUT / native material source | Backend | Needs port | Python | None |
-| Quantize colors | Local K-Means palette takes 8–255 quantized colors (48 default); the 8192-color unlock stays visible but only the 255 cap applies locally | Local now | Pyodide/JS | None |
+| Quantize colors | Local high-fidelity palette takes 8–255 quantized colors (48 default) through the shared bilateral/median/K-Means raster quantizer; the 8192-color unlock stays visible but only the 255 cap applies locally | Local now | Pyodide | None |
 | Hue protection, precise matching, auto color detection | UI is local but the settings are ignored or need the conversion backend | Local possible, not wired | Pyodide/JS + backend | None for local math; auto detection needs the backend |
 | Auto dynamic range | Local pipeline compresses the source L* range into the catalog's reachable L* range before quantization, using the shared Cineon compressor in Pyodide; catalog and LUT targets both use true L* | Local now | Pyodide | None |
 
@@ -253,10 +252,10 @@ optional enhancements, not prerequisites.
    - Backing infill density is wired through the local Production request; the
      local 1.2 mm backing keeps a 100% protected range and reports the requested
      sparse density.
-   - Quantize colors is wired for the local K-Means palette: the existing
+   - Quantize colors is wired for the local high-fidelity palette: the existing
      slider is shown with an explicit 8–255 range and 48 remains the default.
-     The count reaches the pipeline worker, the project settings and the
-     generated Production 3MF's `Metadata/lumina_local_generation.json`. The
+     The count reaches the shared raster quantizer, the project settings and
+     the generated Production 3MF's `Metadata/lumina_local_generation.json`. The
      8192-color unlock control stays visible, but its note states that the local
      path caps at 255 and the unlock only affects server-side generation. Auto
      color detection needs the backend and stays visible but disabled locally.
@@ -270,15 +269,16 @@ optional enhancements, not prerequisites.
      label to its fixed-layer recipe stack first, so isolation and the copied
      neighbour use the same material-stack identity as the backend.
    - Auto dynamic range is wired into the local pipeline and stays visible. The
-     toggle reaches the worker, which takes the L* range reachable by that job's
-     catalog and compresses the decoded source with the backend's Cineon curve
-     before the preview resize, the K-Means palette, the mesh labels and the
-     recipe search. Preview and mesh therefore use one compressed source, and
-     changing the toggle invalidates the retained result. `.lum` import/export
-     and the Production 3MF provenance record the flag. The curve matches the
-     backend implementation table-for-table; the target range comes from the
-     job catalog instead of the backend's persisted solver cache, so it is not
-     claimed as pixel-identical backend parity.
+     toggle reaches the worker, which resizes the decoded source to the shared
+     10 px/mm target grid, takes the L* range reachable by that job's catalog and
+     compresses that source with the backend's Cineon curve before the shared
+     quantizer, the mesh labels and the recipe search. Preview and mesh
+     therefore use one compressed source, and changing the toggle invalidates
+     the retained result. `.lum` import/export and the Production 3MF
+     provenance record the flag. The curve matches the backend implementation
+     table-for-table; the target range comes from the job catalog instead of the
+     backend's persisted solver cache, so it is not claimed as pixel-identical
+     backend parity.
    - Separate backing is wired for the fixed single-sided local structure. The
      local mesher splits geometry by print role before it groups by material,
      so a material used in both the colour stack and the backing yields one
@@ -383,10 +383,12 @@ optional enhancements, not prerequisites.
      4c CMYW/RYBW, 6c CMYW/RYBW and 8c. Matching calls the shared DB matcher;
      the 8c bridge test matches its 200-centre and tie-case indices exactly.
      The selected LUT also exports and imports through `.lum` without a
-     backend request.
-   - Open: K-Means alignment with the shared pipeline, five-color
-     queries/apply, merge/compare/details, and the remaining LUT-specific
-     precision and Hue controls.
+     backend request. The local raster path now uses the backend 10 px/mm
+     target grid and the shared `quantize_high_fidelity_raster` +
+     `count_visible_rgb` palette order; the parity fixture matches the backend
+     processor palette, LUT indices, recipes and material matrix.
+   - Open: five-color queries/apply, merge/compare/details, and the remaining
+     LUT-specific precision and Hue controls.
 10. **Local Orca/other 3MF targets and custom templates**
     - Extend FatCat/3MF metadata beyond BambuStudio.
     - Add browser-side template parsing and merging.

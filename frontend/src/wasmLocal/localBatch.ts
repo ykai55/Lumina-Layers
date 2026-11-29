@@ -22,6 +22,7 @@ import {
   type LocalWasmIssue,
   type LocalWasmPlan,
 } from "./prepareLocalExport";
+import { LOCAL_HIGH_FIDELITY_PIXEL_MM } from "./localScale";
 
 export interface LocalBatchFilePlan {
   index: number;
@@ -172,7 +173,6 @@ function uniqueTitle(base: string, used: Set<string>): string {
 export function planLocalBatch(
   state: ConverterState,
   settings: SettingsState,
-  pixelScaleMm = 0.4,
 ): LocalBatchPlan {
   const usedTitles = new Set<string>();
   const files = state.batchFiles.map((file, index) => {
@@ -180,7 +180,6 @@ export function planLocalBatch(
     const plan = inspectLocalWasm(
       { ...state, imageFile: file, aspectRatio: null },
       settings,
-      pixelScaleMm,
     );
     return {
       index,
@@ -431,7 +430,7 @@ export function buildLocalBatchArchive(input: {
     cancelled: input.cancelled === true,
     summary,
     settings: {
-      pixel_scale_mm: firstPlan.pixelScaleMm,
+      pixel_scale_mm: LOCAL_HIGH_FIDELITY_PIXEL_MM,
       material_count: firstPlan.materialCount,
       material_directories: firstPlan.materialDirectories,
       color_layers: firstPlan.colorLayers,

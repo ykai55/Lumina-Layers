@@ -9,20 +9,13 @@ import { buildLocalWasmInput, inspectLocalWasm } from "./prepareLocalExport";
 import { useLocalWasmUi } from "./uiStore";
 import { localWasmPlanKey } from "./useLocalWasmPlan";
 
-/** Pixel scale shared with the export dialog and the preview panel. */
-function currentPixelScaleMm(): number {
-  return useLocalWasmUi.getState().highFidelity ? 0.2 : 0.4;
-}
-
 function currentPlan() {
   const state = useConverterStore.getState();
   const settings = useSettingsStore.getState();
-  const pixelScaleMm = currentPixelScaleMm();
-  const plan = inspectLocalWasm(state, settings, pixelScaleMm);
+  const plan = inspectLocalWasm(state, settings);
   return {
     state,
     settings,
-    pixelScaleMm,
     plan,
     planKey: localWasmPlanKey(state, plan),
   };
@@ -47,11 +40,7 @@ export async function startLocalPreviewRun(): Promise<void> {
   previewStarting = true;
   useLocalWasmUi.getState().beginPreviewRun(initial.planKey);
   try {
-    const { input } = await buildLocalWasmInput(
-      initial.state,
-      initial.settings,
-      initial.pixelScaleMm,
-    );
+    const { input } = await buildLocalWasmInput(initial.state, initial.settings);
     if (token !== previewToken) {
       useLocalWasmUi.getState().resetPreview();
       return;

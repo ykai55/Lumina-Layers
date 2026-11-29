@@ -92,11 +92,10 @@ prove the fixed true-L* target applies while the legacy 0–255 target is
 
 ## A4 — LUT parsing/apply
 
-Status: Done for 4/6/8-color parsing, recipes and exact matching. Parsing and
-recipe reconstruction run through the shared Python manager in Pyodide;
-matching calls the shared `lut_color_matcher.match_db_colors` through SciPy.
-K-Means alignment is still the worker's local `cv2.kmeans` call and is the next
-slice.
+Status: Done for 4/6/8-color parsing, recipes, resolution, quantization and
+exact matching. Parsing and recipe reconstruction run through the shared Python
+manager in Pyodide; the raster path uses the backend 10 px/mm grid and shared
+quantizer, and matching calls `lut_color_matcher.match_db_colors` through SciPy.
 
 Shared backend refactor:
 
@@ -151,8 +150,9 @@ Vendored `scipy` and `openblas`:
   cold `loadPackage(["scipy"])` took 1124 ms (13.26 MB wheel + 1.92 MB
   OpenBLAS; resource fetch 61.6 ms and 5.5 ms, installation dominates), cold
   `import scipy.spatial` in the worker took 812 ms, and the next import took
-  0 ms. The first 4c generation's pipeline worker took 1149 ms; 6c and 8c
-  took 873 ms and 872 ms, with local K-Means still dominating at 626–733 ms.
+  0 ms. After the 10 px/mm alignment, the 4c/6c/8c LUT generations measured
+  371.6/310.4/309.8 ms in the pipeline worker and 2.84/2.70/2.77 s total for
+  the same 48×60 mm image; the 3MFs were 1,700,464/1,708,906/1,840,337 bytes.
   These are measurements, not a target.
 
 Bridge:
@@ -181,16 +181,23 @@ Bridge:
 - The worker receives `lutHandle` with the LUT config and
   `PYTHON_PIPELINE` calls `match_centers`; `_legacy_lab`, `_lab_lch`,
   `_match_legacy_lut` and its local tie-break/neutral-preference loops are
-  deleted. Preview labels (300×375), mesh labels (120×150), K-Means, recipes,
-  cleanup and dynamic range are unchanged.
+  deleted. The raster analysis itself is delegated to
+  `local_pipeline.run_browser_high_fidelity_raster`, which calls the shared
+  scale and quantizer; recipes, cleanup and dynamic range keep their existing
+  shared implementations.
 - `lut_color_matcher.match_db_colors` is the public DB-only wrapper over
   `_match_colors_to_db`; existing callers are untouched.
 - `sync-wasm-local.mjs` copies `config.py`, `core/native_reference.py`,
   `core/predictive_lut.py`, `core/recipe_order.py`,
   `core/pipeline/processing_ops/lut_color_matcher.py`,
-  `utils/lut_manager.py`, the bridge modules and
-  `assets/smart_6color_stacks.npy` / `assets/smart_8color_stacks.npy` into the
-  generated runtime. Assets live under `python/assets/`, so
+  `core/pipeline/processing_ops/raster_scale.py`,
+  `core/pipeline/processing_ops/raster_quantize.py`,
+  `core/pipeline/processing_ops/color_histogram.py`,
+  `core/pipeline/processing_ops/bilateral_filter.py`,
+  `core/pipeline/processing_ops/median_filter.py`,
+  `core/pipeline/processing_ops/kmeans_quantizer.py`, `utils/lut_manager.py`,
+  the bridge modules and `assets/smart_6color_stacks.npy` /
+  `assets/smart_8color_stacks.npy` into the generated runtime. Assets live under `python/assets/`, so
   `config.get_asset_path()` resolves them from `/tmp/python/assets/`.
 - Only browser glue is new: IndexedDB bytes, MEMFS files, typed-array transfer,
   UI metadata/error mapping, worker lifecycle. `localLutTypes.ts` owns
@@ -227,11 +234,54 @@ Parity:
 - Browser generation completed for the 4c, 6c and 8c frozen LUTs with no
   `/api`, `/health`, `/convert` or `/extractor` request.
 
-Remaining work:
+### A4.1 Resolution and quantization
 
-- Replace the worker's local `cv2.kmeans` with the shared K-Means pipeline
-  (alignment/flow); that is the next algorithm fork to remove.
-- Keep five-color/2468 paused: `core.calibration` remains native-heavy.
+The local raster path now follows the backend high-fidelity order exactly:
+
+1. decode to RGBA;
+2. `high_fidelity_target_size()` from
+   `core/pipeline/processing_ops/raster_scale.py` resolves
+   `target_w = int(target_width_mm * 10)` and the source-aspect height;
+3. NEAREST resize to that grid;
+4. the shared auto dynamic-range compressor;
+5. `quantize_high_fidelity_raster()` from
+   `core/pipeline/processing_ops/raster_quantize.py` runs bilateral sigma 10,
+   median kernel 0 and the shared K-Means quantizer;
+6. `count_visible_rgb()` supplies the lexicographically sorted palette;
+7. `match_centers()` resolves LUT indices and recipes.
+
+The old worker `cv2.kmeans` block, its 200,000-pixel random sample, its
+`kmeansAttempts`/`kmeansIter`/`kmeansEps` configuration, the luma palette sort
+and the 120×150 mesh grid are deleted. Mesh labels are produced on the target
+grid. The 300×375 preview is a display-only centre-sampled downsample of those
+labels and never drives generation.
+
+Parity: `localPipelineParity.test.ts` runs the fixed 64×48 fixture with the 8c
+LUT. It compares the local palette, LUT indices, recipes, cleaned material
+matrix and matched RGB with `LuminaImageProcessor.process_image()` on the same
+target width. The backend test `tests/test_raster_quantize_unit.py` pins the
+extracted quantizer to the previous inline bilateral → median → K-Means
+sequence and pins `_calc_dimensions` to the shared scale. A second browser test
+patches the shared quantizer, asserts it is called once, and compares the
+resized RGB with a direct NEAREST resize.
+
+Remaining differences (verified):
+
+- Alpha/transparency: the local mesh has no air label. Transparent pixels are
+  quantized with the rest of the image and assigned the palette fallback,
+  while the backend sets `material_matrix = -1` for them. The local path also
+  rejects an image with no visible pixels.
+- Crop/edit: replacement regions, recipe overrides, free colours and colour
+  remaps stay backend-only; `inspectLocalWasm` rejects them.
+- SVG: the local path rejects SVG input; the backend rasterizer/vector engine
+  is still not in the browser pipeline.
+- Predictive/hue matching and five-color/2468 LUTs remain backend-only.
+- Crop/rotate, outline/cloisonné/coating/loop, model surface, relief, puzzle,
+  large format and separate material-archive sources remain outside the local
+  subset.
+- Mesh output contract: the local path writes Production metadata through its
+  own mesh worker/FatCat request shape; it is not the backend's native mesh
+  writer.
 
 
 ## A5 — `.lum` parser
@@ -396,8 +446,8 @@ Summary by disposition:
    `OVERRIDES` branch in `sync-wasm-local.mjs`.
 4. Keep the local page contract and browser glue; they have no kernel
    equivalent.
-5. Upstream the LUT matcher call with the rest of the A4 block; no local
-   matcher remains. K-Means alignment is the next local algorithm fork.
+5. Upstream the LUT matcher and the raster-scale/quantizer calls with the rest
+   of the A4 block; no local matcher or K-Means fork remains.
 6. Consider running `node scripts/sync-wasm-local.mjs --check` in the build or
    CI gate once a kernel checkout is available there.
 

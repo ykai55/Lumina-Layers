@@ -10,7 +10,7 @@ import type { ColorMode } from "../api/types";
 import type { SettingsState } from "../stores/settingsStore";
 import type { ConverterState } from "../stores/converter/types";
 import { boundProjectResources, resolveConverterSettings } from "../stores/converter/project";
-import { localWasmMeshSize, type LocalWasmInput } from "./localExport";
+import type { LocalWasmInput } from "./localExport";
 import {
   clampLocalQuantizeColors,
   localColorModeForMaterialCount,
@@ -33,11 +33,14 @@ import {
   type LocalLutRuntime,
 } from "./localLutTypes";
 import { getLocalLutFile } from "./localLutStorage";
+import {
+  LOCAL_HIGH_FIDELITY_PIXEL_MM,
+  localHighFidelityPixelSize,
+} from "./localScale";
 
 const SUPPORTED_LAYER_HEIGHT_MM = 0.08;
 const SUPPORTED_BACKING_LAYERS = 15;
 const MIN_COLOR_LAYERS = 5;
-const DEFAULT_PIXEL_MM = 0.4;
 
 export interface LocalWasmIssue {
   key: string;
@@ -117,7 +120,6 @@ function lastSegment(directory: string): string {
 export function inspectLocalWasm(
   state: ConverterState,
   settings: SettingsState,
-  pixelScaleMm = DEFAULT_PIXEL_MM,
 ): LocalWasmPlan {
   const issues: LocalWasmIssue[] = [];
   const warnings: LocalWasmIssue[] = [];
@@ -130,10 +132,9 @@ export function inspectLocalWasm(
   );
   const targetWidthMm = Number(state.target_width_mm);
   const targetHeightMm = Number(state.target_height_mm);
-  const mesh = localWasmMeshSize(
+  const mesh = localHighFidelityPixelSize(
     Number.isFinite(targetWidthMm) ? targetWidthMm : 0,
     Number.isFinite(targetHeightMm) ? targetHeightMm : 0,
-    pixelScaleMm,
   );
   const requestedColorLayers = Number(state.materialLayerCount);
   const source: LocalWasmSource =
@@ -338,7 +339,7 @@ export function inspectLocalWasm(
     targetHeightMm,
     meshWidth: mesh.width,
     meshHeight: mesh.height,
-    pixelScaleMm: mesh.pixelScaleMm,
+    pixelScaleMm: LOCAL_HIGH_FIDELITY_PIXEL_MM,
     materialDirectories,
     colorLayers,
     backingLayers: SUPPORTED_BACKING_LAYERS,
@@ -495,9 +496,6 @@ export function buildLocalWasmInputForPlan(
     backingIndex: lut ? lut.backingIndex : plan.backingIndex,
     targetWidthMm: plan.targetWidthMm,
     targetHeightMm: plan.targetHeightMm,
-    meshWidth: plan.meshWidth,
-    meshHeight: plan.meshHeight,
-    pixelScaleMm: plan.pixelScaleMm,
     layerHeightMm: plan.layerHeightMm,
     colorLayers: lut ? lut.layerCount : plan.colorLayers,
     backingLayers: plan.backingLayers,
@@ -518,9 +516,8 @@ export function buildLocalWasmInputForPlan(
 export async function buildLocalWasmInput(
   state: ConverterState,
   settings: SettingsState,
-  pixelScaleMm = DEFAULT_PIXEL_MM,
 ): Promise<{ plan: LocalWasmPlan; input: LocalWasmInput }> {
-  const plan = inspectLocalWasm(state, settings, pixelScaleMm);
+  const plan = inspectLocalWasm(state, settings);
   if (!plan.available || !state.imageFile || !plan.colorMode) {
     throw new Error(plan.issues[0]?.key || "local_wasm_issue_unavailable");
   }

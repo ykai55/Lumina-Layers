@@ -63,16 +63,14 @@ export interface LocalWasmPlanState {
 export function useLocalWasmPlan(): LocalWasmPlanState {
   const converter = useConverterStore();
   const settings = useSettingsStore();
-  const highFidelity = useLocalWasmUi((state) => state.highFidelity);
   const lastResult = useLocalWasmUi((state) => state.lastResult);
   const setLastResult = useLocalWasmUi((state) => state.setLastResult);
   const lastPreview = useLocalWasmUi((state) => state.preview);
   const previewRunPlanKey = useLocalWasmUi((state) => state.previewRun.planKey);
   const resetPreview = useLocalWasmUi((state) => state.resetPreview);
-  const pixelScaleMm = highFidelity ? 0.2 : 0.4;
   const plan = useMemo(
-    () => inspectLocalWasm(converter, settings, pixelScaleMm),
-    [converter, settings, pixelScaleMm],
+    () => inspectLocalWasm(converter, settings),
+    [converter, settings],
   );
   const planKey = useMemo(
     () => localWasmPlanKey(converter, plan),

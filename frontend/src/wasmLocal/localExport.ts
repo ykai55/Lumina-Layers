@@ -13,12 +13,10 @@ import {
   normalizeLocalBackingInfillDensityPercent,
   type LocalBackingOutput,
 } from "./localCapabilities";
+import { LOCAL_HIGH_FIDELITY_PIXEL_MM } from "./localScale";
 
 const PIPELINE_WORKER_URL = "/wasm-local/pipeline-worker.js";
 const MESH_WORKER_URL = "/wasm-local/mesh-worker.js";
-const MESH_PIXEL_MM = 0.4;
-const MAX_MESH_EDGE = 600;
-const MIN_MESH_EDGE = 32;
 const RUN_TIMEOUT_MS = 15 * 60 * 1000;
 const IDLE_TERMINATE_MS = 5 * 60 * 1000;
 
@@ -49,9 +47,6 @@ export interface LocalWasmInput {
   backingIndex: number | null;
   targetWidthMm: number;
   targetHeightMm: number;
-  meshWidth: number;
-  meshHeight: number;
-  pixelScaleMm: number;
   layerHeightMm: number;
   colorLayers: number;
   backingLayers: number;
@@ -223,6 +218,7 @@ interface PipelinePayload {
     capCount: number;
     enableCleanup?: boolean;
   };
+  targetCount?: number;
   cleanup?: {
     enabled: boolean;
     isolated: number;
@@ -1218,14 +1214,14 @@ function onPipelineMessage(event: MessageEvent): void {
           height: payload.meshShape.height,
           labels: payload.meshLabels,
           paletteRecipes: payload.meshRecipes,
-          targetCount: payload.settings.quantizeColors,
+          targetCount: payload.targetCount ?? payload.settings.quantizeColors,
           materials,
           colorLayers: run.input.colorLayers,
           backingLayers: run.input.backingLayers,
           backingMaterial,
           separateBacking: run.input.separateBacking,
           backingOutput: run.input.backingOutput,
-          pixelScaleMm: run.input.pixelScaleMm,
+          pixelScaleMm: LOCAL_HIGH_FIDELITY_PIXEL_MM,
           layerHeightMm: run.input.layerHeightMm,
           writerMode: "auto",
           production: true,
@@ -1444,33 +1440,6 @@ export function cancelLocalPreview(): void {
   cancelLocalWasm();
 }
 
-export function localWasmMeshSize(
-  targetWidthMm: number,
-  targetHeightMm: number,
-  requestedPixelMm = MESH_PIXEL_MM,
-): {
-  width: number;
-  height: number;
-  pixelScaleMm: number;
-} {
-  const pixelMm = Math.max(0.01, Number(requestedPixelMm) || MESH_PIXEL_MM);
-  const widthAtPixel = Math.max(1, Math.round(targetWidthMm / pixelMm));
-  const heightAtPixel = Math.max(1, Math.round(targetHeightMm / pixelMm));
-  const factor = Math.min(1, MAX_MESH_EDGE / Math.max(widthAtPixel, heightAtPixel));
-  const width = Math.max(MIN_MESH_EDGE, Math.round(widthAtPixel * factor));
-  const height = Math.max(MIN_MESH_EDGE, Math.round(heightAtPixel * factor));
-  return {
-    width,
-    height,
-    pixelScaleMm: Math.max(0.01, targetWidthMm / width),
-  };
-}
-
-interface PipelineMeshSize {
-  width: number;
-  height: number;
-}
-
 interface ImageMaterialCache {
   imageKey: string;
   materialsKey: string;
@@ -1501,7 +1470,6 @@ function postPipelineRun(
   worker: Worker,
   runId: string,
   input: LocalWasmInput,
-  mesh: PipelineMeshSize,
   cache: ImageMaterialCache,
   imageBytes: ArrayBuffer,
   materialsBytes: Uint8Array | null,
@@ -1529,8 +1497,7 @@ function postPipelineRun(
         backingIndex: input.backingIndex,
         previewMaxWidth: 300,
         previewMaxHeight: 375,
-        meshWidth: mesh.width,
-        meshHeight: mesh.height,
+        targetWidthMm: input.targetWidthMm,
         settings: localPipelineSettings(input),
         ...(input.source === "local-lut" && input.localLut
           ? {
@@ -1560,13 +1527,6 @@ function postPipelineRun(
   );
 }
 
-function pipelineMeshSize(input: LocalWasmInput): PipelineMeshSize {
-  return {
-    width: Math.max(1, Math.round(input.meshWidth)),
-    height: Math.max(1, Math.round(input.meshHeight)),
-  };
-}
-
 export function generateLocalProduction3mf(
   input: LocalWasmInput,
   onProgress: (event: LocalWasmProgress) => void = () => {},
@@ -1580,7 +1540,6 @@ export function generateLocalProduction3mf(
     return Promise.reject(new Error("Browser-local workers are unavailable"));
   }
   const runId = globalThis.crypto?.randomUUID?.() || `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const mesh = pipelineMeshSize(input);
   const cache = imageMaterialCache(input);
   return new Promise((resolve, reject) => {
     const run: GenerateRun = {
@@ -1618,7 +1577,7 @@ export function generateLocalProduction3mf(
     void input.image.arrayBuffer().then((imageBytes) => {
       const materialsCopy = cache.sendMaterials ? input.materialsBytes.slice() : null;
       sendProgress(run, "starting Pyodide catalog + WASM search…", "catalog");
-      postPipelineRun(pipelineWorker!, runId, input, mesh, cache, imageBytes, materialsCopy);
+      postPipelineRun(pipelineWorker!, runId, input, cache, imageBytes, materialsCopy);
     }).catch((error) => fail(run, error));
   });
 }
@@ -1641,7 +1600,6 @@ export function generateLocalPreview(
     return Promise.reject(new Error("Browser-local pipeline worker is unavailable"));
   }
   const runId = globalThis.crypto?.randomUUID?.() || `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const mesh = pipelineMeshSize(input);
   const cache = imageMaterialCache(input);
   return new Promise((resolve, reject) => {
     const run: PreviewRun = {
@@ -1675,7 +1633,7 @@ export function generateLocalPreview(
     void input.image.arrayBuffer().then((imageBytes) => {
       const materialsCopy = cache.sendMaterials ? input.materialsBytes.slice() : null;
       sendProgress(run, "starting Pyodide catalog + WASM search…", "catalog");
-      postPipelineRun(pipelineWorker!, runId, input, mesh, cache, imageBytes, materialsCopy);
+      postPipelineRun(pipelineWorker!, runId, input, cache, imageBytes, materialsCopy);
     }).catch((error) => fail(run, error));
   });
 }

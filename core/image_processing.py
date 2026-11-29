@@ -39,6 +39,11 @@ from core.pipeline.processing_ops.kmeans_quantizer import quantize_colors as kme
 from core.pipeline.processing_ops.lut_color_matcher import match_colors_to_lut, map_pixels_to_lut
 from core.pipeline.processing_ops.svg_rasterizer import rasterize_svg
 from core.pipeline.processing_ops.wireframe_extractor import extract_wireframe_mask
+from core.pipeline.processing_ops.raster_scale import (
+    HIGH_FIDELITY_PIXEL_SCALE_MM,
+    HIGH_FIDELITY_PIXELS_PER_MM,
+    high_fidelity_target_size,
+)
 from core.pipeline.processing_ops.dynamic_range_compressor import (
     apply_auto_dynamic_range,
     compute_target_l_range,
@@ -550,18 +555,21 @@ class LuminaImageProcessor:
     def _calc_dimensions(self, img, target_width_mm, modeling_mode):
         """计算目标尺寸和像素比例。 Calculate target dimensions and pixel scale."""
         if modeling_mode == ModelingMode.HIGH_FIDELITY:
-            PIXELS_PER_MM = 10
-            target_w = int(target_width_mm * PIXELS_PER_MM)
-            pixel_scale = 1.0 / PIXELS_PER_MM
+            target_w, target_h = high_fidelity_target_size(
+                target_width_mm,
+                img.width,
+                img.height,
+            )
+            pixel_scale = HIGH_FIDELITY_PIXEL_SCALE_MM
             scale_mode = "high_fidelity"
-            pixels_per_mm = PIXELS_PER_MM
+            pixels_per_mm = HIGH_FIDELITY_PIXELS_PER_MM
         else:
             target_w = int(target_width_mm / PrinterConfig.NOZZLE_WIDTH)
             pixel_scale = PrinterConfig.NOZZLE_WIDTH
             scale_mode = "pixel"
             pixels_per_mm = 1.0 / pixel_scale
-        target_w = max(1, target_w)
-        target_h = max(1, int(target_w * img.height / img.width))
+            target_w = max(1, target_w)
+            target_h = max(1, int(target_w * img.height / img.width))
         log.debug(
             "Image target dimensions resolved",
             extra={

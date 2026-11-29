@@ -108,7 +108,7 @@ function converterState(): ConverterState {
 function currentPlanKey(): string {
   return localWasmPlanKey(
     useConverterStore.getState(),
-    inspectLocalWasm(useConverterStore.getState(), useSettingsStore.getState(), 0.4),
+    inspectLocalWasm(useConverterStore.getState(), useSettingsStore.getState()),
   );
 }
 
@@ -154,7 +154,6 @@ async function runPreview(): Promise<void> {
   const diagnosticPlan = inspectLocalWasm(
     useConverterStore.getState(),
     useSettingsStore.getState(),
-    0.4,
   );
   if (!diagnosticPlan.available) {
     throw new Error(`plan unavailable: ${JSON.stringify(diagnosticPlan.issues)}`);
@@ -198,7 +197,6 @@ describe("local preview run", () => {
       buildPlateId: "textured-pei-plate",
     });
     useLocalWasmUi.setState({
-      highFidelity: false,
       lastResult: null,
       preview: null,
       previewRun: {

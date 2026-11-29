@@ -23,10 +23,9 @@ The short version:
 - The local **pipeline, catalog builder, mesher and 3MF writer are already
   material-count generic**. The 4-material limit is almost entirely in the
   frontend app layer.
-- 6 colors x 5 layers is **not a performance problem**. It is 7,776 catalog
-  candidates. The current local app already allows 4 colors x 10 layers,
-  which is 1,048,576 candidates. 6 x 5 is 0.7% of a catalog size the current
-  path already permits.
+- 6 colors x 5 layers is 7,776 catalog candidates. The current local app
+  already allows 4 colors x 10 layers, which is 1,048,576 candidates. 6 x 5 is
+  0.7% of a catalog size the current path already permits.
 - The real 6/8-color correctness bugs are in the **production facts mapping**
   (`part_id`, `assembly_id`, `source_materials`) and in the **missing
   wrapper-owned FatCat metadata** (`plate_1.json`, `assemble`, `face_count`)
@@ -107,14 +106,13 @@ layer count and rejects the layer if `material_count ** layer_count` exceeds
 
 Consequences:
 
-- 6 colors x 5 layers and 8 colors x 5 layers are **smaller than the current
-  4-color 10-layer catalog the app already permits**. Performance cannot be
-  the reason they are blocked.
+- 6 colors x 5 layers and 8 colors x 5 layers are smaller than the current
+  4-color 10-layer catalog the app already permits.
 - 6 colors x 6-7 layers and 8 colors x 6 layers fit the current exact budget
   and are enabled.
 - A single budget increase to `2,097,152` would exactly cover 6x8 and 8x7 and
-  5x9. That is a bounded exact extension, to be measured for Pyodide memory
-  and wall time before enabling.
+  5x9. That is a bounded exact-universe extension; it must build without
+  failure before enabling.
 - 6x9, 8x8, 6x10 cannot be built exactly. They need candidate sampling or
   pruning (the backend already has `core/material_candidate_sampling.py`).
 
@@ -169,7 +167,7 @@ retained rows, but peak memory still scales with the largest layer.
 - BambuStudio CLI parsing/slicing 6/8 Production 3MF.
 - H2D / multi-AMS 8-color slicing; X1/P1 with 2 AMS.
 - Third-party / mixed PLA-PETG 6/8 palettes.
-- High-fidelity 0.2 mm/px mesh (240x300) with 8 materials.
+- High-fidelity 10 px/mm mesh with 8 materials.
 - Duplicate material names and duplicate estimated colors in a 6/8 palette.
 - `plate_1.json` filament ids/colors, `model_settings.config` extruder ids,
   `slice_info.config` after slicing.
@@ -177,8 +175,8 @@ retained rows, but peak memory still scales with the largest layer.
 ## 4. Phase 1: smallest correct 6-color slice (fixed 5 layers)
 
 Target: 6 selected materials, 5 color layers, 15 backing layers (1.2 mm),
-0.08 mm layer height, 48 quantized colors, 120x150 mesh at 0.4 mm/px,
-single-sided, BambuStudio, one of the supported Bambu printers.
+0.08 mm layer height, 48 quantized colors, the backend 10 px/mm high-fidelity
+grid, single-sided, BambuStudio, one of the supported Bambu printers.
 
 ### 4.1 New shared capability module
 
@@ -387,8 +385,8 @@ mapping logic untested.
 
 ### 4.4 Phase 1 acceptance
 
-- 6 selected materials, 5 layers, 48 colors, 120x150 mesh, 48x60 mm:
-  Generate is enabled and completes.
+- 6 selected materials, 5 layers, 48 colors, 48x60 mm at 10 px/mm:
+  Generate is enabled and completes with 480×600 mesh labels.
 - Output 3MF:
   - 6 `basematerials` entries;
   - 6 `source_materials` / `filament_settings_id` / `filament_colour`
@@ -429,7 +427,7 @@ runtime stays external). It should accept:
 --color-layers 5..N
 --backing-layers 15
 --layer-height 0.08
---mesh 120x150
+--target-width-mm 48
 --expected-used N
 ```
 
@@ -513,9 +511,8 @@ Checks:
   offline catalog; for repeatable tests, generate `lumina_materials_6.zip`
   and `_8.zip` at test time from those directories. Do not commit large
   binaries to the repo; keep them in `.scratch/` or a temp dir.
-- **Expected outputs**: save `local-6c-5l-120.3mf`,
-  `local-8c-5l-120.3mf`, `local-8c-6l-120.3mf` and their validator JSON in
-  a local scratch directory, not in git.
+- **Expected outputs**: save the 6c/5l, 8c/5l and 8c/6l target-resolution
+  outputs and their validator JSON in a local scratch directory, not in git.
 
 ### 5.4 Expected failure modes to test
 
@@ -562,8 +559,11 @@ Implemented on `ykai55/feat/local-layer-ranges`. `LOCAL_MAX_COLOR_LAYERS` is now
 4: 10, 6: 7, 8: 6, and both the local slider and the persisted-state clamp read
 that table.
 
-Measured with a fresh worker (warm HTTP cache), 120x150 mesh, 48 quantized
-colors, a 48x60 mm rectangle and the offline six-/eight-PLA palettes:
+Measured with a fresh worker (warm HTTP cache) on the earlier 120×150 mesh,
+48 quantized colors, a 48x60 mm rectangle and the offline six-/eight-PLA
+palettes. Catalog build rows are independent of the mesh grid; the later
+10 px/mm alignment changed mesh size and output size, not the candidate
+universe:
 
 | Case | Raw candidates | Retained rows | Catalog build | Pyodide heap growth | Total wall | Main-thread max gap |
 |---|---:|---:|---:|---:|---:|---:|
@@ -607,7 +607,7 @@ Measure:
 - peak Pyodide heap;
 - retained rows after dedup;
 - WASM search time;
-- whether the browser tab remains responsive.
+- whether the exact build completes without an allocation failure.
 
 If it passes, update the capability table:
 - 5: 9
@@ -645,26 +645,23 @@ Do not mix sampling with exactness claims. If sampling is adopted, document
 that 6x9+ uses a bounded candidate set, and keep the exact path for 6x7 /
 8x6.
 
-## 7. Phase 4: performance and catalog optimization (after correctness)
+## 7. Phase 4: catalog optimization (after correctness)
 
 Ordered by value/risk:
 
-1. Measure the real 6x5 / 8x5 timings first. They are expected to be small;
-   do not optimize before measuring.
-2. Cache project catalogs across worker restarts (OPFS/IndexedDB) keyed by
+1. Cache project catalogs across worker restarts (OPFS/IndexedDB) keyed by
    the existing `catalog_key` descriptor hash.
-3. Reduce catalog build memory:
+2. Reduce catalog build working memory for large candidate counts:
    - avoid the full 16.7M `seen` / `reaches_maximum` bool arrays for small
      candidate counts; size them to the actual packed range or use a hash set;
    - chunk `_predict_linear` and `np.unique` more aggressively;
    - release intermediate arrays before allocating the next layer.
-4. Exact budget extension to 2,097,152 (6x8 / 8x7), if measurements allow.
-5. Sampling/pruning for 6x9+ / 8x8+.
-6. Precompute/ship catalogs for common offline 6/8 material sets.
-7. Mesh/search performance for 240x300 high fidelity; keep 120x150 as the
-   default for 6/8.
-8. Do not optimize by changing the recipe order, backing padding, or
-   `dynamic_order` mapping; those are correctness contracts covered by
+3. Exact budget extension to 2,097,152 (6x8 / 8x7), if the exact build
+   completes.
+4. Sampling/pruning for 6x9+ / 8x8+.
+5. Precompute/ship catalogs for common offline 6/8 material sets.
+6. Do not change the recipe order, backing padding, or `dynamic_order` mapping;
+   those are correctness contracts covered by
    `integration-app/validation/verify_recipe_mapping.py`.
 
 ## 8. Printer / profile constraints

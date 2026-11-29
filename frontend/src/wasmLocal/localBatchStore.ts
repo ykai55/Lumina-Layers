@@ -25,7 +25,6 @@ import {
   loadLocalLutRuntime,
   type LocalWasmIssue,
 } from "./prepareLocalExport";
-import { useLocalWasmUi } from "./uiStore";
 
 export type LocalBatchStatus =
   | "pending"
@@ -138,8 +137,7 @@ export const useLocalBatchStore = create<LocalBatchUiState>((set, get) => ({
     if (get().running) return;
     const state = useConverterStore.getState();
     const settings = useSettingsStore.getState();
-    const pixelScaleMm = useLocalWasmUi.getState().highFidelity ? 0.2 : 0.4;
-    const plan = planLocalBatch(state, settings, pixelScaleMm);
+    const plan = planLocalBatch(state, settings);
     if (plan.files.length === 0) {
       set({ error: "local_batch_no_files" });
       return;

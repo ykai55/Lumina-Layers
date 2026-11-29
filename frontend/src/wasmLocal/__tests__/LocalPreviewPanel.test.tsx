@@ -135,7 +135,6 @@ function currentPlanKey(): string {
     inspectLocalWasm(
       useConverterStore.getState(),
       useSettingsStore.getState(),
-      0.4,
     ),
   );
 }
@@ -171,7 +170,6 @@ describe("LocalPreviewPanel", () => {
     useLocalWasmUi.setState({
       open: false,
       autoStart: false,
-      highFidelity: false,
       lastResult: null,
       preview: null,
       previewRun: {
@@ -402,13 +400,13 @@ describe("LocalPreviewPanel", () => {
     });
   });
 
-  it("clears a retained result when the pixel scale changes", async () => {
+  it("clears a retained result when the quantize palette changes", async () => {
     storeResultForCurrentPlan();
     render(<LocalPreviewPanel />);
     expect(screen.getByText(zh("local_preview_top_layer"))).toBeInTheDocument();
 
     act(() => {
-      useLocalWasmUi.setState({ highFidelity: true });
+      useConverterStore.setState({ quantize_colors: 64 });
     });
 
     await waitFor(() => {

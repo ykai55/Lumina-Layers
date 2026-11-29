@@ -287,7 +287,6 @@ describe("auto dynamic range plan wiring", () => {
       inspectLocalWasm(useConverterStore.getState(), useSettingsStore.getState()),
     );
     useLocalWasmUi.setState({
-      highFidelity: false,
       preview: null,
       lastResult: { planKey, result: {} as LocalWasmResult },
     });

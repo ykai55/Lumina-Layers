@@ -92,11 +92,18 @@ const PYTHON_FILES = [
   [path.join(REPO, "core/recipe_order.py"), "python/core/recipe_order.py"],
   [path.join(REPO, "core/pipeline/__init__.py"), "python/core/pipeline/__init__.py"],
   [path.join(REPO, "core/pipeline/processing_ops/__init__.py"), "python/core/pipeline/processing_ops/__init__.py"],
+  [path.join(REPO, "core/pipeline/processing_ops/bilateral_filter.py"), "python/core/pipeline/processing_ops/bilateral_filter.py"],
+  [path.join(REPO, "core/pipeline/processing_ops/color_histogram.py"), "python/core/pipeline/processing_ops/color_histogram.py"],
   [path.join(REPO, "core/pipeline/processing_ops/dynamic_range_compressor.py"), "python/core/pipeline/processing_ops/dynamic_range_compressor.py"],
+  [path.join(REPO, "core/pipeline/processing_ops/kmeans_quantizer.py"), "python/core/pipeline/processing_ops/kmeans_quantizer.py"],
   [path.join(REPO, "core/pipeline/processing_ops/lut_color_matcher.py"), "python/core/pipeline/processing_ops/lut_color_matcher.py"],
+  [path.join(REPO, "core/pipeline/processing_ops/median_filter.py"), "python/core/pipeline/processing_ops/median_filter.py"],
+  [path.join(REPO, "core/pipeline/processing_ops/raster_quantize.py"), "python/core/pipeline/processing_ops/raster_quantize.py"],
+  [path.join(REPO, "core/pipeline/processing_ops/raster_scale.py"), "python/core/pipeline/processing_ops/raster_scale.py"],
   [path.join(REPO, "utils/lut_manager.py"), "python/utils/lut_manager.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_algorithms.py"), "python/local_algorithms.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_lut_bridge.py"), "python/local_lut_bridge.py"],
+  [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_pipeline.py"), "python/local_pipeline.py"],
 ];
 
 // LUT recipe assets stay in this repository; Pyodide reads them through

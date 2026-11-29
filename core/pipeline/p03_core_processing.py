@@ -223,9 +223,10 @@ def _run_material_archive_branch(ctx: dict) -> dict:
         ensure_not_worse_than_smaller_N,
         map_pixels_to_materials,
     )
-    from core.pipeline.processing_ops.bilateral_filter import apply_bilateral_filter
     from core.pipeline.processing_ops.kmeans_quantizer import quantize_colors as kmeans_quantize
-    from core.pipeline.processing_ops.median_filter import apply_median_filter
+    from core.pipeline.processing_ops.raster_quantize import (
+        quantize_high_fidelity_raster,
+    )
 
     _t0 = time.perf_counter()
 
@@ -527,10 +528,10 @@ def _run_material_archive_branch(ctx: dict) -> dict:
                 mask=mask_solid,
             )
     else:
-        rgb_processed = apply_bilateral_filter(rgb_arr, 10)
-        rgb_processed = apply_median_filter(rgb_processed, 0)
-        quantized_image = kmeans_quantize(rgb_processed, quantize_colors_n)
-        del rgb_processed
+        quantized_image = quantize_high_fidelity_raster(
+            rgb_arr,
+            quantize_colors_n,
+        )
     # Source/compositing buffers are no longer needed once quantization is
     # complete. Release them before allocating the per-pixel layer tensor.
     del rgb_arr, img_arr, alpha_arr
