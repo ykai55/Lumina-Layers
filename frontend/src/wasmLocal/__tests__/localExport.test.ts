@@ -466,7 +466,7 @@ describe("buildMaterialLayerPreviews", () => {
   }));
 
   function payload(
-    labels: Uint8Array,
+    labels: Uint8Array | Int16Array,
     colorLayers: number,
     materialCount = colorLayers,
     width = 2,
@@ -536,5 +536,26 @@ describe("buildMaterialLayerPreviews", () => {
     );
 
     expect(previews).toEqual([]);
+  });
+
+  it("renders air labels as transparent instead of palette index 0", () => {
+    const labels = new Int16Array([0, -1, 1, -1]);
+    const colorLayers = 5;
+    const previews = buildMaterialLayerPreviews(
+      payload(labels, colorLayers, colorLayers),
+      colorLayers,
+    );
+
+    expect(previews).toHaveLength(colorLayers);
+    for (const preview of previews) {
+      const alpha = Array.from(preview.rgba).filter((_, index) => index % 4 === 3);
+      const rgbAtZero = Array.from(preview.rgba.slice(0, 3));
+      const rgbAtAir = Array.from(preview.rgba.slice(4, 7));
+      expect(alpha).toEqual([255, 0, 255, 0]);
+      expect(rgbAtAir).toEqual([0, 0, 0]);
+      if (preview.layer === 1) {
+        expect(rgbAtZero).toEqual(PALETTE[0].estimated_rgb);
+      }
+    }
   });
 });

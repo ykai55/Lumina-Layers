@@ -135,4 +135,47 @@ describe("local isolated cleanup bridge", () => {
     expect(result.fallback_bridge).toEqual(result.fallback_expected);
     expect(result.fallback_bridge_count).toBe(result.fallback_expected_count);
   });
+
+  it("applies air after cleanup without letting air become a colour", () => {
+    const air = runPythonBridgeTest(`
+import json
+import numpy as np
+from local_algorithms import cleanup_label_grid
+
+width = 7
+height = 7
+labels = np.full((height, width), 2, dtype=np.uint8)
+# Isolated colour pixel whose eight neighbours are transparent background.
+labels[3, 3] = 1
+# Transparent pixel inside the solid region.
+labels[1, 1] = 2
+air_mask = np.zeros((height, width), dtype=bool)
+air_mask[2:5, 2:5] = True
+air_mask[3, 3] = False
+air_mask[1, 1] = True
+recipes = np.asarray([[0, 1], [1, 0], [2, 2]], dtype=np.int32).reshape(-1)
+
+cleaned, replaced = cleanup_label_grid(
+    labels.reshape(-1),
+    width,
+    height,
+    recipes,
+    2,
+    3,
+    air_mask=air_mask.reshape(-1),
+)
+grid = cleaned.reshape(height, width)
+print(json.dumps({
+    "airCells": int(np.count_nonzero(grid[air_mask] != -1)),
+    "isolatedColour": int(grid[3, 3]),
+    "innerAir": int(grid[1, 1]),
+    "replaced": int(replaced),
+}))
+`) as { airCells: number; isolatedColour: number; innerAir: number; replaced: number };
+
+    expect(air.airCells).toBe(0);
+    expect(air.isolatedColour).toBe(2);
+    expect(air.innerAir).toBe(-1);
+    expect(air.replaced).toBe(1);
+  });
 });

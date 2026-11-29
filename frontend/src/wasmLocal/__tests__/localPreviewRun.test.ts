@@ -191,6 +191,26 @@ describe("generateLocalPreview", () => {
     expect(worker.messages[0].data.config).toHaveProperty("materialsBytes");
   });
 
+  it("renders air labels as transparent in the top and layer previews", async () => {
+    const { generateLocalPreview } = await import("../localExport");
+    const preview = generateLocalPreview(input());
+    const worker = FakeWorker.instances[0];
+    const run = await waitForRunMessage(worker);
+    const payload = pipelineResult(String(run.data.runId));
+    const labels = new Int16Array(WIDTH * HEIGHT);
+    labels[0] = -1;
+    payload.meshLabels = labels;
+    worker.emit(payload);
+
+    const result = await preview;
+    expect(result.preview).not.toBeNull();
+    expect(Array.from(result.preview!.rgba.slice(0, 4))).toEqual([0, 0, 0, 0]);
+    expect(Array.from(result.preview!.rgba.slice(4, 8))[3]).toBe(255);
+    for (const layerPreview of result.layerPreviews) {
+      expect(Array.from(layerPreview.rgba.slice(0, 4))).toEqual([0, 0, 0, 0]);
+    }
+  });
+
   it("lets a later generation reuse the preview's worker and image/material cache", async () => {
     const localExport = await import("../localExport");
     const previewInput = input();

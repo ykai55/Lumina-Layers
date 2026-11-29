@@ -7,15 +7,19 @@ import {
 import { REPO_ROOT, runPythonBridgeTest } from "./pythonBridge";
 
 const IMAGE = `${REPO_ROOT}/tests/fixtures/local_parity/gradient_64x48.png`;
+const TRANSPARENT_IMAGE = `${REPO_ROOT}/tests/fixtures/local_parity/transparent_200x150.png`;
 const LUT = `${REPO_ROOT}/tests/fixtures/frozen_assets/luts/8c/Aliz&PLA&8色红-黄-蓝-品红-青-白-绿-黑&20260213.npy`;
 
 interface OracleParity {
   dimsMatch: boolean;
+  maskMatch: boolean;
   paletteMatch: boolean;
   indicesMatch: boolean;
   recipesMatch: boolean;
   matrixMatch: boolean;
   matchedRgbMatch: boolean;
+  airLabelsMatch: boolean;
+  airPixelCount: number;
   palette: number[][];
   indices: number[];
   recipes: number[][];
@@ -125,6 +129,105 @@ print(json.dumps({
     expect(parity.indices).toHaveLength(8);
     expect(parity.recipes).toHaveLength(8);
     expect(parity.recipes[0]).toHaveLength(5);
+    expect(parity.palette).toEqual([...parity.palette].sort((a, b) => (
+      a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+    )));
+    expect(parity.pixelsPerMm).toBe(LOCAL_HIGH_FIDELITY_PIXELS_PER_MM);
+    expect(parity.pixelScaleMm).toBeCloseTo(LOCAL_HIGH_FIDELITY_PIXEL_MM);
+  });
+
+  it("marks transparent pixels as air like LuminaImageProcessor", () => {
+    const parity = runPythonBridgeTest(`
+import json
+import numpy as np
+
+from config import ModelingMode
+from core.image_processing import LuminaImageProcessor, _unique_rgb_rows_fast
+from local_algorithms import cleanup_label_grid
+from local_lut_bridge import load_local_lut, match_centers
+from local_pipeline import run_browser_high_fidelity_raster
+
+image_path = ${JSON.stringify(TRANSPARENT_IMAGE)}
+lut_path = ${JSON.stringify(LUT)}
+raw = open(image_path, "rb").read()
+
+loaded = load_local_lut(lut_path, require_runtime=True)
+local = run_browser_high_fidelity_raster(
+    raw,
+    target_width_mm=20.0,
+    quantize_colors=8,
+    auto_dynamic_range=True,
+    lut_rgb=loaded["_rgb"],
+    preview_max_width=300,
+    preview_max_height=375,
+)
+palette = local["palette"]
+indices = match_centers(loaded["handle"], palette)
+recipes = loaded["_stacks"][indices]
+air = ~local["mask_solid"]
+cleaned, _replaced = cleanup_label_grid(
+    local["labels"].reshape(-1),
+    local["labels"].shape[1],
+    local["labels"].shape[0],
+    recipes.reshape(-1),
+    5,
+    palette.shape[0],
+    air_mask=air.reshape(-1),
+)
+cleaned_labels = cleaned.reshape(local["labels"].shape)
+local_matrix = recipes[np.maximum(cleaned_labels, 0)]
+local_matrix[cleaned_labels < 0] = -1
+local_rgb = loaded["_rgb"][indices][np.maximum(cleaned_labels, 0)]
+
+processor = LuminaImageProcessor(lut_path, "8-Color Max", color_layers=5)
+backend = processor.process_image(
+    image_path,
+    20.0,
+    ModelingMode.HIGH_FIDELITY,
+    8,
+    blur_kernel=0,
+    smooth_sigma=10,
+)
+backend_colors = _unique_rgb_rows_fast(backend["quantized_image"].reshape(-1, 3))
+backend_indices = np.asarray(
+    processor._match_high_fidelity_unique_colors(backend_colors),
+    dtype=np.int32,
+)
+backend_recipes = processor.ref_stacks[backend_indices]
+solid = backend["mask_solid"]
+
+print(json.dumps({
+    "dimsMatch": local["target_size"] == (backend["dimensions"][1], backend["dimensions"][0]),
+    "maskMatch": bool(np.array_equal(local["mask_solid"], backend["mask_solid"])),
+    "paletteMatch": bool(np.array_equal(palette, backend_colors)),
+    "indicesMatch": bool(np.array_equal(indices, backend_indices)),
+    "recipesMatch": bool(np.array_equal(recipes, backend_recipes)),
+    "matrixMatch": bool(np.array_equal(local_matrix, backend["material_matrix"])),
+    "matchedRgbMatch": bool(np.array_equal(local_rgb[solid], backend["matched_rgb"][solid])),
+    "airLabelsMatch": bool(np.all(cleaned_labels[~solid] == -1)),
+    "airPixelCount": int(np.count_nonzero(~solid)),
+    "palette": palette.tolist(),
+    "indices": indices.tolist(),
+    "recipes": recipes.tolist(),
+    "pixelsPerMm": int(local["pixels_per_mm"]),
+    "pixelScaleMm": float(local["pixel_scale_mm"]),
+    "localSize": [int(local["target_size"][0]), int(local["target_size"][1])],
+    "backendDimensions": [int(backend["dimensions"][0]), int(backend["dimensions"][1])],
+    "dynamicRangeApplied": bool(local["dynamic_range"]["applied"]),
+}))
+`) as OracleParity;
+
+    expect(parity.dimsMatch).toBe(true);
+    expect(parity.maskMatch).toBe(true);
+    expect(parity.paletteMatch).toBe(true);
+    expect(parity.indicesMatch).toBe(true);
+    expect(parity.recipesMatch).toBe(true);
+    expect(parity.matrixMatch).toBe(true);
+    expect(parity.matchedRgbMatch).toBe(true);
+    expect(parity.airLabelsMatch).toBe(true);
+    expect(parity.airPixelCount).toBeGreaterThan(0);
+    expect(parity.localSize).toEqual([150, 200]);
+    expect(parity.backendDimensions).toEqual([200, 150]);
     expect(parity.palette).toEqual([...parity.palette].sort((a, b) => (
       a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
     )));

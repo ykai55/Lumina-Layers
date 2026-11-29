@@ -173,6 +173,9 @@ function validateMeshMessage(message) {
     backingMaterial,
   } = message;
   if (labels.length !== width * height) throw new Error("mesh label length mismatch");
+  if (!(labels instanceof Int16Array)) {
+    throw new Error("mesh labels must be an Int16Array with -1 for air");
+  }
   if (!(colorLayers >= 1) || !(backingLayers >= 1)) {
     throw new Error("color and backing layer counts must be positive");
   }
@@ -221,12 +224,29 @@ function buildRoleModel(message, role) {
     }
     for (let layer = 0; layer < colorLayers; layer++) {
       const layerLabels = new Int16Array(cellCount);
-      for (let i = 0; i < cellCount; i++) layerLabels[i] = palette[labels[i]][layer];
+      for (let i = 0; i < cellCount; i++) {
+        const label = labels[i];
+        // -1 is air: keep it in every colour layer so the mesher emits no
+        // surface across transparent cells.
+        if (label < 0) {
+          layerLabels[i] = -1;
+          continue;
+        }
+        if (label >= targetCount) {
+          throw new Error(`pixel ${i} label ${label} is outside the target palette`);
+        }
+        layerLabels[i] = palette[label][layer];
+      }
       layers.push({ z0: layer, z1: layer + 1, labels: layerLabels });
     }
   }
   if (role !== "model") {
-    const backing = new Int16Array(cellCount).fill(backingMaterial);
+    const backing = new Int16Array(cellCount);
+    for (let i = 0; i < cellCount; i++) {
+      // Backing follows the solid footprint, like the backend's default
+      // backing_mask = mask_solid. Air cells stay open through all layers.
+      backing[i] = labels[i] >= 0 ? backingMaterial : -1;
+    }
     const z0 = role === "combined" ? colorLayers : 0;
     layers.push({ z0, z1: z0 + backingLayers, labels: backing });
   }

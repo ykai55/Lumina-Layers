@@ -247,8 +247,14 @@ The local raster path now follows the backend high-fidelity order exactly:
 5. `quantize_high_fidelity_raster()` from
    `core/pipeline/processing_ops/raster_quantize.py` runs bilateral sigma 10,
    median kernel 0 and the shared K-Means quantizer;
-6. `count_visible_rgb()` supplies the lexicographically sorted palette;
-7. `match_centers()` resolves LUT indices and recipes.
+6. `count_visible_rgb()` over the full quantized grid supplies the
+   lexicographically sorted palette, the same colour set as
+   `_unique_rgb_rows_fast` (including colours that survive only in
+   transparent regions);
+7. `match_centers()` resolves LUT indices and recipes;
+8. shared isolated-pixel cleanup runs on palette labels, then
+   `mask_solid` (`alpha >= MIN_PRINTABLE_ALPHA`) writes `-1` air labels,
+   mirroring `_apply_cleanup` followed by `_finalize_process_result`.
 
 The old worker `cv2.kmeans` block, its 200,000-pixel random sample, its
 `kmeansAttempts`/`kmeansIter`/`kmeansEps` configuration, the luma palette sort
@@ -259,18 +265,26 @@ labels and never drives generation.
 Parity: `localPipelineParity.test.ts` runs the fixed 64×48 fixture with the 8c
 LUT. It compares the local palette, LUT indices, recipes, cleaned material
 matrix and matched RGB with `LuminaImageProcessor.process_image()` on the same
-target width. The backend test `tests/test_raster_quantize_unit.py` pins the
+target width. A 200×150 transparent fixture repeats that comparison for
+`mask_solid`, palette/indices/recipes, the cleaned `material_matrix` including
+`-1` air cells, and matched RGB on non-air cells; it also asserts every air
+label is `-1`. The backend test `tests/test_raster_quantize_unit.py` pins the
 extracted quantizer to the previous inline bilateral → median → K-Means
 sequence and pins `_calc_dimensions` to the shared scale. A second browser test
 patches the shared quantizer, asserts it is called once, and compares the
 resized RGB with a direct NEAREST resize.
 
+Air labels are `int16` at the worker boundary (`-1` cannot collide with a
+palette index). The mesh worker keeps `-1` in every colour layer and in the
+backing footprint, so the shared mesher skips those cells instead of emitting
+side, top or bottom faces. The 2D material maps paint air with alpha 0 rather
+than palette index 0, and the same grid feeds the mesh worker and 3MF writer.
+
 Remaining differences (verified):
 
-- Alpha/transparency: the local mesh has no air label. Transparent pixels are
-  quantized with the rest of the image and assigned the palette fallback,
-  while the backend sets `material_matrix = -1` for them. The local path also
-  rejects an image with no visible pixels.
+- Fully transparent input: the local worker fails before meshing with
+  "no printable pixels", while the backend image processor can return an
+  all-air material matrix.
 - Crop/edit: replacement regions, recipe overrides, free colours and colour
   remaps stay backend-only; `inspectLocalWasm` rejects them.
 - SVG: the local path rejects SVG input; the backend rasterizer/vector engine

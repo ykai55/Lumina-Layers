@@ -205,11 +205,18 @@ interface CatalogMaterialEntry {
   estimated_rgb?: number[] | null;
 }
 
+/**
+ * Mesh-cell labels are palette indices with ``-1`` for air. Older callers and
+ * tests use ``Uint8Array``; the worker now transfers ``Int16Array`` so the
+ * sentinel survives without wrapping to palette index 255.
+ */
+export type LocalLabelGrid = Uint8Array | Int16Array;
+
 interface PipelinePayload {
   runId: string;
   paletteSource: string;
   meshShape: { width: number; height: number };
-  meshLabels: Uint8Array;
+  meshLabels: LocalLabelGrid;
   meshRecipes: number[] | null;
   settings: {
     quantizeColors: number;
@@ -631,7 +638,7 @@ function previewRgb(entry: CatalogMaterialEntry | undefined): readonly [number, 
  */
 export interface MaterialPreviewPayload {
   meshShape: { width: number; height: number };
-  meshLabels: Uint8Array;
+  meshLabels: LocalLabelGrid;
   meshRecipes: ArrayLike<number> | null;
   catalog: { material_palette?: Array<{ estimated_rgb?: number[] | null }> | null };
 }
@@ -658,7 +665,8 @@ function paintMaterialLayer(
   if (!Number.isFinite(sourceWidth) || !Number.isFinite(sourceHeight) || sourceWidth <= 0 || sourceHeight <= 0) {
     return null;
   }
-  if (!(labels instanceof Uint8Array) || labels.length !== sourceWidth * sourceHeight) return null;
+  if (!(labels instanceof Uint8Array) && !(labels instanceof Int16Array)) return null;
+  if (labels.length !== sourceWidth * sourceHeight) return null;
   if (!Number.isInteger(colorLayers) || colorLayers <= 0) return null;
   if (!Number.isInteger(layerOffset) || layerOffset < 0 || layerOffset >= colorLayers) return null;
   if (!recipes || recipes.length === 0) return null;
@@ -681,12 +689,18 @@ function paintMaterialLayer(
         sourceWidth - 1,
         Math.floor(((x + 0.5) * sourceWidth) / width),
       );
-      const recipeIndex = labels[sourceRow + sourceX] * colorLayers + layerOffset;
+      const label = labels[sourceRow + sourceX];
+      const offset = (y * width + x) * 4;
+      if (label < 0) {
+        // Air cells have no material. Leave RGB at zero and make the map
+        // transparent instead of painting palette index 0.
+        continue;
+      }
+      const recipeIndex = label * colorLayers + layerOffset;
       const material = recipeIndex >= 0 && recipeIndex < recipes.length ? recipes[recipeIndex] : -1;
       const color = Number.isInteger(material) && material >= 0 && material < colors.length
         ? colors[material]
         : PREVIEW_FALLBACK_RGB;
-      const offset = (y * width + x) * 4;
       rgba[offset] = color[0];
       rgba[offset + 1] = color[1];
       rgba[offset + 2] = color[2];

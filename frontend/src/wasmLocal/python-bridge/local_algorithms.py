@@ -24,6 +24,7 @@ def cleanup_label_grid(
     recipes=None,
     color_layers=None,
     target_count=None,
+    air_mask=None,
 ):
     """Clean one target-label grid through ``core.isolated_pixel_cleanup``.
 
@@ -32,13 +33,32 @@ def cleanup_label_grid(
     so it also equals the isolated count. When recipes are missing or too
     short, each label is treated as its own one-layer stack, matching the
     worker's old label-only fallback.
+
+    ``labels`` stay palette indices for the cleanup itself, because the
+    backend cleans the full recipe matrix and only then sets transparent
+    cells to ``-1`` in ``_finalize_process_result``. ``air_mask`` marks those
+    transparent cells (``True`` = air); after cleanup they become ``-1`` and
+    can never be replaced by a colour. The returned grid is ``int16`` so the
+    ``-1`` sentinel survives the worker boundary without a uint8 wrap.
     """
     width = int(width)
     height = int(height)
-    label_array = np.asarray(labels, dtype=np.uint8)
+    label_array = np.asarray(labels, dtype=np.int16)
     if label_array.size != width * height:
         raise ValueError("isolated cleanup label grid size mismatch")
     label_array = label_array.reshape(height, width)
+    if np.any(label_array < 0):
+        raise ValueError(
+            "isolated cleanup labels must be palette indices; pass air_mask "
+            "for transparent cells"
+        )
+
+    air = None
+    if air_mask is not None:
+        air = np.asarray(air_mask, dtype=bool)
+        if air.size != width * height:
+            raise ValueError("isolated cleanup air mask size mismatch")
+        air = air.reshape(height, width)
 
     material_matrix = None
     if recipes is not None:
@@ -49,7 +69,10 @@ def cleanup_label_grid(
         if layers > 0 and count > 0 and recipe_array.size >= required:
             recipe_array = recipe_array[:required].reshape(count, layers)
             if label_array.size and int(label_array.max()) >= count:
-                raise ValueError("isolated cleanup label is outside the recipe table")
+                raise ValueError(
+                    "isolated cleanup label "
+                    f"{int(label_array.max())} is outside the recipe table ({count})"
+                )
             material_matrix = recipe_array[label_array]
     if material_matrix is None:
         material_matrix = label_array[..., None]
@@ -64,8 +87,10 @@ def cleanup_label_grid(
             target_map,
         )
     )
-    cleaned_labels = np.ascontiguousarray(cleaned_target[..., 0], dtype=np.uint8)
+    cleaned_labels = np.ascontiguousarray(cleaned_target[..., 0], dtype=np.int16)
     replaced = int(np.count_nonzero(cleaned_labels != label_array))
+    if air is not None:
+        cleaned_labels[air] = -1
     return cleaned_labels, replaced
 
 

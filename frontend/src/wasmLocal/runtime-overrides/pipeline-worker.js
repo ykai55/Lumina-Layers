@@ -99,6 +99,17 @@ function intOr(value, fallback) {
   return Number.isFinite(n) ? Math.trunc(n) : fallback;
 }
 
+/**
+ * Read an int16 label grid written by the Python bridge. The copy keeps the
+ * transferred buffer independent of Pyodide's MEMFS; every label fits int16
+ * and -1 is the air sentinel.
+ */
+function readInt16File(path) {
+  const bytes = state.pyodide.FS.readFile(path).slice();
+  if (bytes.byteLength % 2 !== 0) throw new Error(`int16 label file has odd size: ${path}`);
+  return new Int16Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 2);
+}
+
 function normalizeConfig(raw) {
   const input = raw || {};
   const settings = input.settings || {};
@@ -1010,29 +1021,31 @@ if palette_source == "reference":
     chunk = int(cfg["label_chunk"])
     pixels_rgb = rgb.reshape(-1, 3).astype(np.float32)
     centers_f32 = centers_u8.astype(np.float32)
-    labels = np.empty(pixels_rgb.shape[0], dtype=np.uint8)
+    labels = np.empty(pixels_rgb.shape[0], dtype=np.int16)
     for start in range(0, pixels_rgb.shape[0], chunk):
         block = pixels_rgb[start:start + chunk]
         distance = np.sum(
             (block[:, None, :] - centers_f32[None, :, :]) ** 2,
             axis=2,
         )
-        labels[start:start + chunk] = np.argmin(distance, axis=1).astype(np.uint8)
+        labels[start:start + chunk] = np.argmin(distance, axis=1).astype(np.int16)
     mesh_lab = cv2.cvtColor(
         rgb.astype(np.float32) / 255.0,
         cv2.COLOR_RGB2LAB,
     ).reshape(-1, 3).astype(np.float64)
-    mesh_labels = np.empty(mesh_lab.shape[0], dtype=np.uint8)
+    mesh_labels = np.empty(mesh_lab.shape[0], dtype=np.int16)
     for start in range(0, mesh_lab.shape[0], chunk):
         block = mesh_lab[start:start + chunk]
         distance = np.sum(
             (block[:, None, :] - centers_lab[None, :, :]) ** 2,
             axis=2,
         )
-        mesh_labels[start:start + chunk] = np.argmin(distance, axis=1).astype(np.uint8)
+        mesh_labels[start:start + chunk] = np.argmin(distance, axis=1).astype(np.int16)
     labels = labels.reshape(th, tw)
     mesh_labels = mesh_labels.reshape(th, tw)
+    mask_solid = prepared["mask_solid"]
     preview_labels = downsample_grid(labels, preview_w, preview_h)
+    preview_mask_solid = downsample_grid(mask_solid, preview_w, preview_h)
     preview_rgb = downsample_grid(rgb, preview_w, preview_h)
     preview_counts = np.bincount(
         preview_labels.reshape(-1),
@@ -1060,13 +1073,13 @@ else:
     rgb = analyzed["rgb"]
     th, tw = rgb.shape[:2]
     palette = analyzed["palette"]
-    if palette.shape[0] == 0:
-        raise ValueError("The image has no printable pixels after transparency masking")
     if palette.shape[0] > quantize_colors:
         raise ValueError("The visible palette exceeds the requested quantize budget")
     preview_labels = analyzed["preview_labels"]
     mesh_labels = analyzed["labels"]
     preview_rgb = analyzed["preview_rgb"]
+    mask_solid = analyzed["mask_solid"]
+    preview_mask_solid = analyzed["preview_mask_solid"]
     preview_counts = np.bincount(
         preview_labels.reshape(-1),
         minlength=palette.shape[0],
@@ -1086,14 +1099,21 @@ else:
         lut_indices = match_centers(cfg["lut_handle"], palette)
         lut_recipes = lut_stacks[lut_indices].tolist()
 
+if not np.any(mask_solid):
+    raise ValueError("The image has no printable pixels after transparency masking")
+
 with open("/tmp/bridge_preview.rgb", "wb") as handle:
     handle.write(np.ascontiguousarray(preview_rgb, dtype=np.uint8).tobytes())
 with open("/tmp/bridge_mesh_preview.rgb", "wb") as handle:
     handle.write(np.ascontiguousarray(rgb, dtype=np.uint8).tobytes())
-with open("/tmp/bridge_preview_labels.u8", "wb") as handle:
-    handle.write(np.ascontiguousarray(preview_labels, dtype=np.uint8).tobytes())
-with open("/tmp/bridge_mesh_labels.u8", "wb") as handle:
-    handle.write(np.ascontiguousarray(mesh_labels, dtype=np.uint8).tobytes())
+with open("/tmp/bridge_preview_labels.i16", "wb") as handle:
+    handle.write(np.ascontiguousarray(preview_labels, dtype=np.int16).tobytes())
+with open("/tmp/bridge_mesh_labels.i16", "wb") as handle:
+    handle.write(np.ascontiguousarray(mesh_labels, dtype=np.int16).tobytes())
+with open("/tmp/bridge_preview_air.u8", "wb") as handle:
+    handle.write(np.ascontiguousarray(~preview_mask_solid, dtype=np.uint8).tobytes())
+with open("/tmp/bridge_mesh_air.u8", "wb") as handle:
+    handle.write(np.ascontiguousarray(~mask_solid, dtype=np.uint8).tobytes())
 
 json.dumps({
     "preview_shape": [int(preview_labels.shape[0]), int(preview_labels.shape[1])],
@@ -1129,20 +1149,22 @@ if cfg.get("recipes"):
     recipes = np.fromfile(cfg["recipes"], dtype=np.int32)
 
 preview_labels, preview_replaced = cleanup_label_grid(
-    np.fromfile(cfg["preview_labels"], dtype=np.uint8),
+    np.fromfile(cfg["preview_labels"], dtype=np.int16),
     int(cfg["preview_width"]),
     int(cfg["preview_height"]),
     recipes,
     int(cfg["color_layers"]),
     int(cfg["target_count"]),
+    air_mask=np.fromfile(cfg["preview_air"], dtype=np.uint8).astype(bool),
 )
 mesh_labels, mesh_replaced = cleanup_label_grid(
-    np.fromfile(cfg["mesh_labels"], dtype=np.uint8),
+    np.fromfile(cfg["mesh_labels"], dtype=np.int16),
     int(cfg["mesh_width"]),
     int(cfg["mesh_height"]),
     recipes,
     int(cfg["color_layers"]),
     int(cfg["target_count"]),
+    air_mask=np.fromfile(cfg["mesh_air"], dtype=np.uint8).astype(bool),
 )
 preview_labels.tofile(cfg["preview_output"])
 mesh_labels.tofile(cfg["mesh_output"])
@@ -1449,11 +1471,29 @@ async function computeFullRes(message) {
   }, [labels.buffer]);
 }
 
-async function runLocalCleanup(labels, previewShape, meshLabels, meshShape, recipes, config, targetCount) {
+async function runLocalCleanup(
+  labels,
+  previewShape,
+  previewAir,
+  meshLabels,
+  meshShape,
+  meshAir,
+  recipes,
+  config,
+  targetCount,
+) {
   const pyodide = state.pyodide;
   const started = now();
-  pyodide.FS.writeFile("/tmp/cleanup_preview_labels.u8", labels);
-  pyodide.FS.writeFile("/tmp/cleanup_mesh_labels.u8", meshLabels);
+  pyodide.FS.writeFile(
+    "/tmp/cleanup_preview_labels.i16",
+    new Uint8Array(labels.buffer, labels.byteOffset, labels.byteLength),
+  );
+  pyodide.FS.writeFile(
+    "/tmp/cleanup_mesh_labels.i16",
+    new Uint8Array(meshLabels.buffer, meshLabels.byteOffset, meshLabels.byteLength),
+  );
+  pyodide.FS.writeFile("/tmp/cleanup_preview_air.u8", previewAir);
+  pyodide.FS.writeFile("/tmp/cleanup_mesh_air.u8", meshAir);
   const hasRecipes =
     recipes != null &&
     Number.isFinite(Number(recipes.length)) &&
@@ -1465,8 +1505,10 @@ async function runLocalCleanup(labels, previewShape, meshLabels, meshShape, reci
     );
   }
   pyodide.globals.set("CLEANUP_CONFIG", JSON.stringify({
-    preview_labels: "/tmp/cleanup_preview_labels.u8",
-    mesh_labels: "/tmp/cleanup_mesh_labels.u8",
+    preview_labels: "/tmp/cleanup_preview_labels.i16",
+    mesh_labels: "/tmp/cleanup_mesh_labels.i16",
+    preview_air: "/tmp/cleanup_preview_air.u8",
+    mesh_air: "/tmp/cleanup_mesh_air.u8",
     // No usable recipe table means each label is its own one-layer stack,
     // matching the old stackIds=null fallback.
     recipes: hasRecipes ? "/tmp/cleanup_recipes.i32" : null,
@@ -1476,13 +1518,13 @@ async function runLocalCleanup(labels, previewShape, meshLabels, meshShape, reci
     mesh_height: meshShape.height,
     color_layers: config.colorLayers,
     target_count: targetCount,
-    preview_output: "/tmp/cleanup_preview_labels_cleaned.u8",
-    mesh_output: "/tmp/cleanup_mesh_labels_cleaned.u8",
+    preview_output: "/tmp/cleanup_preview_labels_cleaned.i16",
+    mesh_output: "/tmp/cleanup_mesh_labels_cleaned.i16",
   }));
   const raw = await pyodide.runPythonAsync(LOCAL_CLEANUP_PIPELINE);
   const stats = JSON.parse(raw);
-  const previewLabels = pyodide.FS.readFile("/tmp/cleanup_preview_labels_cleaned.u8").slice();
-  const cleanedMeshLabels = pyodide.FS.readFile("/tmp/cleanup_mesh_labels_cleaned.u8").slice();
+  const previewLabels = readInt16File("/tmp/cleanup_preview_labels_cleaned.i16");
+  const cleanedMeshLabels = readInt16File("/tmp/cleanup_mesh_labels_cleaned.i16");
   if (previewLabels.length !== previewShape.width * previewShape.height) {
     throw new Error("preview cleanup label length mismatch");
   }
@@ -1694,14 +1736,18 @@ async function runPipeline(runId, mode, rawConfig) {
   const result = JSON.parse(rawResult);
 
   const sourceRgb = pyodide.FS.readFile("/tmp/bridge_preview.rgb").slice();
-  let labels = pyodide.FS.readFile("/tmp/bridge_preview_labels.u8").slice();
-  let meshLabels = pyodide.FS.readFile("/tmp/bridge_mesh_labels.u8").slice();
+  let labels = readInt16File("/tmp/bridge_preview_labels.i16");
+  let meshLabels = readInt16File("/tmp/bridge_mesh_labels.i16");
+  const previewAir = pyodide.FS.readFile("/tmp/bridge_preview_air.u8").slice();
+  const meshAir = pyodide.FS.readFile("/tmp/bridge_mesh_air.u8").slice();
   const meshPreviewRgb = pyodide.FS.readFile("/tmp/bridge_mesh_preview.rgb").slice();
   const pixelCount = result.preview_shape[0] * result.preview_shape[1];
   const meshPixelCount = result.mesh_shape[0] * result.mesh_shape[1];
   if (sourceRgb.length !== pixelCount * 3) throw new Error("preview RGB length mismatch");
   if (labels.length !== pixelCount) throw new Error("preview label length mismatch");
   if (meshLabels.length !== meshPixelCount) throw new Error("mesh label length mismatch");
+  if (previewAir.length !== pixelCount) throw new Error("preview air mask length mismatch");
+  if (meshAir.length !== meshPixelCount) throw new Error("mesh air mask length mismatch");
   if (meshPreviewRgb.length !== meshPixelCount * 3) throw new Error("mesh preview RGB length mismatch");
   const targetCount = result.centers_srgb.length;
   if (targetCount < 1 || targetCount > config.quantizeColors) {
@@ -1775,8 +1821,10 @@ async function runPipeline(runId, mode, rawConfig) {
     const cleaned = await runLocalCleanup(
       labels,
       { width: result.preview_shape[1], height: result.preview_shape[0] },
+      previewAir,
       meshLabels,
       { width: result.mesh_shape[1], height: result.mesh_shape[0] },
+      meshAir,
       meshRecipes,
       config,
       targetCount,
@@ -1788,6 +1836,14 @@ async function runPipeline(runId, mode, rawConfig) {
     cleanup.isolated = cleaned.stats.isolated;
     cleanup.replaced = cleaned.stats.replaced;
     cleanup.durationMs = cleaned.stats.durationMs;
+  }
+  // Air is an explicit label sentinel, independent of cleanup: transparent
+  // pixels stay transparent after generation and preview.
+  for (let i = 0; i < labels.length; i++) {
+    if (previewAir[i]) labels[i] = -1;
+  }
+  for (let i = 0; i < meshLabels.length; i++) {
+    if (meshAir[i]) meshLabels[i] = -1;
   }
 
   let verification = { available: false, reason: "saved numba outputs cover only 48 colours / 5–10 layers" };

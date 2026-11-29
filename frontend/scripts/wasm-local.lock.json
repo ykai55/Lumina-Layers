@@ -48,14 +48,14 @@
     "rust-kernel/target/wasm32-unknown-unknown/release/lumina_search_kernel.wasm": "8b81335d8f6e4cbe6f80e913df44dfc33f6932bf37f2bb37262bce3ba172394c"
   },
   "overrides": {
-    "src/wasmLocal/runtime-overrides/mesh-worker.js": "3e3dc0427184f298fc35b213cf23627d9c2eac7d0d673296cabfc156873ed8c7",
-    "src/wasmLocal/runtime-overrides/pipeline-worker.js": "307322a7b43765057536e8d0a23b6dc025ccdc22c1eb1e56b12580d5821839c8"
+    "src/wasmLocal/runtime-overrides/mesh-worker.js": "a1311a0cc2aee85e60662f6ebd1907d5a1e66db5524340900981ca6d03a6210b",
+    "src/wasmLocal/runtime-overrides/pipeline-worker.js": "81f2fe5ed81037ef6cb03ac18fcf7f4ed54ce4422286a8888c948c2c3c221d89"
   },
   "generated": {
     "catalog_builder.py": "7b53e6c705f0d39f1dbbc53e40ffd58fd26b56475607044cc149c1a83155b9e5",
     "data/target_lab.f64": "408c6e17e108f048b23efd72b263a8d1b253cdf6b759b0361f5188660eeb921a",
     "data/target_srgb.u8": "c69820e82f41cacbe11756beffd935d857ca93533c774e0d71f682a263d69a60",
-    "mesh-worker.js": "3e3dc0427184f298fc35b213cf23627d9c2eac7d0d673296cabfc156873ed8c7",
+    "mesh-worker.js": "a1311a0cc2aee85e60662f6ebd1907d5a1e66db5524340900981ca6d03a6210b",
     "mesher.mjs": "a7b2c347e76e43abc6098e54e2812bae23a7070f05419fd9256560965b506d7b",
     "offline-runtime/vendor/LICENSES.md": "2233e2069a2d077e2ce464bfb29057c608540156a6597e4134799580ad19fadf",
     "offline-runtime/vendor/licenses/numpy-LICENSE.txt": "01fb016849aa427edb1bbbbd55f91c26ca6cadb32a5b20e7f000655dd05b0760",
@@ -78,7 +78,7 @@
     "offline-runtime/vendor/pyodide/v0.28.0/pyodide.mjs": "e056e624b55134dd4723130594c4cb0f6cb7ed8d331a5653929a00fe0784469c",
     "offline-runtime/vendor/pyodide/v0.28.0/python_stdlib.zip": "1cc90fccf52e5145bd1bd3ef3540f5e1dd8bf17c5fc66c3e037802ef06ea62af",
     "offline-runtime/vendor/pyodide/v0.28.0/scipy-1.14.1-cp313-cp313-pyodide_2025_0_wasm32.whl": "4e1b9bf1d135ab3f81e65653988cdfe6fb05a703938b35d1397ab7b327dc2251",
-    "pipeline-worker.js": "307322a7b43765057536e8d0a23b6dc025ccdc22c1eb1e56b12580d5821839c8",
+    "pipeline-worker.js": "81f2fe5ed81037ef6cb03ac18fcf7f4ed54ce4422286a8888c948c2c3c221d89",
     "results/expected_fixed.f64": "bc2ec67f4e25b99d63fad5d6e8ccfe31c2a7120ce90a8ec59c94c05aca0e5f02",
     "results/expected_indices.i64": "5ba79a69becea694954e0d18e2a2786f1cf9645984d9097b8c1ffdc149cf48ea",
     "results/expected_values.f64": "487ba33384c930717aa1d01d6dbc609cf55dbd22c1d83b120dfa2092b5fbcc04",

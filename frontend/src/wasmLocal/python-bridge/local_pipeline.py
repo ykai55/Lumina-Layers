@@ -1,10 +1,15 @@
 """Browser pipeline for the backend high-fidelity raster order.
 
 Decode -> nearest-neighbour resize to the shared target grid -> optional auto
-dynamic range -> shared bilateral/median/K-Means -> exact visible-colour
+dynamic range -> shared bilateral/median/K-Means -> exact quantized-colour
 palette. The Pyodide worker calls this module so the browser and backend use
 one implementation for the raster analysis; the Node bridge tests call the
 same functions directly.
+
+Labels stay palette indices through quantization and isolated-pixel cleanup,
+mirroring ``LuminaImageProcessor.process_image``. The worker applies
+``mask_solid`` afterwards and writes ``-1`` air labels, the same order as
+``_apply_cleanup`` followed by ``_finalize_process_result``.
 """
 
 from __future__ import annotations
@@ -106,10 +111,14 @@ def load_high_fidelity_raster(
 
 
 def labels_for_palette(quantized: np.ndarray, palette: np.ndarray) -> np.ndarray:
-    """Map every RGB pixel to its lexicographically sorted palette index."""
+    """Map every RGB pixel to its lexicographically sorted palette index.
+
+    The result is ``int16`` because the mesh boundary represents air with
+    ``-1``. Palette indices themselves stay ``0..len(palette)-1``.
+    """
     height, width = quantized.shape[:2]
     if palette.size == 0:
-        return np.zeros((height, width), dtype=np.uint8)
+        return np.zeros((height, width), dtype=np.int16)
     palette_codes = (
         (palette[:, 0].astype(np.uint32) << 16)
         | (palette[:, 1].astype(np.uint32) << 8)
@@ -126,7 +135,7 @@ def labels_for_palette(quantized: np.ndarray, palette: np.ndarray) -> np.ndarray
     valid = (positions < len(palette_codes)) & (
         palette_codes[clipped] == pixel_codes
     )
-    return np.where(valid, clipped, 0).astype(np.uint8).reshape(height, width)
+    return np.where(valid, clipped, 0).astype(np.int16).reshape(height, width)
 
 
 def quantize_high_fidelity_palette(
@@ -134,12 +143,19 @@ def quantize_high_fidelity_palette(
     mask_solid: np.ndarray,
     quantize_colors: int,
 ) -> dict:
-    """Run the shared quantizer and derive the sorted visible palette."""
+    """Run the shared quantizer and derive the sorted quantized palette.
+
+    The backend high-fidelity LUT branch matches every unique colour returned
+    by the quantizer, including colours that only survive in transparent
+    regions; those cells become ``-1`` air after cleanup. Keep the same full
+    palette here so LUT indices and recipes match ``process_image``.
+    """
     started = time.perf_counter()
     quantized = quantize_high_fidelity_raster(rgb, int(quantize_colors))
     quantize_ms = (time.perf_counter() - started) * 1000.0
     palette_started = time.perf_counter()
-    palette, counts = count_visible_rgb(quantized, mask_solid)
+    all_pixels = np.ones(mask_solid.shape, dtype=bool)
+    palette, counts = count_visible_rgb(quantized, all_pixels)
     labels = labels_for_palette(quantized, palette)
     palette_ms = (time.perf_counter() - palette_started) * 1000.0
     return {
@@ -189,12 +205,18 @@ def run_browser_high_fidelity_raster(
         int(preview_max_width),
         int(preview_max_height),
     )
+    preview_mask_solid = downsample_grid(
+        prepared["mask_solid"],
+        int(preview_max_width),
+        int(preview_max_height),
+    )
     preview_ms = (time.perf_counter() - preview_started) * 1000.0
     return {
         **prepared,
         **analysed,
         "preview_labels": preview_labels,
         "preview_rgb": preview_rgb,
+        "preview_mask_solid": preview_mask_solid,
         "timings": {
             **prepared["timings"],
             **analysed["timings"],
