@@ -7232,8 +7232,44 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Local result preview",
   },
   local_preview_top_layer: {
-    zh: "顶层耗材 2D 预览（非 3D）",
-    en: "Top-layer material 2D preview (not 3D)",
+    zh: "顶层耗材 2D 预览",
+    en: "Top-layer material 2D preview",
+  },
+  local_preview_mode_label: {
+    zh: "预览模式",
+    en: "Preview mode",
+  },
+  local_preview_2d: {
+    zh: "2D 顶层",
+    en: "2D top layer",
+  },
+  local_preview_3d: {
+    zh: "3D 模型",
+    en: "3D model",
+  },
+  local_preview_3d_model: {
+    zh: "生成的 3D 模型",
+    en: "Generated 3D model",
+  },
+  local_preview_3d_loading: {
+    zh: "正在解析内存中的 3MF…",
+    en: "Reading the in-memory 3MF…",
+  },
+  local_preview_3d_unavailable: {
+    zh: "此浏览器不支持 WebGL，无法显示 3D 预览；已显示 2D 顶层预览。",
+    en: "WebGL is unavailable, so the 3D preview cannot render; showing the 2D top-layer preview.",
+  },
+  local_preview_3d_failed: {
+    zh: "3D 预览解析失败；已显示 2D 顶层预览。",
+    en: "The 3D preview could not be parsed; showing the 2D top-layer preview.",
+  },
+  local_preview_3d_reset: {
+    zh: "重置视角",
+    en: "Reset view",
+  },
+  local_preview_3d_drag_hint: {
+    zh: "拖动旋转 · 滚轮缩放",
+    en: "Drag to rotate · scroll to zoom",
   },
   local_preview_no_material_map: {
     zh: "该结果没有顶层耗材图。",

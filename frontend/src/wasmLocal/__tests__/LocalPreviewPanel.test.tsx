@@ -153,6 +153,8 @@ describe("LocalPreviewPanel", () => {
     render(<LocalPreviewPanel />);
 
     expect(screen.getByText(zh("local_preview_top_layer"))).toBeInTheDocument();
+    expect(screen.getByTestId("local-preview-mode-2d")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("local-preview-mode-3d")).toHaveAttribute("aria-pressed", "false");
     const metadata = screen.getByTestId("local-preview-metadata");
     expect(metadata).toHaveTextContent("120 × 150 像素");
     expect(metadata).toHaveTextContent("色层: 5");
@@ -162,6 +164,52 @@ describe("LocalPreviewPanel", () => {
     fireEvent.click(screen.getByTestId("local-preview-view-result"));
     expect(useLocalWasmUi.getState().open).toBe(true);
     expect(useLocalWasmUi.getState().autoStart).toBe(false);
+  });
+
+  it("switches to the local 3D view and falls back to 2D when WebGL is unavailable", async () => {
+    storeResultForCurrentPlan();
+
+    render(<LocalPreviewPanel />);
+
+    fireEvent.click(screen.getByTestId("local-preview-mode-3d"));
+
+    expect(screen.getByTestId("local-preview-mode-3d")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("local-preview-3d")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId("local-preview-3d-status")).toHaveTextContent(
+        zh("local_preview_3d_unavailable"),
+      );
+    });
+    expect(screen.getByText(zh("local_preview_3d_model"))).toBeInTheDocument();
+    expect(screen.getByTestId("local-preview-metadata")).toHaveTextContent("120 × 150 像素");
+
+    fireEvent.click(screen.getByTestId("local-preview-mode-2d"));
+    expect(screen.queryByTestId("local-preview-3d")).not.toBeInTheDocument();
+    expect(screen.getByText(zh("local_preview_top_layer"))).toBeInTheDocument();
+  });
+
+  it("drops the 3D view and its toggle when the plan change clears the result", async () => {
+    storeResultForCurrentPlan();
+    render(<LocalPreviewPanel />);
+    fireEvent.click(screen.getByTestId("local-preview-mode-3d"));
+    expect(screen.getByTestId("local-preview-3d")).toBeInTheDocument();
+
+    act(() => {
+      useConverterStore.setState({
+        selectedMaterialDirNames: [
+          "brand/white",
+          "brand/red",
+          "brand/yellow",
+          "brand/green",
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(useLocalWasmUi.getState().lastResult).toBeNull();
+    });
+    expect(screen.queryByTestId("local-preview-3d")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("local-preview-mode-3d")).not.toBeInTheDocument();
   });
 
   it("clears a retained result when the selected materials change", async () => {

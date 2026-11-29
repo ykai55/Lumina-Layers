@@ -84,7 +84,8 @@ vectorizer are still backend Python/native code.
 | Feature | Current state | Local-only? | Runtime | Cloud/external dependency |
 |---|---|---|---|---|
 | Top-layer material preview after generation | Available in the local export dialog and the main center panel | Local now | JS | None |
-| Main 3D GLB preview | Not mounted in local mode; `Scene3D` expects backend `previewGlbUrl` | Local possible, not wired | Three.js + mesh worker; needs a local mesh/GLB bridge | None |
+| Local 3D mesh preview after generation | The center panel switches between the 2D top-layer map and a Three.js view parsed from the generated 3MF in memory; per-material colours, orbit/zoom and a 2D fallback when WebGL is unavailable | Local now | JS + Three.js + fflate | None; main-thread parse, no bed/grid/textures |
+| Main 3D GLB preview | Hybrid mode loads the backend `previewGlbUrl`; local mode uses the local 3MF mesh viewer instead | Hybrid only | Three.js + backend GLB | Conversion backend |
 | Pre-generation 2D preview | The main center panel shows the uploaded image; a converted material preview before generation is not available; pipeline already produces 300×375 labels | Local possible, not wired | Pyodide/JS | None |
 | Layer thumbnails / layer viewer | Backend layer images | Local possible, not wired | Labels + recipes can produce PNGs locally | None |
 | Puzzle/model-surface/keychain overlay previews | Backend | Needs port | Python + Three.js | None |
@@ -159,8 +160,15 @@ optional enhancements, not prerequisites.
    - Advanced settings that the local generator ignores must be hidden or
      wired.
 5. **Local 3D preview**
-   - Return the mesh or a GLB from the mesh worker.
-   - Feed the existing Three.js scene without a backend `previewGlbUrl`.
+   - Done for the generated local result: the center panel switches between the
+     2D top-layer map and a Three.js view that parses the in-memory 3MF with
+     `fflate`. Part extruders and filament colours come from
+     `Metadata/model_settings.config` and `Metadata/project_settings.config`.
+   - The viewer flips the colour face up for display, supports drag/zoom and a
+     reset view, disposes its renderer/geometry/materials on result change, and
+     falls back to the 2D preview when WebGL is unavailable.
+   - Remaining: layer thumbnails, print-bed/grid/texture context, and a worker
+     parse for unusually large results.
 
 ### P1 — Local feature expansion
 
@@ -223,7 +231,7 @@ optional enhancements, not prerequisites.
 | Workstream | Scope | Priority | Depends on |
 |---|---|---|---|
 | `offline-web` | P0-1 offline shell/material cache + offline reload test | P0 | None |
-| `local-preview` | P0-2 and P0-5: 2D preview, layer thumbnails, then mesh/GLB bridge | P0 | None for 2D; 3D after mesh bridge |
+| `local-preview` | P0-2 and P0-5: 2D preview, layer thumbnails, local 3MF 3D viewer | P0 | None for 2D and 3D; layer thumbnails open |
 | `local-device` | P0-3 static device profiles and picker | P0 | None |
 | `local-fixes` | P0-4 backing infill/advanced no-op controls | P0 | None |
 | `local-colors` | P1-6 6/8 correctness with limited layers | P1 | Local preview/validation harness |
