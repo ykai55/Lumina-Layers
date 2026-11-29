@@ -16,9 +16,35 @@ import { useWorkspaceMode } from "../../hooks/useWorkspaceMode"
 import { LOCAL_ONLY } from "../../wasmLocal/localMode"
 import { localSupportsMaterialCount } from "../../wasmLocal/localCapabilities"
 import LocalDevicePicker from "../../wasmLocal/LocalDevicePicker"
-import { openLocalWasmDialog } from "../../wasmLocal/uiStore"
+import { openLocalWasmDialog, useLocalWasmUi } from "../../wasmLocal/uiStore"
+import { useLocalWasmPlan } from "../../wasmLocal/useLocalWasmPlan"
+import { startLocalPreviewRun } from "../../wasmLocal/localPreview"
 
 const EMPTY_LAYER_IMAGES: { layer_index: number; name: string; url: string }[] = []
+
+/**
+ * Preview-only action for the local page. It follows the same plan the
+ * generate action uses, and stays disabled while a local run is active.
+ */
+function LocalPreviewButton() {
+  const { t } = useI18n()
+  const { plan } = useLocalWasmPlan()
+  const previewRunning = useLocalWasmUi((state) => state.previewRun.running)
+  const isLoading = useConverterStore((s) => s.isLoading)
+  const isGenerating = useConverterStore((s) => s.isGenerating)
+  return (
+    <Button
+      label={t("local_preview_run")}
+      variant="secondary"
+      title={t("local_preview_run_hint")}
+      onClick={() => void startLocalPreviewRun()}
+      disabled={!plan.available || previewRunning || isLoading || isGenerating}
+      loading={previewRunning}
+      className="min-h-9 flex-1 px-4 py-2"
+      data-testid="local-wasm-preview"
+    />
+  )
+}
 
 export default function ActionBar() {
   const { t } = useI18n()
@@ -213,14 +239,17 @@ export default function ActionBar() {
               : singleSubmitHintKey ? t(singleSubmitHintKey) : null}
           </p>
         )}
-        <Button
-          label={t("slicer_generate_download_3mf")}
-          variant="primary"
-          onClick={() => openLocalWasmDialog(true)}
-          disabled={!canSubmit || !localMaterialsReady || isLoading || isGenerating}
-          className="w-full min-h-9 px-4 py-2"
-          data-testid="local-wasm-open"
-        />
+        <div className="flex flex-wrap gap-2">
+          <Button
+            label={t("slicer_generate_download_3mf")}
+            variant="primary"
+            onClick={() => openLocalWasmDialog(true)}
+            disabled={!canSubmit || !localMaterialsReady || isLoading || isGenerating}
+            className="min-h-9 flex-1 px-4 py-2"
+            data-testid="local-wasm-open"
+          />
+          <LocalPreviewButton />
+        </div>
         <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
           {t("local_only_action_note")}
         </p>

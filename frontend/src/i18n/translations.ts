@@ -7319,6 +7319,34 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "已上传的图片",
     en: "Uploaded image",
   },
+  local_preview_run: {
+    zh: "本地预览",
+    en: "Local preview",
+  },
+  local_preview_run_hint: {
+    zh: "使用当前设置计算颜色和分层预览；不会写入或下载 3MF。",
+    en: "Compute the color and layer preview with the current settings; no 3MF is written or downloaded.",
+  },
+  local_preview_preview_title: {
+    zh: "生成前预览",
+    en: "Preview before generation",
+  },
+  local_preview_running: {
+    zh: "正在生成本地预览…",
+    en: "Rendering the local preview…",
+  },
+  local_preview_preview_note: {
+    zh: "仅预览颜色和分层，未生成 3MF；需要文件时请点击生成。",
+    en: "Preview only: colors and layers are shown without a 3MF. Use Generate when you need the file.",
+  },
+  local_preview_failed: {
+    zh: "本地预览失败",
+    en: "Local preview failed",
+  },
+  local_preview_retry: {
+    zh: "重试预览",
+    en: "Retry preview",
+  },
   action_sync_editor_commit: {
     zh: "同步编辑提交状态",
     en: "Sync edit commit status",

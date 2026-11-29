@@ -1,0 +1,207 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { LocalWasmInput, LocalWasmPreviewResult } from "../localExport";
+
+const PALETTE = [
+  { directory_name: "brand/white", name: "white", estimated_rgb: [255, 255, 255] },
+  { directory_name: "brand/red", name: "red", estimated_rgb: [254, 61, 54] },
+  { directory_name: "brand/yellow", name: "yellow", estimated_rgb: [244, 238, 42] },
+  { directory_name: "brand/blue", name: "blue", estimated_rgb: [35, 73, 177] },
+  { directory_name: "brand/green", name: "green", estimated_rgb: [15, 171, 90] },
+  { directory_name: "brand/black", name: "black", estimated_rgb: [65, 63, 63] },
+];
+
+const WIDTH = 4;
+const HEIGHT = 5;
+const COLOR_LAYERS = 6;
+const QUANTIZE = 8;
+
+class FakeWorker {
+  static instances: FakeWorker[] = [];
+
+  url: string;
+  messages: Array<{ data: Record<string, unknown>; transfer?: Transferable[] }> = [];
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: ErrorEvent) => void) | null = null;
+
+  constructor(url: string | URL) {
+    this.url = String(url);
+    FakeWorker.instances.push(this);
+  }
+
+  postMessage(data: Record<string, unknown>, transfer?: Transferable[]): void {
+    this.messages.push({ data, transfer });
+  }
+
+  terminate(): void {}
+
+  emit(data: Record<string, unknown>): void {
+    this.onmessage?.({ data } as MessageEvent);
+  }
+}
+
+function input(): LocalWasmInput {
+  return {
+    title: "art",
+    image: new File([new Uint8Array([137, 80, 78, 71])], "art.png", { type: "image/png" }),
+    materialsBytes: new Uint8Array([1, 2, 3, 4]),
+    materialsFilename: "lumina_materials_6.zip",
+    materialTypes: PALETTE.map(() => "PLA"),
+    materialDirectories: PALETTE.map((entry) => entry.directory_name),
+    backingIndex: 0,
+    targetWidthMm: 48,
+    targetHeightMm: 60,
+    meshWidth: WIDTH,
+    meshHeight: HEIGHT,
+    pixelScaleMm: 0.4,
+    layerHeightMm: 0.08,
+    colorLayers: COLOR_LAYERS,
+    backingLayers: 15,
+    colorMode: "6-Color (CMYWGK 1296)",
+    quantizeColors: QUANTIZE,
+    enableCleanup: true,
+    backingInfillDensityPercent: 100,
+    machineUid: "bambu-lab:x2d",
+    nozzleUid: "nozzle:0.4mm",
+    buildPlateUid: "plate:textured-pei",
+  };
+}
+
+function pipelineResult(runId: string): Record<string, unknown> {
+  const labels = new Uint8Array(WIDTH * HEIGHT);
+  for (let index = 0; index < labels.length; index += 1) labels[index] = index % 2;
+  const recipes = new Int32Array(QUANTIZE * COLOR_LAYERS);
+  for (let target = 0; target < QUANTIZE; target += 1) {
+    for (let layer = 0; layer < COLOR_LAYERS; layer += 1) {
+      recipes[target * COLOR_LAYERS + layer] = (target + layer) % PALETTE.length;
+    }
+  }
+  return {
+    type: "result",
+    runId,
+    paletteSource: "browser",
+    meshShape: { width: WIDTH, height: HEIGHT },
+    meshLabels: labels,
+    meshRecipes: recipes,
+    settings: {
+      quantizeColors: QUANTIZE,
+      minCap: COLOR_LAYERS,
+      maxCap: COLOR_LAYERS,
+      capCount: 1,
+      enableCleanup: true,
+    },
+    cleanup: {
+      enabled: true,
+      isolated: 2,
+      replaced: 2,
+      previewIsolated: 1,
+      previewReplaced: 1,
+      durationMs: 4,
+    },
+    catalog: {
+      source: "project",
+      rows: 321,
+      cache_hit: false,
+      material_palette: PALETTE,
+    },
+    backingMaterial: 0,
+    stage: { worker_total_ms: 1234 },
+  };
+}
+
+async function waitForRunMessage(worker: FakeWorker, minimum = 1) {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
+    const runs = worker.messages.filter((item) => item.data.type === "run");
+    if (runs.length >= minimum) return runs[runs.length - 1];
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("pipeline worker did not receive a run message");
+}
+
+describe("generateLocalPreview", () => {
+  beforeEach(() => {
+    FakeWorker.instances = [];
+    vi.stubGlobal("Worker", FakeWorker);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("returns top and per-layer maps without creating a mesh worker or a 3MF", async () => {
+    const { generateLocalPreview } = await import("../localExport");
+    const preview = generateLocalPreview(input());
+    const worker = FakeWorker.instances[0];
+    expect(worker.url).toBe("/wasm-local/pipeline-worker.js");
+    const run = await waitForRunMessage(worker);
+    worker.emit(pipelineResult(String(run.data.runId)));
+
+    const result: LocalWasmPreviewResult = await preview;
+
+    expect("bytes" in result).toBe(false);
+    expect(result.stats).toMatchObject({
+      widthPx: WIDTH,
+      heightPx: HEIGHT,
+      layers: COLOR_LAYERS,
+      quantizeColors: QUANTIZE,
+      catalogRows: 321,
+      catalogCacheHit: false,
+    });
+    expect(result.timings.pipelineMs).toBe(1234);
+    expect(result.layerPreviews.map((entry) => entry.layer)).toEqual(
+      Array.from({ length: COLOR_LAYERS }, (_, index) => index + 1),
+    );
+    for (const layerPreview of result.layerPreviews) {
+      const recipe = (layerPreview.layer - 1) % PALETTE.length;
+      expect(Array.from(layerPreview.rgba.slice(0, 4))).toEqual([
+        ...PALETTE[recipe].estimated_rgb,
+        255,
+      ]);
+    }
+    expect(result.preview).not.toBeNull();
+    expect(result.preview?.width).toBe(WIDTH);
+    expect(result.preview?.height).toBe(HEIGHT);
+    expect(FakeWorker.instances.map((instance) => instance.url)).toEqual([
+      "/wasm-local/pipeline-worker.js",
+    ]);
+    expect(worker.messages).toHaveLength(1);
+    expect(run.data).toMatchObject({
+      type: "run",
+      mode: "lumina-local",
+      config: expect.objectContaining({
+        paletteSource: "browser",
+        selectedMaterialDirectories: PALETTE.map((entry) => entry.directory_name),
+      }),
+    });
+    expect(worker.messages[0].data.config).toHaveProperty("imageBytes");
+    expect(worker.messages[0].data.config).toHaveProperty("materialsBytes");
+  });
+
+  it("lets a later generation reuse the preview's worker and image/material cache", async () => {
+    const localExport = await import("../localExport");
+    const previewInput = input();
+    const preview = localExport.generateLocalPreview(previewInput);
+    const pipelineWorker = FakeWorker.instances[0];
+    const previewRun = await waitForRunMessage(pipelineWorker);
+    pipelineWorker.emit(pipelineResult(String(previewRun.data.runId)));
+    await preview;
+
+    const generation = localExport.generateLocalProduction3mf(previewInput);
+    const generationRun = await waitForRunMessage(pipelineWorker, 2);
+
+    const config = generationRun.data.config as Record<string, unknown>;
+    expect(config.imageKey).toBe(
+      `${previewInput.image.name}:${previewInput.image.size}:${previewInput.image.lastModified}`,
+    );
+    expect(config.imageBytes).toBeUndefined();
+    expect(config.materialsBytes).toBeUndefined();
+    expect(FakeWorker.instances.map((instance) => instance.url)).toEqual([
+      "/wasm-local/pipeline-worker.js",
+      "/wasm-local/mesh-worker.js",
+    ]);
+
+    localExport.cancelLocalWasm();
+    await expect(generation).rejects.toThrow("local_wasm_cancelled");
+  });
+});

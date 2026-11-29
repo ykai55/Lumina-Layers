@@ -96,6 +96,17 @@ It runs entirely in the page and makes no backend request. Revision history,
 save targets, cloud project storage and the full project workspace remain
 backend/hybrid features.
 
+The action bar also has a **Local preview** action beside Generate. It runs the
+same pipeline worker (image, material and catalog), stops before the mesh
+worker and 3MF writer, and reports progress, cancellation and errors in the
+center panel. When ready, the panel shows the full-resolution top-layer
+material map and the same `1/N` layer strip as a generated result, without a
+download or a retained result. Changing the plan cancels an active preview and
+drops a finished one. A later Generate reuses the pipeline worker's image,
+material and catalog caches when the plan is unchanged. Preview supports the
+same four-, six- and eight-material palettes and the current quantize, colour
+layer and isolated-cleanup settings.
+
 The generated 3MF is available for download and is also previewed in the main
 center panel. The panel keeps the 2D top-layer material map as the default and
 adds a **3D model** toggle. After generation it also shows a compact layer strip
@@ -105,8 +116,9 @@ from the 3D view when needed; every new result starts again on the top layer.
 The per-layer maps are built from the pipeline's existing mesh labels, recipes
 and material palette, without a second pipeline run. They are downsampled to at
 most 300 px on the long edge, while the full-resolution top-layer map remains
-the default 2D image. A plan change drops the retained result and its strip with
-it.
+the default 2D image. A plan change drops both the retained result and the
+preview with their strips.
+
 The 3D view parses the same in-memory
 `result.bytes` with fflate, reads part extruders from
 `Metadata/model_settings.config` and filament colours from
@@ -122,8 +134,9 @@ renderer, geometries and materials are disposed when the result changes or the
 panel unmounts. If WebGL is unavailable, the 3D tab shows the 2D layer preview
 with an explicit message instead of a blank canvas. Remaining limitations:
 no print bed, grid or textures; the parser expects the flat BambuStudio-style
-part layout and attribute order emitted by the local writer; and a converted
-preview before generation is still unavailable.
+part layout and attribute order emitted by the local writer; and the
+pre-generation preview is a material/label map that stops before geometry, so it
+shows colors and layers but not a sliced model.
 
 An eight-filament project exceeds a single four-slot AMS: A1 mini needs manual
 spool changes mid-print, while H2D/X1/P1 reach eight colours with two AMS units.

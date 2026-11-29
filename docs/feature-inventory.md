@@ -40,7 +40,7 @@ session does not infer status from the old "current state" wording.
 | Item | Status |
 |---|---|
 | P0-1 offline shell/material cache | Done |
-| P0-2 local 2D preview and layer thumbnails | Partial: image/top-layer 2D and 3D preview and generated-result layer thumbnails done; pre-generation preview open |
+| P0-2 local 2D preview and layer thumbnails | Done: uploaded-image, pre-generation color/layer and generated-result 2D previews, the generated-result layer strip, and the local 3D viewer |
 | P0-3 local device picker | Done |
 | P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors and backing infill done; separate backing, precise matching, hue/auto-range, high-precision preview and 30-layer unlock open |
 | P0-5 local 3D preview | Done |
@@ -56,9 +56,8 @@ session does not infer status from the old "current state" wording.
 | P2-15 local editing | Open |
 | P3 cloud/workshop/external | Open |
 
-Next queue: finish the P0-2 pre-generation preview, then the remaining P0-4
-controls, then P1-8 batch, P1-9 LUT/five-color, P1-10 Orca and custom
-templates, then P2 geometry/vector/calibration/editing.
+Next queue: the remaining P0-4 controls, then P1-8 batch, P1-9 LUT/five-color,
+P1-10 Orca and custom templates, then P2 geometry/vector/calibration/editing.
 
 ## 1. Input and conversion core
 
@@ -114,10 +113,10 @@ templates, then P2 geometry/vector/calibration/editing.
 | Feature | Current state | Local-only? | Runtime | Cloud/external dependency |
 |---|---|---|---|---|
 | Top-layer material preview after generation | Available in the local export dialog and the main center panel | Local now | JS | None |
+| Pre-generation color/layer preview | The action bar's local preview action runs the pipeline worker and stops before mesh/3MF writing; the center panel shows progress, the full-resolution top-layer map and the `1/N` layer strip, with no download or retained result | Local now | JS + Pyodide/WASM | None |
 | Local 3D mesh preview after generation | The center panel switches between the 2D top-layer map and a Three.js view parsed from the generated 3MF in memory; per-material colours, orbit/zoom and a 2D fallback when WebGL is unavailable | Local now | JS + Three.js + fflate | None; main-thread parse, no bed/grid/textures |
 | Main 3D GLB preview | Hybrid mode loads the backend `previewGlbUrl`; local mode uses the local 3MF mesh viewer instead | Hybrid only | Three.js + backend GLB | Conversion backend |
-| Pre-generation 2D preview | The main center panel shows the uploaded image; a converted material preview before generation is not available; pipeline already produces 300×375 labels | Local possible, not wired | Pyodide/JS | None |
-| Layer thumbnails / layer viewer | Generated local results carry one compact material map per colour layer; the center panel shows `1/N`…`N/N` thumbnails and uses the selected layer for the large 2D map, with the top layer as default. Backend layer masks for hover/editing are separate | Local now (generated result) | JS | None |
+| Layer thumbnails / layer viewer | Pre-generation previews and generated local results carry one compact material map per colour layer; the center panel shows `1/N`…`N/N` thumbnails and uses the selected layer for the large 2D map, with the top layer as default. Backend layer masks for hover/editing are separate | Local now | JS | None |
 | Puzzle/model-surface/keychain overlay previews | Backend | Needs port | Python + Three.js | None |
 | High-precision 3D preview | Backend | Needs port | Python/GLB | None |
 | Local color replacement, selection, region detection | Backend editor APIs | Needs port | Python/OpenCV + JS editor | None |
@@ -183,7 +182,11 @@ optional enhancements, not prerequisites.
      top layer, and switches the large 2D map on selection. The maps are built
      from the existing mesh labels, recipes and palette without a second
      pipeline run and are invalidated with the result when the plan changes.
-   - Add a pre-generation converted preview path without a backend session.
+   - Done: a pre-generation preview action runs the same pipeline worker and
+     stops before mesh/3MF writing. It shows the top-layer map and the same
+     layer strip in the center panel with progress, cancel and error states; it
+     never creates a download, and a later generation reuses the worker's
+     image, material and catalog caches.
 3. **Local device picker**
    - Done: the local action bar has a compact BambuStudio printer, nozzle and
      plate picker backed by a static subset of `machine_registry/registry.json`
@@ -307,7 +310,7 @@ optional enhancements, not prerequisites.
 | Workstream | Scope | Priority | Depends on |
 |---|---|---|---|
 | `offline-web` | P0-1 offline shell/material cache + offline reload test | P0 | None |
-| `local-preview` | P0-2 and P0-5: 2D preview, generated-result layer thumbnails, local 3MF 3D viewer; pre-generation preview open | P0 | None for 2D, layer thumbnails and 3D; pre-generation preview open |
+| `local-preview` | P0-2 and P0-5: pre-generation color/layer preview, generated-result layer thumbnails, local 3MF 3D viewer | P0 | None for preview, layer thumbnails and 3D |
 | `local-device` | P0-3 static device profiles and picker | P0 | None |
 | `local-fixes` | P0-4 finish colour matching/hue/separate-backing while keeping controls visible; backing infill, cleanup and quantize are done | P0 | None |
 | `local-colors` | P1-6 6/8 correctness with limited layers | P1 | Local preview/validation harness |

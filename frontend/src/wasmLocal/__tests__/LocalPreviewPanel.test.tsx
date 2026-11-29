@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { translations } from "../../i18n/translations";
 import { useConverterStore } from "../../stores/converter";
 import { useSettingsStore } from "../../stores/settingsStore";
-import type { LocalWasmPreview, LocalWasmResult } from "../localExport";
+import type {
+  LocalWasmPreview,
+  LocalWasmPreviewResult,
+  LocalWasmResult,
+} from "../localExport";
 import LocalPreviewPanel from "../LocalPreviewPanel";
 import { inspectLocalWasm } from "../prepareLocalExport";
 import { useLocalWasmUi } from "../uiStore";
@@ -80,6 +84,29 @@ function makeResult(layerCount = 5): LocalWasmResult {
   };
 }
 
+function makePreviewResult(layerCount = 5): LocalWasmPreviewResult {
+  const result = makeResult(layerCount);
+  return {
+    preview: result.preview,
+    layerPreviews: result.layerPreviews,
+    warnings: [],
+    stats: {
+      widthPx: result.stats.widthPx,
+      heightPx: result.stats.heightPx,
+      layers: layerCount,
+      quantizeColors: 48,
+      cleanup: null,
+      catalogRows: 48,
+      catalogCacheHit: false,
+    },
+    timings: {
+      totalMs: 500,
+      pipelineMs: 400,
+      catalogMs: 300,
+    },
+  };
+}
+
 function setConverterForPanel(materialCount = 4, colorLayers = 5): void {
   useConverterStore.setState({
     imageFile: null,
@@ -117,6 +144,14 @@ function storeResultForCurrentPlan(layerCount = 5): LocalWasmResult {
   return result;
 }
 
+function storePreviewForCurrentPlan(layerCount = 5): LocalWasmPreviewResult {
+  const result = makePreviewResult(layerCount);
+  useLocalWasmUi.setState({
+    preview: { result, planKey: currentPlanKey() },
+  });
+  return result;
+}
+
 describe("LocalPreviewPanel", () => {
   beforeEach(() => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
@@ -134,6 +169,13 @@ describe("LocalPreviewPanel", () => {
       autoStart: false,
       highFidelity: false,
       lastResult: null,
+      preview: null,
+      previewRun: {
+        running: false,
+        planKey: null,
+        progress: [],
+        error: null,
+      },
     });
     setConverterForPanel();
   });
@@ -382,5 +424,133 @@ describe("LocalPreviewPanel", () => {
     await waitFor(() => {
       expect(useLocalWasmUi.getState().lastResult).toBeNull();
     });
+  });
+
+  it("shows a preview-only result without a 3MF, 3D toggle or result action", () => {
+    storePreviewForCurrentPlan();
+
+    render(<LocalPreviewPanel />);
+
+    expect(screen.getByTestId("local-preview-run")).toBeInTheDocument();
+    expect(screen.getByText(zh("local_preview_preview_title"))).toBeInTheDocument();
+    expect(screen.getByText(zh("local_preview_top_layer"))).toBeInTheDocument();
+    expect(screen.queryByTestId("local-preview-mode-2d")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("local-preview-mode-3d")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("local-preview-view-result")).not.toBeInTheDocument();
+    const strip = screen.getByTestId("local-preview-layer-strip");
+    expect(within(strip).getAllByRole("button")).toHaveLength(5);
+    const metadata = screen.getByTestId("local-preview-preview-metadata");
+    expect(metadata).toHaveTextContent("120 × 150 像素");
+    expect(metadata).toHaveTextContent("色层: 5");
+    expect(metadata).toHaveTextContent("耗材: white · red · yellow · blue");
+    expect(metadata).toHaveTextContent(`${zh("local_wasm_quantize")}: 48`);
+    expect(screen.queryByText(new RegExp(zh("local_preview_file_size")))).not.toBeInTheDocument();
+    expect(useLocalWasmUi.getState().lastResult).toBeNull();
+  });
+
+  it.each([
+    { materials: 4, colorLayers: 5 },
+    { materials: 6, colorLayers: 7 },
+    { materials: 8, colorLayers: 6 },
+  ])(
+    "shows one preview thumbnail per color layer for a $materials-color preview",
+    ({ materials, colorLayers }) => {
+      setConverterForPanel(materials, colorLayers);
+      storePreviewForCurrentPlan(colorLayers);
+
+      render(<LocalPreviewPanel />);
+
+      const strip = screen.getByTestId("local-preview-layer-strip");
+      expect(within(strip).getAllByRole("button")).toHaveLength(colorLayers);
+      expect(screen.getByTestId(`local-preview-layer-${colorLayers}`)).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+    },
+  );
+
+  it("keeps a generated result ahead of an older preview", () => {
+    storePreviewForCurrentPlan();
+    storeResultForCurrentPlan();
+
+    render(<LocalPreviewPanel />);
+
+    expect(screen.getByTestId("local-preview-metadata")).toHaveTextContent(
+      zh("local_preview_file_size"),
+    );
+    expect(screen.queryByTestId("local-preview-preview-metadata")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("local-preview-run")).not.toBeInTheDocument();
+    expect(useLocalWasmUi.getState().lastResult).not.toBeNull();
+    expect(useLocalWasmUi.getState().preview).not.toBeNull();
+  });
+
+  it("clears the preview when the plan changes", async () => {
+    storePreviewForCurrentPlan();
+    render(<LocalPreviewPanel />);
+    expect(screen.getByTestId("local-preview-run")).toBeInTheDocument();
+
+    act(() => {
+      useConverterStore.setState({
+        selectedMaterialDirNames: [
+          "brand/white",
+          "brand/red",
+          "brand/yellow",
+          "brand/green",
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(useLocalWasmUi.getState().preview).toBeNull();
+    });
+    expect(screen.queryByTestId("local-preview-run")).not.toBeInTheDocument();
+    expect(useLocalWasmUi.getState().lastResult).toBeNull();
+  });
+
+  it("shows preview progress and lets the user cancel it", () => {
+    useConverterStore.setState({
+      imageFile: new File(["image"], "art.png", { type: "image/png" }),
+      imagePreviewUrl: "blob:art-preview",
+    });
+    useLocalWasmUi.setState({
+      previewRun: {
+        running: true,
+        planKey: currentPlanKey(),
+        progress: [{ text: "catalog: building project catalog", phase: "catalog" }],
+        error: null,
+      },
+    });
+
+    render(<LocalPreviewPanel />);
+
+    expect(screen.getByTestId("local-preview-image")).toHaveAttribute(
+      "src",
+      "blob:art-preview",
+    );
+    const status = screen.getByTestId("local-preview-run-status");
+    expect(status).toHaveTextContent(zh("local_preview_running"));
+    expect(status).toHaveTextContent("catalog: building project catalog");
+
+    fireEvent.click(screen.getByTestId("local-preview-cancel"));
+    expect(useLocalWasmUi.getState().previewRun.running).toBe(false);
+    expect(screen.queryByTestId("local-preview-run-status")).not.toBeInTheDocument();
+  });
+
+  it("shows a translated preview error", () => {
+    useLocalWasmUi.setState({
+      previewRun: {
+        running: false,
+        planKey: currentPlanKey(),
+        progress: [],
+        error: "local_wasm_issue_unavailable",
+      },
+    });
+
+    render(<LocalPreviewPanel />);
+
+    const alert = screen.getByTestId("local-preview-error");
+    expect(alert).toHaveTextContent(zh("local_preview_failed"));
+    expect(alert).toHaveTextContent(zh("local_wasm_issue_unavailable"));
+    expect(screen.getByTestId("local-preview-retry")).toBeInTheDocument();
   });
 });

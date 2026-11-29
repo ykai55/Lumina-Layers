@@ -67,6 +67,15 @@ export interface LocalWasmLayerPreview extends LocalWasmPreview {
   layer: number;
 }
 
+export interface LocalWasmCleanupStats {
+  enabled: boolean;
+  isolated: number;
+  replaced: number;
+  previewIsolated: number;
+  previewReplaced: number;
+  durationMs: number;
+}
+
 export interface LocalWasmResult {
   bytes: Uint8Array;
   sha256: string;
@@ -91,14 +100,7 @@ export interface LocalWasmResult {
     pixelScaleMm: number;
     layers: number;
     quantizeColors: number;
-    cleanup: {
-      enabled: boolean;
-      isolated: number;
-      replaced: number;
-      previewIsolated: number;
-      previewReplaced: number;
-      durationMs: number;
-    } | null;
+    cleanup: LocalWasmCleanupStats | null;
     catalogRows: number | null;
     catalogCacheHit: boolean | null;
     fatcat: LocalWasmFatCatSummary | null;
@@ -111,6 +113,29 @@ export interface LocalWasmResult {
     writeMs: number | null;
     fatcatLoadMs: number | null;
     fatcatComposeMs: number | null;
+  };
+}
+
+/** A color/label preview that stops before mesh building or 3MF writing. */
+export interface LocalWasmPreviewResult {
+  /** Full-resolution top-layer material map, or null when it cannot be built. */
+  preview: LocalWasmPreview | null;
+  /** One compact map per colour layer, bottom to top. */
+  layerPreviews: LocalWasmLayerPreview[];
+  warnings: string[];
+  stats: {
+    widthPx: number;
+    heightPx: number;
+    layers: number;
+    quantizeColors: number;
+    cleanup: LocalWasmCleanupStats | null;
+    catalogRows: number | null;
+    catalogCacheHit: boolean | null;
+  };
+  timings: {
+    totalMs: number;
+    pipelineMs: number | null;
+    catalogMs: number | null;
   };
 }
 
@@ -252,26 +277,37 @@ interface FatCatResult {
   load_ms?: number;
 }
 
-interface ActiveRun {
+interface ActiveRunBase {
   runId: string;
   input: LocalWasmInput;
   title: string;
   startedAt: number;
   timeout: number;
   progress: (event: LocalWasmProgress) => void;
-  resolve: (result: LocalWasmResult) => void;
   reject: (error: Error) => void;
   pipeline: PipelinePayload | null;
   preview: LocalWasmPreview | null;
   layerPreviews: LocalWasmLayerPreview[];
-  fatcat: FatCatResult | null;
-  fatcatError: string | null;
   pipelineMs: number | null;
-  meshMs: number | null;
-  writeMs: number | null;
   warnings: string[];
   settled: boolean;
 }
+
+interface GenerateRun extends ActiveRunBase {
+  mode: "generate";
+  resolve: (result: LocalWasmResult) => void;
+  fatcat: FatCatResult | null;
+  fatcatError: string | null;
+  meshMs: number | null;
+  writeMs: number | null;
+}
+
+interface PreviewRun extends ActiveRunBase {
+  mode: "preview";
+  resolve: (result: LocalWasmPreviewResult) => void;
+}
+
+type ActiveRun = GenerateRun | PreviewRun;
 
 let pipelineWorker: Worker | null = null;
 let meshWorker: Worker | null = null;
@@ -355,7 +391,7 @@ export function localProductionFallbackError(
   return `${materialCount}-color generation requires Production metadata; the core 3MF fallback is disabled.`;
 }
 
-function succeed(run: ActiveRun, message: MeshResultMessage, sha256: string): void {
+function succeed(run: GenerateRun, message: MeshResultMessage, sha256: string): void {
   if (run.settled) return;
   const fallbackError = localProductionFallbackError(
     run.input.materialDirectories.length,
@@ -844,6 +880,62 @@ export function buildProductionRequest(facts: ProductionFacts, input: LocalWasmI
   return { project, model, layer_ranges: layerRanges };
 }
 
+/**
+ * Settle a preview-only run after the pipeline result: paint the material
+ * maps and resolve without posting labels to the mesh worker or writing a
+ * 3MF. The pipeline worker keeps its image/material/catalog caches for the
+ * next generation run.
+ */
+function settlePreview(run: PreviewRun, payload: PipelinePayload): void {
+  if (run.settled) return;
+  run.pipeline = payload;
+  run.pipelineMs = payload.stage?.worker_total_ms ?? round(now() - run.startedAt);
+  const compatReason = !payload.meshRecipes || payload.meshRecipes.length === 0
+    ? `Project catalog did not provide ${run.input.colorLayers}-layer recipes`
+    : payload.catalog.source !== "project"
+      ? "Project catalog is unavailable"
+      : null;
+  if (compatReason) {
+    fail(run, new Error(compatReason));
+    return;
+  }
+  try {
+    // A palette is required for both the top-layer map and the layer strip.
+    meshMaterials(payload);
+    run.preview = buildMaterialPreview(payload, run.input.colorLayers);
+    run.layerPreviews = buildMaterialLayerPreviews(payload, run.input.colorLayers);
+    if (!run.preview && run.layerPreviews.length === 0) {
+      throw new Error("The pipeline returned no material preview");
+    }
+  } catch (error) {
+    fail(run, error);
+    return;
+  }
+  run.settled = true;
+  clearTimeout(run.timeout);
+  active = null;
+  scheduleIdleTermination();
+  run.resolve({
+    preview: run.preview,
+    layerPreviews: run.layerPreviews,
+    warnings: run.warnings,
+    stats: {
+      widthPx: Math.max(0, Math.round(Number(payload.meshShape?.width) || 0)),
+      heightPx: Math.max(0, Math.round(Number(payload.meshShape?.height) || 0)),
+      layers: run.input.colorLayers,
+      quantizeColors: payload.settings.quantizeColors ?? run.input.quantizeColors,
+      cleanup: payload.cleanup ?? null,
+      catalogRows: payload.catalog.rows ?? null,
+      catalogCacheHit: payload.catalog.cache_hit ?? null,
+    },
+    timings: {
+      totalMs: round(now() - run.startedAt),
+      pipelineMs: run.pipelineMs,
+      catalogMs: payload.stage.worker_total_ms ?? null,
+    },
+  });
+}
+
 function onPipelineMessage(event: MessageEvent): void {
   const run = active;
   if (!run) return;
@@ -860,6 +952,10 @@ function onPipelineMessage(event: MessageEvent): void {
   }
   if (type === "result") {
     const payload = message as unknown as PipelinePayload;
+    if (run.mode === "preview") {
+      settlePreview(run, payload);
+      return;
+    }
     run.pipeline = payload;
     run.pipelineMs = payload.stage?.worker_total_ms ?? round(now() - run.startedAt);
     const compatReason = !payload.meshRecipes || payload.meshRecipes.length === 0
@@ -912,6 +1008,7 @@ function onPipelineMessage(event: MessageEvent): void {
     return;
   }
   if (type === "fatcat-result") {
+    if (run.mode !== "generate") return;
     const result = message.result as FatCatResult;
     run.fatcat = result;
     const parts = result.model_metadata?.parts || result.parts || [];
@@ -953,6 +1050,7 @@ function onPipelineMessage(event: MessageEvent): void {
     return;
   }
   if (type === "fatcat-error") {
+    if (run.mode !== "generate") return;
     run.fatcatError = String(message.error || "FatCat metadata failed");
     run.warnings.push(`Production metadata failed: ${run.fatcatError}`);
     sendProgress(
@@ -971,6 +1069,7 @@ function onMeshMessage(event: MessageEvent): void {
   if (!run) return;
   const message = event.data as Record<string, unknown> | null;
   if (!message || message.runId !== run.runId) return;
+  if (run.mode !== "generate") return;
   const type = String(message.type || "");
   if (type === "mesh-progress") {
     sendProgress(run, String(message.text || ""), "write");
@@ -1013,20 +1112,29 @@ function onMeshMessage(event: MessageEvent): void {
   }
 }
 
-function wireWorkers(): void {
-  if (pipelineWorker && meshWorker) return;
+function wirePipelineWorker(): void {
+  if (pipelineWorker) return;
   pipelineWorker = new Worker(PIPELINE_WORKER_URL);
   pipelineWorker.onmessage = onPipelineMessage;
   pipelineWorker.onerror = (event) => {
     if (active) fail(active, new Error(event.message || "pipeline worker failed to load"));
   };
+  lastImageKey = null;
+  lastMaterialsKey = null;
+}
+
+function wireMeshWorker(): void {
+  if (meshWorker) return;
   meshWorker = new Worker(MESH_WORKER_URL, { type: "module" });
   meshWorker.onmessage = onMeshMessage;
   meshWorker.onerror = (event) => {
     if (active) fail(active, new Error(event.message || "mesh worker failed to load"));
   };
-  lastImageKey = null;
-  lastMaterialsKey = null;
+}
+
+function wireWorkers(): void {
+  wirePipelineWorker();
+  wireMeshWorker();
 }
 
 export function isLocalWasmRunning(): boolean {
@@ -1042,6 +1150,12 @@ export function cancelLocalWasm(): void {
   clearIdleTimer();
   terminateWorkers();
   run.reject(new Error("local_wasm_cancelled"));
+}
+
+/** Cancel only a preview run so a generation run is never interrupted. */
+export function cancelLocalPreview(): void {
+  if (active?.mode !== "preview") return;
+  cancelLocalWasm();
 }
 
 export function localWasmMeshSize(
@@ -1066,6 +1180,90 @@ export function localWasmMeshSize(
   };
 }
 
+interface PipelineMeshSize {
+  width: number;
+  height: number;
+}
+
+interface ImageMaterialCache {
+  imageKey: string;
+  materialsKey: string;
+  sendImage: boolean;
+  sendMaterials: boolean;
+}
+
+function imageMaterialCache(input: LocalWasmInput): ImageMaterialCache {
+  const imageKey = `${input.image.name}:${input.image.size}:${input.image.lastModified}`;
+  const materialsKey = `${input.materialsFilename}:${input.materialsBytes.length}:${input.materialDirectories.join("|")}`;
+  return {
+    imageKey,
+    materialsKey,
+    sendImage: imageKey !== lastImageKey,
+    sendMaterials: materialsKey !== lastMaterialsKey,
+  };
+}
+
+/**
+ * Start the pipeline worker with the project image and material archive. Both
+ * preview and generation share this request, so a preview warms the image,
+ * material and catalog caches that a later generation reuses.
+ */
+function postPipelineRun(
+  worker: Worker,
+  runId: string,
+  input: LocalWasmInput,
+  mesh: PipelineMeshSize,
+  cache: ImageMaterialCache,
+  imageBytes: ArrayBuffer,
+  materialsBytes: Uint8Array | null,
+): void {
+  const transfer: Transferable[] = [];
+  if (cache.sendImage) transfer.push(imageBytes);
+  if (materialsBytes) transfer.push(materialsBytes.buffer);
+  if (cache.sendImage) lastImageKey = cache.imageKey;
+  if (cache.sendMaterials) lastMaterialsKey = cache.materialsKey;
+  worker.postMessage(
+    {
+      type: "run",
+      runId,
+      mode: "lumina-local",
+      config: {
+        paletteSource: "browser",
+        catalogSource: "project",
+        referenceAllowed: false,
+        imageKey: cache.imageKey,
+        imageMime: input.image.type || "image/png",
+        imageBytes: cache.sendImage ? imageBytes : undefined,
+        materialsKey: cache.materialsKey,
+        materialsBytes: materialsBytes ? materialsBytes.buffer : undefined,
+        selectedMaterialDirectories: input.materialDirectories,
+        backingIndex: input.backingIndex,
+        previewMaxWidth: 300,
+        previewMaxHeight: 375,
+        meshWidth: mesh.width,
+        meshHeight: mesh.height,
+        settings: localPipelineSettings(input),
+        project: {
+          name: input.title,
+          colorMode: input.colorMode,
+          settings: {
+            ...localPipelineSettings(input),
+            selectedMaterialDirectories: input.materialDirectories,
+          },
+        },
+      },
+    },
+    transfer,
+  );
+}
+
+function pipelineMeshSize(input: LocalWasmInput): PipelineMeshSize {
+  return {
+    width: Math.max(1, Math.round(input.meshWidth)),
+    height: Math.max(1, Math.round(input.meshHeight)),
+  };
+}
+
 export function generateLocalProduction3mf(
   input: LocalWasmInput,
   onProgress: (event: LocalWasmProgress) => void = () => {},
@@ -1079,17 +1277,11 @@ export function generateLocalProduction3mf(
     return Promise.reject(new Error("Browser-local workers are unavailable"));
   }
   const runId = globalThis.crypto?.randomUUID?.() || `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  const mesh = {
-    width: Math.max(1, Math.round(input.meshWidth)),
-    height: Math.max(1, Math.round(input.meshHeight)),
-    pixelScaleMm: Math.max(0.01, input.pixelScaleMm || MESH_PIXEL_MM),
-  };
-  const imageKey = `${input.image.name}:${input.image.size}:${input.image.lastModified}`;
-  const materialsKey = `${input.materialsFilename}:${input.materialsBytes.length}:${input.materialDirectories.join("|")}`;
-  const sendImage = imageKey !== lastImageKey;
-  const sendMaterials = materialsKey !== lastMaterialsKey;
+  const mesh = pipelineMeshSize(input);
+  const cache = imageMaterialCache(input);
   return new Promise((resolve, reject) => {
-    const run: ActiveRun = {
+    const run: GenerateRun = {
+      mode: "generate",
       runId,
       input,
       title: input.title,
@@ -1115,46 +1307,60 @@ export function generateLocalProduction3mf(
     }, RUN_TIMEOUT_MS);
     sendProgress(run, "fetching image + material archive…", "prepare");
     void input.image.arrayBuffer().then((imageBytes) => {
-      const transfer: Transferable[] = [];
-      if (sendImage) transfer.push(imageBytes);
-      const materialsCopy = sendMaterials ? input.materialsBytes.slice() : null;
-      if (materialsCopy) transfer.push(materialsCopy.buffer);
-      if (sendImage) lastImageKey = imageKey;
-      if (sendMaterials) lastMaterialsKey = materialsKey;
+      const materialsCopy = cache.sendMaterials ? input.materialsBytes.slice() : null;
       sendProgress(run, "starting Pyodide catalog + WASM search…", "catalog");
-      pipelineWorker?.postMessage(
-        {
-          type: "run",
-          runId,
-          mode: "lumina-local",
-          config: {
-            paletteSource: "browser",
-            catalogSource: "project",
-            referenceAllowed: false,
-            imageKey,
-            imageMime: input.image.type || "image/png",
-            imageBytes: sendImage ? imageBytes : undefined,
-            materialsKey,
-            materialsBytes: materialsCopy ? materialsCopy.buffer : undefined,
-            selectedMaterialDirectories: input.materialDirectories,
-            backingIndex: input.backingIndex,
-            previewMaxWidth: 300,
-            previewMaxHeight: 375,
-            meshWidth: mesh.width,
-            meshHeight: mesh.height,
-            settings: localPipelineSettings(input),
-            project: {
-              name: input.title,
-              colorMode: input.colorMode,
-              settings: {
-                ...localPipelineSettings(input),
-                selectedMaterialDirectories: input.materialDirectories,
-              },
-            },
-          },
-        },
-        transfer,
-      );
+      postPipelineRun(pipelineWorker!, runId, input, mesh, cache, imageBytes, materialsCopy);
+    }).catch((error) => fail(run, error));
+  });
+}
+
+/**
+ * Run only the color/label half of the local pipeline. It returns the same
+ * material maps the result panel uses, but never creates the mesh worker,
+ * builds geometry or writes a 3MF.
+ */
+export function generateLocalPreview(
+  input: LocalWasmInput,
+  onProgress: (event: LocalWasmProgress) => void = () => {},
+): Promise<LocalWasmPreviewResult> {
+  if (active) {
+    return Promise.reject(new Error("A browser-local run is already in progress"));
+  }
+  clearIdleTimer();
+  wirePipelineWorker();
+  if (!pipelineWorker) {
+    return Promise.reject(new Error("Browser-local pipeline worker is unavailable"));
+  }
+  const runId = globalThis.crypto?.randomUUID?.() || `local-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const mesh = pipelineMeshSize(input);
+  const cache = imageMaterialCache(input);
+  return new Promise((resolve, reject) => {
+    const run: PreviewRun = {
+      mode: "preview",
+      runId,
+      input,
+      title: input.title,
+      startedAt: now(),
+      timeout: 0,
+      progress: onProgress,
+      resolve,
+      reject,
+      pipeline: null,
+      preview: null,
+      layerPreviews: [],
+      pipelineMs: null,
+      warnings: [],
+      settled: false,
+    };
+    active = run;
+    run.timeout = window.setTimeout(() => {
+      fail(run, new Error(`Browser-local preview timed out after ${Math.round(RUN_TIMEOUT_MS / 1000)} s`));
+    }, RUN_TIMEOUT_MS);
+    sendProgress(run, "fetching image + material archive…", "prepare");
+    void input.image.arrayBuffer().then((imageBytes) => {
+      const materialsCopy = cache.sendMaterials ? input.materialsBytes.slice() : null;
+      sendProgress(run, "starting Pyodide catalog + WASM search…", "catalog");
+      postPipelineRun(pipelineWorker!, runId, input, mesh, cache, imageBytes, materialsCopy);
     }).catch((error) => fail(run, error));
   });
 }
