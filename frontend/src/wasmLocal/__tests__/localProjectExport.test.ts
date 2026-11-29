@@ -24,6 +24,8 @@ import {
   LumProjectExportError,
 } from "../localProjectExport";
 import { readLumProject } from "../lumProject";
+import { setLocalLutBridgeRunnerForTests } from "../localLutBridge";
+import { runLutBridgeInPython } from "./localLutPython";
 
 vi.mock("../../api/extractor", () => ({
   listGradientCardMaterials: vi.fn(),
@@ -375,6 +377,9 @@ function catalogResponse(directories: string[]): GradientCardMaterialLibraryResp
 
 describe("buildLocalLumProject", () => {
   beforeEach(() => {
+    setLocalLutBridgeRunnerForTests((fileName, bytes, requireRuntime) =>
+      runLutBridgeInPython(fileName, new Uint8Array(bytes), requireRuntime),
+    );
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:local-project");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     // JSDOM has no canvas implementation; the writer omits the best-effort
@@ -385,6 +390,7 @@ describe("buildLocalLumProject", () => {
   });
 
   afterEach(() => {
+    setLocalLutBridgeRunnerForTests(null);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -392,7 +398,7 @@ describe("buildLocalLumProject", () => {
   it("reuses an imported project's embedded material archive without fetching", async () => {
     const fixtureBytes = await embeddedProjectBytes();
     const fixture = await readLumProject(fixtureBytes);
-    const inspected = inspectLocalLumProject(fixture);
+    const inspected = await inspectLocalLumProject(fixture);
     expect(inspected.plan).not.toBeNull();
     importLocalLumProject(fixture, inspected.plan!);
 
@@ -450,7 +456,7 @@ describe("buildLocalLumProject", () => {
   it("round-trips the supported state through a fresh local import", async () => {
     const fixtureBytes = await embeddedProjectBytes();
     const fixture = await readLumProject(fixtureBytes);
-    importLocalLumProject(fixture, inspectLocalLumProject(fixture).plan!);
+    importLocalLumProject(fixture, (await inspectLocalLumProject(fixture)).plan!);
     const result = await buildLocalLumProject(
       useConverterStore.getState(),
       useSettingsStore.getState(),
@@ -472,7 +478,7 @@ describe("buildLocalLumProject", () => {
     configureStores();
 
     const exported = await readLumProject(result.bytes);
-    const inspected = inspectLocalLumProject(
+    const inspected = await inspectLocalLumProject(
       exported,
       TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
     );
@@ -519,7 +525,7 @@ describe("buildLocalLumProject", () => {
     const fixture = await readLumProject(
       await embeddedProjectBytes(DIRECTORIES.slice(0, 4), 5, 64),
     );
-    const inspected = inspectLocalLumProject(fixture);
+    const inspected = await inspectLocalLumProject(fixture);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.quantizeColors).toBe(64);
     importLocalLumProject(fixture, inspected.plan!);
@@ -532,7 +538,7 @@ describe("buildLocalLumProject", () => {
     const exported = await readLumProject(result.bytes);
     expect(exported.settings.quantizeColors).toBe(64);
 
-    const reimported = inspectLocalLumProject(
+    const reimported = await inspectLocalLumProject(
       exported,
       TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
     );
@@ -552,7 +558,7 @@ describe("buildLocalLumProject", () => {
     const fixture = await readLumProject(
       await embeddedProjectBytes(DIRECTORIES.slice(0, 4), 5, 48, 35),
     );
-    const inspected = inspectLocalLumProject(fixture);
+    const inspected = await inspectLocalLumProject(fixture);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.backingInfillDensityPercent).toBe(35);
     importLocalLumProject(fixture, inspected.plan!);
@@ -565,7 +571,7 @@ describe("buildLocalLumProject", () => {
     const exported = await readLumProject(result.bytes);
     expect(exported.settings.backingInfillDensityPercent).toBe(35);
 
-    const reimported = inspectLocalLumProject(
+    const reimported = await inspectLocalLumProject(
       exported,
       TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
     );
@@ -585,7 +591,7 @@ describe("buildLocalLumProject", () => {
     const fixture = await readLumProject(
       await embeddedProjectBytes(DIRECTORIES.slice(0, 4), 5, 48, 100, true),
     );
-    const inspected = inspectLocalLumProject(fixture);
+    const inspected = await inspectLocalLumProject(fixture);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.autoDynamicRange).toBe(true);
     importLocalLumProject(fixture, inspected.plan!);
@@ -598,7 +604,7 @@ describe("buildLocalLumProject", () => {
     const exported = await readLumProject(result.bytes);
     expect(exported.settings.autoDynamicRange).toBe(true);
 
-    const reimported = inspectLocalLumProject(
+    const reimported = await inspectLocalLumProject(
       exported,
       TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
     );
@@ -618,7 +624,7 @@ describe("buildLocalLumProject", () => {
     const fixture = await readLumProject(
       await embeddedProjectBytes(DIRECTORIES.slice(0, 4), 5, 48, 100, false, true, "separate_project"),
     );
-    const inspected = inspectLocalLumProject(fixture);
+    const inspected = await inspectLocalLumProject(fixture);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.separateBacking).toBe(true);
     expect(inspected.plan?.backingOutput).toBe("separate_project");
@@ -634,7 +640,7 @@ describe("buildLocalLumProject", () => {
     expect(exported.settings.separateBacking).toBe(true);
     expect(exported.settings.backingOutput).toBe("separate_project");
 
-    const reimported = inspectLocalLumProject(
+    const reimported = await inspectLocalLumProject(
       exported,
       TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
     );
@@ -695,7 +701,7 @@ describe("buildLocalLumProject", () => {
       expect(requested.some((url) => url.includes("/api/"))).toBe(false);
 
       const exported = await readLumProject(result.bytes);
-      const local = inspectLocalLumProject(
+      const local = await inspectLocalLumProject(
         exported,
         TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
       );
@@ -755,7 +761,7 @@ describe("buildLocalLumProject", () => {
   it("round-trips a four-color local LUT project without materials", async () => {
     const fixtureBytes = await embeddedLutProjectBytes();
     const fixture = await readLumProject(fixtureBytes);
-    const inspected = inspectLocalLumProject(fixture);
+    const inspected = await inspectLocalLumProject(fixture);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.source).toBe("local-lut");
     expect(inspected.plan?.lut?.name).toBe("tiny_4c");
@@ -774,7 +780,7 @@ describe("buildLocalLumProject", () => {
     expect(built.plan.available).toBe(true);
     expect(built.plan.source).toBe("local-lut");
     expect(built.input.localLut?.rowCount).toBe(4);
-    expect(built.input.localLut?.stacks.slice(0, 5)).toEqual([0, 0, 0, 0, 0]);
+    expect(Array.from(built.input.localLut?.stacks.slice(0, 5) ?? [])).toEqual([0, 0, 0, 0, 0]);
 
     const exported = await buildLocalLumProject(
       useConverterStore.getState(),
@@ -788,7 +794,7 @@ describe("buildLocalLumProject", () => {
     expect(reread.materials).toBeNull();
     expect(reread.lut?.filename).toBe("tiny_4c.npz");
     expect(new Uint8Array(reread.lut!.bytes)).toEqual(tinyLutBytes());
-    const rereadPlan = inspectLocalLumProject(reread);
+    const rereadPlan = await inspectLocalLumProject(reread);
     expect(rereadPlan.issues).toEqual([]);
     expect(rereadPlan.plan?.source).toBe("local-lut");
   });
@@ -823,7 +829,7 @@ describe("buildLocalLumProject", () => {
         `${lutName}.npy`,
       );
       const fixture = await readLumProject(fixtureBytes);
-      const inspected = inspectLocalLumProject(fixture);
+      const inspected = await inspectLocalLumProject(fixture);
       expect(inspected.issues).toEqual([]);
       expect(inspected.plan?.source).toBe("local-lut");
       expect(inspected.plan?.lut?.name).toBe(lutName);
@@ -841,7 +847,7 @@ describe("buildLocalLumProject", () => {
       expect(built.plan.source).toBe("local-lut");
       expect(built.plan.materialCount).toBe(materialCount);
       expect(built.input.localLut?.rowCount).toBe(rowCount);
-      expect(built.input.localLut?.stacks.slice(-5)).toEqual(lastStack);
+      expect(Array.from(built.input.localLut?.stacks.slice(-5) ?? [])).toEqual(lastStack);
 
       const exported = await buildLocalLumProject(
         useConverterStore.getState(),
@@ -855,7 +861,7 @@ describe("buildLocalLumProject", () => {
       expect(reread.materials).toBeNull();
       expect(reread.lut?.filename).toBe(`${lutName}.npy`);
       expect(new Uint8Array(reread.lut!.bytes)).toEqual(lutBytes);
-      const rereadPlan = inspectLocalLumProject(reread);
+      const rereadPlan = await inspectLocalLumProject(reread);
       expect(rereadPlan.issues).toEqual([]);
       expect(rereadPlan.plan?.source).toBe("local-lut");
     },

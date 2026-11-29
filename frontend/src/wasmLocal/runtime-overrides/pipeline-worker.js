@@ -125,8 +125,14 @@ function normalizeConfig(raw) {
         : input.catalogSource === "lut"
           ? "lut"
           : "project",
-    lutRgb: Array.isArray(input.lutRgb) ? input.lutRgb : null,
-    lutStacks: Array.isArray(input.lutStacks) ? input.lutStacks : null,
+    lutRgb:
+      input.lutRgb instanceof Uint8Array || Array.isArray(input.lutRgb)
+        ? input.lutRgb
+        : null,
+    lutStacks:
+      input.lutStacks instanceof Int32Array || Array.isArray(input.lutStacks)
+        ? input.lutStacks
+        : null,
     lutSlotNames: Array.isArray(input.lutSlotNames) ? input.lutSlotNames : [],
     lutSlotColors: Array.isArray(input.lutSlotColors) ? input.lutSlotColors : [],
     lutColorMode: typeof input.lutColorMode === "string" ? input.lutColorMode : null,
@@ -166,19 +172,30 @@ async function ensurePyodide(run) {
   run.pyodide_init_ms = now() - loadStart;
 
   const packageStart = now();
-  progress("loading numpy + opencv-python + pillow…");
-  await pyodide.loadPackage(["numpy", "opencv-python", "pillow"]);
+  progress("loading numpy + opencv-python + pillow + msgpack…");
+  await pyodide.loadPackage(["numpy", "opencv-python", "pillow", "msgpack"]);
   run.package_load_ms = now() - packageStart;
   state.pyodide = pyodide;
 }
 
 const PYTHON_MODULES = [
   ["python/api/structured_logging.py", "/tmp/python/api/structured_logging.py"],
+  ["python/config.py", "/tmp/python/config.py"],
   ["python/core/isolated_pixel_cleanup.py", "/tmp/python/core/isolated_pixel_cleanup.py"],
+  ["python/core/native_reference.py", "/tmp/python/core/native_reference.py"],
+  ["python/core/predictive_lut.py", "/tmp/python/core/predictive_lut.py"],
+  ["python/core/recipe_order.py", "/tmp/python/core/recipe_order.py"],
   ["python/core/pipeline/__init__.py", "/tmp/python/core/pipeline/__init__.py"],
   ["python/core/pipeline/processing_ops/__init__.py", "/tmp/python/core/pipeline/processing_ops/__init__.py"],
   ["python/core/pipeline/processing_ops/dynamic_range_compressor.py", "/tmp/python/core/pipeline/processing_ops/dynamic_range_compressor.py"],
+  ["python/utils/lut_manager.py", "/tmp/python/utils/lut_manager.py"],
   ["python/local_algorithms.py", "/tmp/python/local_algorithms.py"],
+  ["python/local_lut_bridge.py", "/tmp/python/local_lut_bridge.py"],
+];
+
+const PYTHON_ASSETS = [
+  ["python/assets/smart_6color_stacks.npy", "/tmp/python/assets/smart_6color_stacks.npy"],
+  ["python/assets/smart_8color_stacks.npy", "/tmp/python/assets/smart_8color_stacks.npy"],
 ];
 
 // Shared Python modules stay source files in the repo; only their MEMFS
@@ -192,10 +209,22 @@ async function ensurePythonModules() {
       return [target, await response.text()];
     }),
   );
+  const assets = await Promise.all(
+    PYTHON_ASSETS.map(async ([url, target]) => {
+      const response = await fetch(assetUrl(url));
+      if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+      return [target, await response.arrayBuffer()];
+    }),
+  );
   for (const [target, text] of files) {
     const directory = target.slice(0, target.lastIndexOf("/"));
     state.pyodide.FS.mkdirTree(directory);
     state.pyodide.FS.writeFile(target, text);
+  }
+  for (const [target, bytes] of assets) {
+    const directory = target.slice(0, target.lastIndexOf("/"));
+    state.pyodide.FS.mkdirTree(directory);
+    state.pyodide.FS.writeFile(target, new Uint8Array(bytes));
   }
   state.pyodide.runPython(
     'import sys\nif "/tmp/python" not in sys.path: sys.path.insert(0, "/tmp/python")',
@@ -914,8 +943,8 @@ raw = open("/tmp/bridge_input.png", "rb").read()
 lut_rgb = None
 lut_stacks = None
 if cfg.get("catalog_source") == "lut":
-    lut_rgb = np.asarray(json.loads(PIPELINE_LUT_RGB), dtype=np.uint8).reshape(-1, 3)
-    lut_stacks = np.asarray(json.loads(PIPELINE_LUT_STACKS), dtype=np.int32)
+    lut_rgb = np.fromfile("/tmp/bridge_lut_rgb.u8", dtype=np.uint8).reshape(-1, 3)
+    lut_stacks = np.fromfile("/tmp/bridge_lut_stacks.i32", dtype=np.int32)
     lut_stacks = lut_stacks.reshape(-1, int(cfg["lut_layer_count"]))
     if lut_rgb.shape[0] != lut_stacks.shape[0]:
         raise ValueError("LUT RGB and recipe rows disagree")
@@ -1554,6 +1583,66 @@ async function runLocalCleanup(labels, previewShape, meshLabels, meshShape, reci
   };
 }
 
+const LOCAL_LUT_PIPELINE = `
+import json
+import numpy as np
+from local_lut_bridge import load_local_lut
+
+result = load_local_lut(
+    LUT_BRIDGE_PATH,
+    require_runtime=LUT_BRIDGE_REQUIRE_RUNTIME,
+)
+if result.get("ok"):
+    rgb = result.pop("_rgb", None)
+    stacks = result.pop("_stacks", None)
+    if rgb is not None:
+        np.ascontiguousarray(rgb, dtype=np.uint8).tofile("/tmp/bridge_lut_rgb.u8")
+    if stacks is not None:
+        np.ascontiguousarray(stacks, dtype=np.int32).tofile("/tmp/bridge_lut_stacks.i32")
+json.dumps(result)
+`;
+
+function safeLutFileName(fileName) {
+  const base = String(fileName || "local-lut.npy").split(/[\\/]/).pop() || "local-lut.npy";
+  return base.replace(/[\u0000-\u001f]/g, "_").slice(-180) || "local-lut.npy";
+}
+
+async function loadLutThroughBridge(message) {
+  await ensurePyodide({});
+  await ensurePythonModules();
+  const pyodide = state.pyodide;
+  const bytes = new Uint8Array(message.bytes);
+  const fileName = safeLutFileName(message.fileName);
+  pyodide.FS.mkdirTree("/tmp/lut");
+  const path = `/tmp/lut/${fileName}`;
+  pyodide.FS.writeFile(path, bytes);
+  pyodide.globals.set("LUT_BRIDGE_PATH", path);
+  pyodide.globals.set("LUT_BRIDGE_REQUIRE_RUNTIME", Boolean(message.requireRuntime));
+  const raw = await pyodide.runPythonAsync(LOCAL_LUT_PIPELINE);
+  const result = JSON.parse(raw);
+  let rgb = null;
+  let stacks = null;
+  if (result.ok) {
+    if (result.has_rgb) {
+      rgb = pyodide.FS.readFile("/tmp/bridge_lut_rgb.u8").slice();
+    }
+    if (result.has_stacks) {
+      const rawStacks = pyodide.FS.readFile("/tmp/bridge_lut_stacks.i32").slice();
+      stacks = new Int32Array(
+        rawStacks.buffer,
+        rawStacks.byteOffset,
+        rawStacks.byteLength / Int32Array.BYTES_PER_ELEMENT,
+      );
+    }
+  }
+  delete result.has_rgb;
+  delete result.has_stacks;
+  const transfer = [];
+  if (rgb) transfer.push(rgb.buffer);
+  if (stacks) transfer.push(stacks.buffer);
+  return { result: { ...result, rgb, stacks }, transfer };
+}
+
 async function runPipeline(runId, mode, rawConfig) {
   const run = {
     pyodide_init_ms: null,
@@ -1655,8 +1744,24 @@ async function runPipeline(runId, mode, rawConfig) {
     lut_layer_count: config.lutLayerCount,
   }));
   if (isLut) {
-    pyodide.globals.set("PIPELINE_LUT_RGB", JSON.stringify(config.lutRgb));
-    pyodide.globals.set("PIPELINE_LUT_STACKS", JSON.stringify(config.lutStacks));
+    const rgbBytes =
+      config.lutRgb instanceof Uint8Array
+        ? new Uint8Array(
+            config.lutRgb.buffer,
+            config.lutRgb.byteOffset,
+            config.lutRgb.byteLength,
+          )
+        : Uint8Array.from(config.lutRgb);
+    const stackBytes =
+      config.lutStacks instanceof Int32Array
+        ? new Uint8Array(
+            config.lutStacks.buffer,
+            config.lutStacks.byteOffset,
+            config.lutStacks.byteLength,
+          )
+        : new Uint8Array(Int32Array.from(config.lutStacks).buffer);
+    pyodide.FS.writeFile("/tmp/bridge_lut_rgb.u8", rgbBytes);
+    pyodide.FS.writeFile("/tmp/bridge_lut_stacks.i32", stackBytes);
   } else {
     pyodide.globals.set("PIPELINE_REFERENCE_SRGB", JSON.stringify(Array.from(state.reference.targetSrgb)));
     pyodide.globals.set("PIPELINE_REFERENCE_LAB", JSON.stringify(Array.from(state.reference.targetLab)));
@@ -2074,6 +2179,29 @@ let chain = Promise.resolve();
 self.onmessage = (event) => {
   const message = event.data;
   if (!message) return;
+  if (message.type === "lut") {
+    chain = chain.then(async () => {
+      try {
+        const loaded = await loadLutThroughBridge(message);
+        self.postMessage(
+          {
+            type: "lut-result",
+            requestId: message.requestId,
+            result: loaded.result,
+          },
+          loaded.transfer,
+        );
+      } catch (error) {
+        self.postMessage({
+          type: "lut-error",
+          requestId: message.requestId,
+          error: String(error && error.message ? error.message : error),
+          stack: error && error.stack ? String(error.stack) : null,
+        });
+      }
+    });
+    return;
+  }
   if (message.type === "fullres") {
     chain = chain
       .then(() => computeFullRes(message))

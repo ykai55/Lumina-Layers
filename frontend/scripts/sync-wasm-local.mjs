@@ -61,11 +61,24 @@ const OVERRIDES = [
 // never from the generated public tree.
 const PYTHON_FILES = [
   [path.join(REPO, "api/structured_logging.py"), "python/api/structured_logging.py"],
+  [path.join(REPO, "config.py"), "python/config.py"],
   [path.join(REPO, "core/isolated_pixel_cleanup.py"), "python/core/isolated_pixel_cleanup.py"],
+  [path.join(REPO, "core/native_reference.py"), "python/core/native_reference.py"],
+  [path.join(REPO, "core/predictive_lut.py"), "python/core/predictive_lut.py"],
+  [path.join(REPO, "core/recipe_order.py"), "python/core/recipe_order.py"],
   [path.join(REPO, "core/pipeline/__init__.py"), "python/core/pipeline/__init__.py"],
   [path.join(REPO, "core/pipeline/processing_ops/__init__.py"), "python/core/pipeline/processing_ops/__init__.py"],
   [path.join(REPO, "core/pipeline/processing_ops/dynamic_range_compressor.py"), "python/core/pipeline/processing_ops/dynamic_range_compressor.py"],
+  [path.join(REPO, "utils/lut_manager.py"), "python/utils/lut_manager.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_algorithms.py"), "python/local_algorithms.py"],
+  [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_lut_bridge.py"), "python/local_lut_bridge.py"],
+];
+
+// LUT recipe assets stay in this repository; Pyodide reads them through
+// config.get_asset_path() from the copied python/assets directory.
+const PYTHON_ASSETS = [
+  [path.join(REPO, "assets/smart_6color_stacks.npy"), "python/assets/smart_6color_stacks.npy"],
+  [path.join(REPO, "assets/smart_8color_stacks.npy"), "python/assets/smart_8color_stacks.npy"],
 ];
 
 async function fileSize(file) {
@@ -116,6 +129,15 @@ async function main() {
     const to = path.join(DEST, target);
     const size = await fileSize(from);
     if (!size) throw new Error(`missing python bridge file: ${from}`);
+    await mkdir(path.dirname(to), { recursive: true });
+    await cp(from, to);
+    bytes += size;
+    count += 1;
+  }
+  for (const [from, target] of PYTHON_ASSETS) {
+    const to = path.join(DEST, target);
+    const size = await fileSize(from);
+    if (!size) throw new Error(`missing python LUT asset: ${from}`);
     await mkdir(path.dirname(to), { recursive: true });
     await cp(from, to);
     bytes += size;

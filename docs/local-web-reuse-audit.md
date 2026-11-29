@@ -92,69 +92,90 @@ prove the fixed true-L* target applies while the legacy 0–255 target is
 
 ## A4 — LUT parsing/apply
 
-Current local code:
+Status: Partial on `ykai55/fix/local-lut-pyodide`. Parsing and recipe
+reconstruction now run through the shared Python manager in Pyodide. Exact
+nearest-neighbor matching remains local until scipy/openblas are vendored.
 
-- `localLutParser.ts` (JSON/NPY/NPZ metadata and RGB table)
-- `localLutApply.ts` (4-color remap/filter, 6/8 smart stacks)
-- `localLutColorSystems.ts`, `localLegacyStacks.ts`,
-  `scripts/generate-local-legacy-stacks.mjs`
-- `_match_legacy_lut()` in the pipeline worker
+Shared backend refactor:
 
-Reuse:
+- `utils/lut_manager.py` now owns the 6-color Smart 1296 asset loader
+  (`_legacy_smart_6color_stacks`), used by
+  `_legacy_standard_stacks_for_count(1296)`. `lut_loader.load_lut` calls that
+  helper instead of importing `core.calibration`, so the 6-color path no longer
+  reaches `fatcat_metadata_neroued`.
+- `LUTManager._legacy_4color_runtime_rows()` owns the 4-color channel remap,
+  blue-like outlier filter and Top2Bottom rebuild. `lut_loader.load_lut` and the
+  browser bridge both call it; the loader logic was moved, not duplicated.
+- Backend tests in `tests/test_lut_loader_unit.py` assert the 1296 helper is
+  byte-equal to `get_top_1296_colors()` (after the same order conversion), the
+  4-color helper is byte-equal to `load_lut`'s `lut_rgb`/`ref_stacks`, and the
+  five frozen fixtures keep their SHA-256 values.
 
-- `utils/lut_manager.py`:
-  - `load_lut_with_metadata`
-  - `_ensure_legacy_runtime_stacks`
-  - `_legacy_standard_stacks_for_count`
-- `core/pipeline/processing_ops/lut_loader.py`:
-  - `load_lut`
-  - 4-color remap/blue-like filter
-  - 6/8-color branches
-- `core/pipeline/processing_ops/lut_color_matcher.py`:
-  - `_match_colors_to_db`, tie-break and neutral-color preference
-- `assets/smart_6color_stacks.npy`, `assets/smart_8color_stacks.npy`
+Vendored `msgpack`:
 
-Already exact: 4-color/6-color/8-color LUT RGB and recipe stacks have been
-compared byte-for-byte with the backend fixtures (CMYW, RYBW, 6c, 8c).
-`localLegacyStacks.ts` is the same bytes as the smart stack assets.
+- Wheel: `msgpack-1.1.1-cp313-cp313-pyodide_2025_0_wasm32.whl`.
+- Source: `https://cdn.jsdelivr.net/pyodide/v0.28.0/full/` (the wheel named by
+  the pinned `pyodide-lock.json` v0.28.0 entry `msgpack`, version `1.1.1`,
+  `depends: []`, `imports: ["msgpack"]`).
+- SHA-256: `e110bd4e9ab1ec13420a6d482aebaf6e77c238d94b47d345422d1a1499534c73`.
+- Installed under the kernel vendor directory
+  `integration-app/offline-runtime/vendor/pyodide/v0.28.0/`; it is copied by
+  `sync-wasm-local.mjs` with the rest of the Pyodide runtime and is not
+  committed here.
+- The worker `loadPackage` list now includes `msgpack`. A real browser LUT
+  import/generation through `utils/lut_manager.py` verified the import; a
+  missing module would fail before any LUT metadata is returned.
 
-Not exact: nearest-neighbor matching. A 200-color random comparison on the
-8-color LUT found 3 mismatches, caused by the backend KDTree radius/tie
-behavior rather than a worse local match. The bridge must use the backend
-matcher, or fix the shared matcher first and regenerate the expected values.
+Bridge:
 
-Blockers:
+- `frontend/src/wasmLocal/localLutBridge.ts` posts the original LUT bytes and
+  filename to the pipeline worker, expects the camel-case metadata contract,
+  and keeps the RGB/recipe tables as `Uint8Array`/`Int32Array`.
+- Worker message `lut` writes `/tmp/lut/<basename>` in MEMFS, imports
+  `local_lut_bridge.load_local_lut`, and calls
+  `LUTManager.load_lut_with_metadata`. The Python glue only validates the
+  4/6/8-color local subset, derives slots/palette/swatches from the shared
+  `ColorSystem`, and reports typed errors; it does not parse or rebuild recipes
+  itself.
+- The bridge returns color mode, row/layer counts, slots, slot colors, backing
+  index, base channel, palette, swatches and dropped/remap diagnostics, plus
+  binary RGB and recipe tables.
+- `sync-wasm-local.mjs` copies `config.py`, `core/native_reference.py`,
+  `core/predictive_lut.py`, `core/recipe_order.py`, `utils/lut_manager.py`, the
+  bridge modules and `assets/smart_6color_stacks.npy` /
+  `assets/smart_8color_stacks.npy` into the generated runtime. Assets live
+  under `python/assets/`, so `config.get_asset_path()` resolves them from
+  `/tmp/python/assets/`.
+- Only browser glue is new: IndexedDB bytes, MEMFS files, typed-array transfer,
+  UI metadata/error mapping, worker lifecycle. `localLutTypes.ts` owns
+  `MAX_LOCAL_LUT_BYTES`, the error codes and the local runtime types.
 
-1. `msgpack` is imported at module top level by `utils/lut_manager.py`,
-   `core/native_reference.py` and `core/predictive_lut.py`. It is not in the
-   vendored Pyodide directory. Vendor the `msgpack` wheel and add it to
-   `loadPackage`.
-2. `scipy.spatial.KDTree` is imported by `lut_loader.py`. Pyodide has a scipy
-   wheel but it needs `openblas`; both must be vendored if the backend matcher
-   is reused. Until then, keep the local matcher but do not claim exact
-   parity.
-3. The 6-color `lut_loader` branch imports `core.calibration`, which reaches
-   `fatcat_metadata_neroued` (native) and is not Pyodide-safe. Move the
-   `smart_6color_stacks.npy` recipe rebuild into a shared helper in
-   `utils/lut_manager.py`, and make both the backend and bridge call it. Add a
-   byte-equality test against `get_top_1296_colors()`.
-4. `load_lut` uses paths; write imported LUT bytes to `/tmp/lut.<ext>` in
-   MEMFS and copy `smart_*_stacks.npy` under an accessible asset directory.
+Byte equality (SHA-256 of `lut_rgb` / `ref_stacks` against `load_lut`):
 
-Recommended sequence:
+| Fixture | lut_rgb | ref_stacks |
+|---|---|---|
+| 4c CMYW | `7ad4a4fc…607ee9` | `865a4708…836906` |
+| 4c RYBW | `d5a4e7d2…94273` | `865a4708…836906` |
+| 6c CMYW | `e79b5eb0…31a88` | `e0b829dd…266c63` |
+| 6c RYBW | `d65bdebb…159ee8` | `e0b829dd…266c63` |
+| 8c | `a23e79f4…bf9d8e` | `688a08fd…aef7d2` |
 
-1. shared recipe refactor for 6-color (remove `core.calibration` from the
-   import chain) and move 4-color remap/filter into the shared helper;
-2. bridge the 8-color LUT first (least dependency surface);
-3. bridge 4-color and 6-color;
-4. vendor `scipy` + `openblas` and replace the local nearest-neighbor with
-   `_match_colors_to_db`;
-5. leave 5-color/2468 paused because `core.calibration` remains native-heavy.
+The same values are asserted by `localLutBridge.test.ts` through the real
+Python bridge and by `tests/test_lut_loader_unit.py` through `load_lut`.
 
-After the bridge, delete `localLutParser.ts`, `localLutApply.ts`,
-`localLutColorSystems.ts`, `localLegacyStacks.ts`, the stack generator script
-and their tests. Keep IndexedDB storage and the LUT library UI; move shared
-type constants into the storage/UI layer.
+Deleted after the bridge: `localLutParser.ts`, `localLutApply.ts`,
+`localLutColorSystems.ts`, `localLegacyStacks.ts`,
+`scripts/generate-local-legacy-stacks.mjs`, `localLutParser.test.ts` and
+`localLutApply.test.ts`.
+
+Remaining work:
+
+- Vendor `scipy` and `openblas`, then replace `_match_legacy_lut()` with the
+  shared `_match_colors_to_db` matcher. The earlier 200-color comparison found
+  3/200 differences caused by KDTree radius/tie behavior, so the local matcher
+  must not be described as exact.
+- Keep five-color/2468 paused: `core.calibration` remains native-heavy.
+
 
 ## A5 — `.lum` parser
 
@@ -245,17 +266,19 @@ Governance:
 1. ~~A2 isolated cleanup~~ and ~~A3 auto dynamic range~~ — done; LUT Lab scale
    fixed in shared code.
 2. ~~A5 converter payload reuse and A6 BatchResultSummary~~ — done.
-3. A4 shared LUT recipe refactor; vendor `msgpack`; bridge 8c, then 4c/6c;
-   vendor `scipy`/`openblas` last for exact matching.
+3. ~~A4 shared LUT recipe refactor; vendor `msgpack`; bridge 4c/6c/8c
+   parsing and recipes~~ — done. Vendor `scipy`/`openblas` next and replace
+   `_match_legacy_lut()` for exact matching.
 4. A8 shrink overrides and record the kernel baseline.
 5. Resume P1-9 five-color/merge/compare only after A4 is stable.
 
 ## Files that can be deleted after the corresponding bridge
 
-After A4: `localLutParser.ts`, `localLutApply.ts`,
+After A4 (done): `localLutParser.ts`, `localLutApply.ts`,
 `localLutColorSystems.ts`, `localLegacyStacks.ts`,
 `generate-local-legacy-stacks.mjs`, `localLutParser.test.ts`,
-`localLutApply.test.ts`.
+`localLutApply.test.ts`. The shared LUT types now live in
+`frontend/src/wasmLocal/localLutTypes.ts`.
 
 After A2/A3: the cleanup and dynamic-range blocks in the worker override and
 their source-slice tests are deleted (done on
@@ -267,11 +290,13 @@ After A8 upstreaming: `runtime-overrides/pipeline-worker.js`,
 
 ## Risk notes
 
-- Do not delete `localLutParser` before the LUT library has another source for
-  `MAX_LOCAL_LUT_BYTES`/`LocalLutErrorCode`.
+- `MAX_LOCAL_LUT_BYTES`/`LocalLutErrorCode` live in `localLutTypes.ts`; the
+  library UI and storage must import them from there.
 - Do not pass `load_lut()["lut_lab"]` directly to `compute_target_l_range()`;
   it is OpenCV 0–255, not true L* 0–100.
 - `/home/kai/src/lumina-wasm-kernel` is not a Git worktree. The sync script
   needs a recorded baseline hash before it can safely apply patches.
 - Keep five-color/2468 paused; `core.calibration` has native dependencies that
   are not yet Pyodide-safe.
+- Keep the local nearest-neighbor matcher labeled as approximate; it is not
+  `_match_colors_to_db` until scipy/openblas are vendored.

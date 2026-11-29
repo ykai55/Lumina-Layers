@@ -29,8 +29,8 @@ export interface LocalLutInput {
   colorMode: string;
   rowCount: number;
   layerCount: number;
-  rgb: number[];
-  stacks: number[];
+  rgb: Uint8Array;
+  stacks: Int32Array;
   slotNames: string[];
   slotColors: string[];
   backingIndex: number;
@@ -383,6 +383,23 @@ let lastImageKey: string | null = null;
 let lastMaterialsKey: string | null = null;
 let idleTimer: number | null = null;
 
+interface PendingLutBridge {
+  resolve: (value: Record<string, unknown>) => void;
+  reject: (error: Error) => void;
+  timeout: number;
+}
+
+const LUT_BRIDGE_TIMEOUT_MS = 5 * 60 * 1000;
+const lutBridgeRequests = new Map<string, PendingLutBridge>();
+
+function rejectLutBridgeRequests(error: Error): void {
+  for (const pending of lutBridgeRequests.values()) {
+    window.clearTimeout(pending.timeout);
+    pending.reject(error);
+  }
+  lutBridgeRequests.clear();
+}
+
 function clearIdleTimer(): void {
   if (idleTimer != null) {
     window.clearTimeout(idleTimer);
@@ -391,6 +408,7 @@ function clearIdleTimer(): void {
 }
 
 function terminateWorkers(): void {
+  rejectLutBridgeRequests(new Error("The local LUT worker stopped"));
   pipelineWorker?.terminate();
   meshWorker?.terminate();
   pipelineWorker = null;
@@ -1127,11 +1145,30 @@ function settlePreview(run: PreviewRun, payload: PipelinePayload): void {
 }
 
 function onPipelineMessage(event: MessageEvent): void {
+  const message = event.data as Record<string, unknown> | null;
+  if (!message) return;
+  const type = String(message.type || "");
+  if (type === "lut-result" || type === "lut-error") {
+    const requestId = String(message.requestId || "");
+    const pending = lutBridgeRequests.get(requestId);
+    if (!pending) return;
+    lutBridgeRequests.delete(requestId);
+    window.clearTimeout(pending.timeout);
+    if (type === "lut-error") {
+      pending.reject(new Error(String(message.error || "pipeline worker LUT bridge failed")));
+    } else {
+      pending.resolve(
+        (message.result && typeof message.result === "object"
+          ? message.result
+          : {}) as Record<string, unknown>,
+      );
+    }
+    scheduleIdleTermination();
+    return;
+  }
   const run = active;
   if (!run) return;
-  const message = event.data as Record<string, unknown> | null;
   if (!message || message.runId !== run.runId) return;
-  const type = String(message.type || "");
   if (type === "progress") {
     sendProgress(run, String(message.text || ""), "catalog");
     return;
@@ -1330,7 +1367,9 @@ function wirePipelineWorker(): void {
   pipelineWorker = new Worker(PIPELINE_WORKER_URL);
   pipelineWorker.onmessage = onPipelineMessage;
   pipelineWorker.onerror = (event) => {
-    if (active) fail(active, new Error(event.message || "pipeline worker failed to load"));
+    const error = new Error(event.message || "pipeline worker failed to load");
+    rejectLutBridgeRequests(error);
+    if (active) fail(active, error);
   };
   lastImageKey = null;
   lastMaterialsKey = null;
@@ -1348,6 +1387,39 @@ function wireMeshWorker(): void {
 function wireWorkers(): void {
   wirePipelineWorker();
   wireMeshWorker();
+}
+
+/**
+ * Load one LUT through the shared Python manager in the pipeline worker.
+ * The bytes and the returned RGB/recipe tables stay typed arrays; no LUT
+ * table is serialized through JSON.
+ */
+export function requestLocalLutBridge(
+  fileName: string,
+  bytes: ArrayBuffer,
+  requireRuntime: boolean,
+): Promise<Record<string, unknown>> {
+  clearIdleTimer();
+  wirePipelineWorker();
+  const worker = pipelineWorker;
+  if (!worker) {
+    return Promise.reject(new Error("Browser-local workers are unavailable"));
+  }
+  const requestId =
+    globalThis.crypto?.randomUUID?.() ||
+    `lut-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return new Promise<Record<string, unknown>>((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      lutBridgeRequests.delete(requestId);
+      reject(new Error("The local LUT bridge timed out"));
+      scheduleIdleTermination();
+    }, LUT_BRIDGE_TIMEOUT_MS);
+    lutBridgeRequests.set(requestId, { resolve, reject, timeout });
+    worker.postMessage(
+      { type: "lut", requestId, fileName, bytes, requireRuntime },
+      [bytes],
+    );
+  });
 }
 
 export function isLocalWasmRunning(): boolean {

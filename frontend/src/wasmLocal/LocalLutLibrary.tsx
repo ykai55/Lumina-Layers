@@ -5,8 +5,11 @@ import TransientBanner from "../components/ui/TransientBanner";
 import { StatusBanner } from "../components/ui/panelPrimitives";
 import { useI18n } from "../i18n/context";
 import { useConverterStore } from "../stores/converter";
-import { localLutSupportsColorMode } from "./localLutColorSystems";
-import { MAX_LOCAL_LUT_BYTES, type LocalLutErrorCode } from "./localLutParser";
+import {
+  MAX_LOCAL_LUT_BYTES,
+  localLutSupportsColorMode,
+  type LocalLutErrorCode,
+} from "./localLutTypes";
 import type { LocalLutEntry } from "./localLutStorage";
 import { useLocalLutLibraryStore } from "./localLutLibraryStore";
 
@@ -18,7 +21,6 @@ function formatBytes(bytes: number): string {
 
 const ERROR_KEYS: Record<LocalLutErrorCode, string> = {
   "unsupported-format": "local_lut_error_unsupported_format",
-  "msgpack-unsupported": "local_lut_error_msgpack",
   "file-too-large": "local_lut_error_too_large",
   "read-failed": "local_lut_error_read",
   "invalid-json": "local_lut_error_invalid_json",
@@ -28,6 +30,15 @@ const ERROR_KEYS: Record<LocalLutErrorCode, string> = {
   "npy-dtype": "local_lut_error_npy_dtype",
   "invalid-npz": "local_lut_error_invalid_npz",
   "npz-missing-rgb": "local_lut_error_invalid_npz",
+  "lut-mode-unsupported": "local_lut_error_unsupported_mode",
+  "lut-layer-count": "local_lut_error_invalid_lut",
+  "lut-table-unsupported": "local_lut_error_invalid_lut",
+  "lut-recipes-missing": "local_lut_error_invalid_lut",
+  "lut-recipe-width": "local_lut_error_invalid_lut",
+  "lut-recipe-member": "local_lut_error_invalid_lut",
+  "lut-layer-order": "local_lut_error_invalid_lut",
+  "lut-palette": "local_lut_error_invalid_lut",
+  "lut-empty": "local_lut_error_invalid_lut",
   "storage-unavailable": "local_lut_error_storage",
   "storage-failed": "local_lut_error_storage",
   "quota-exceeded": "local_lut_error_storage",
@@ -163,7 +174,7 @@ export default function LocalLutLibrary() {
             <input
               ref={inputRef}
               type="file"
-              accept=".json,.npy,.npz"
+              accept=".json,.npy,.npz,.msgpack"
               className="hidden"
               data-testid="local-lut-file-input"
               onChange={handleUpload}

@@ -15,6 +15,7 @@ import glob
 import tempfile
 import threading
 import time
+from itertools import permutations
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,14 @@ import msgpack
 import numpy as np
 
 from api.structured_logging import get_logger
-from config import LUTMetadata, PaletteEntry, ColorSystem, PrinterConfig, TEMP_DIR
+from config import (
+    LUTMetadata,
+    PaletteEntry,
+    ColorSystem,
+    PrinterConfig,
+    TEMP_DIR,
+    get_asset_path,
+)
 from core.native_reference import (
     SOURCE_KIND_COLORD_DB,
     SOURCE_KIND_PACKAGE,
@@ -57,6 +65,36 @@ _INT32_MIN = -(2**31)
 _INT32_MAX = 2**31 - 1
 _RECONSTRUCTABLE_LUT_COUNTS = frozenset({32, 1024, 1296, 2468, 2738})
 _LEGACY_LUT_MIGRATION_PATH = Path(__file__).resolve().parent.parent / "assets/legacy-lut-migration.json"
+_LEGACY_4COLOR_REMAP_MAX_CHANNEL_DISTANCE = 80.0
+_LEGACY_4COLOR_REMAP_MIN_SCORE_MARGIN = 120.0
+_LEGACY_4COLOR_BLUE_LIKE_RGB = np.array([30, 100, 200], dtype=np.float64)
+_LEGACY_4COLOR_BLUE_OUTLIER_MAX_DISTANCE = 60.0
+
+
+def _legacy_smart_6color_stacks() -> np.ndarray:
+    """Load the bundled Smart 1296 recipes in Top2Bottom order.
+
+    一个共享的 6 色配方来源：直接读取打包资产，不导入
+    ``core.calibration``（它会带入原生依赖）。
+    """
+    stacks_path = get_asset_path("smart_6color_stacks.npy")
+    stacks = np.load(stacks_path)
+    expected_shape = (1296, PrinterConfig.COLOR_LAYERS)
+    if stacks.shape != expected_shape:
+        raise ValueError(
+            f"smart_6color_stacks.npy has shape {stacks.shape}, expected {expected_shape}"
+        )
+    if not np.issubdtype(stacks.dtype, np.integer):
+        raise ValueError(
+            f"smart_6color_stacks.npy dtype must be integer, got {stacks.dtype}"
+        )
+    if int(stacks.min()) < 0 or int(stacks.max()) >= 6:
+        raise ValueError("smart_6color_stacks.npy material indices must be in [0, 5]")
+    rows = [
+        convert_recipe_between_orders(row, "Bottom2Top", "Top2Bottom")
+        for row in stacks.tolist()
+    ]
+    return np.asarray(rows, dtype=np.int32)
 
 
 def _looks_like_missing_keyed_stacks(stacks: object, color_count: int) -> bool:
@@ -1127,6 +1165,177 @@ class LUTManager:
         return payload
 
     @staticmethod
+    def _legacy_pure_stack_row_index(
+        channel_idx: int,
+        base_count: int,
+        layer_count: int,
+    ) -> int:
+        """Return the row index of a pure single-channel stack."""
+        row_index = 0
+        place_value = 1
+        for _ in range(layer_count):
+            row_index += int(channel_idx) * place_value
+            place_value *= int(base_count)
+        return row_index
+
+    @classmethod
+    def _infer_legacy_4color_channel_remap(
+        cls,
+        measured_colors: np.ndarray,
+        color_mode: str,
+    ) -> np.ndarray:
+        """Infer raw legacy NPY channel ids from pure-channel measured rows."""
+        identity = np.arange(4, dtype=np.int32)
+        color_conf = ColorSystem.get(color_mode)
+        slots = list(color_conf.get("slots") or [])
+        preview = color_conf.get("preview") or {}
+        if len(slots) != 4:
+            return identity
+
+        canonical_rgb: list[list[int]] = []
+        for slot_idx in range(4):
+            rgba = preview.get(slot_idx)
+            if not rgba or len(rgba) < 3:
+                return identity
+            canonical_rgb.append([int(rgba[0]), int(rgba[1]), int(rgba[2])])
+
+        pure_rows = [
+            cls._legacy_pure_stack_row_index(
+                channel_idx,
+                4,
+                PrinterConfig.COLOR_LAYERS,
+            )
+            for channel_idx in range(4)
+        ]
+        if measured_colors.shape[0] <= max(pure_rows):
+            return identity
+
+        pure_rgb = measured_colors[pure_rows].astype(np.float64, copy=False)
+        canonical = np.asarray(canonical_rgb, dtype=np.float64)
+        distances = np.linalg.norm(pure_rgb[:, None, :] - canonical[None, :, :], axis=2)
+        scored_perms = sorted(
+            (
+                (
+                    float(
+                        sum(
+                            distances[raw_idx, slot_idx]
+                            for raw_idx, slot_idx in enumerate(perm)
+                        )
+                    ),
+                    perm,
+                )
+                for perm in permutations(range(4))
+            ),
+            key=lambda item: item[0],
+        )
+        best_score, best_perm = scored_perms[0]
+        second_score = scored_perms[1][0] if len(scored_perms) > 1 else float("inf")
+        remap = np.asarray(best_perm, dtype=np.int32)
+        if np.array_equal(remap, identity):
+            return identity
+        matched_distances = np.asarray(
+            [distances[raw_idx, slot_idx] for raw_idx, slot_idx in enumerate(best_perm)],
+            dtype=np.float64,
+        )
+        if (
+            float(np.max(matched_distances))
+            > _LEGACY_4COLOR_REMAP_MAX_CHANNEL_DISTANCE
+            or (second_score - best_score) < _LEGACY_4COLOR_REMAP_MIN_SCORE_MARGIN
+        ):
+            return identity
+
+        _log.debug(
+            "Legacy 4-color NPY channel order remapped",
+            extra={
+                "event": "legacy_4color_npy_channel_remapped",
+                "color_mode": str(color_mode),
+                "channel_remap": remap.tolist(),
+            },
+        )
+        return remap
+
+    @classmethod
+    def _legacy_4color_blue_like_raw_channels(
+        cls,
+        channel_remap: np.ndarray,
+        color_mode: str,
+    ) -> frozenset[int]:
+        """Return raw channels that map to the mode's blue/cyan-like slot."""
+        color_conf = ColorSystem.get(color_mode)
+        slots = list(color_conf.get("slots") or [])
+        blue_like_slot_ids = {
+            slot_idx
+            for slot_idx, slot_name in enumerate(slots)
+            if str(slot_name).strip().lower() in {"blue", "cyan", "deep blue"}
+        }
+        if not blue_like_slot_ids:
+            return frozenset({3})
+
+        raw_channels = {
+            raw_idx
+            for raw_idx, slot_idx in enumerate(channel_remap.tolist())
+            if int(slot_idx) in blue_like_slot_ids
+        }
+        return frozenset(raw_channels or {3})
+
+    @classmethod
+    def _legacy_4color_runtime_rows(
+        cls,
+        measured_colors: np.ndarray,
+        color_mode: str,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
+        """Rebuild 4-color legacy RGB rows and Top2Bottom recipes.
+
+        This is the shared implementation behind both ``lut_loader.load_lut``
+        and the browser LUT bridge: infer the raw channel order, drop the
+        blue-like outlier rows, and remap recipes to canonical slots.
+        """
+        base_blue = _LEGACY_4COLOR_BLUE_LIKE_RGB
+        dropped = 0
+        channel_remap = cls._infer_legacy_4color_channel_remap(
+            measured_colors,
+            color_mode,
+        )
+        blue_like_raw_channels = cls._legacy_4color_blue_like_raw_channels(
+            channel_remap,
+            color_mode,
+        )
+
+        valid_rgb: list[np.ndarray] = []
+        valid_stacks: list[tuple[int, ...]] = []
+        total_colors = int(measured_colors.shape[0])
+        for i in range(min(1024, total_colors)):
+            digits = []
+            temp = i
+            for _ in range(5):
+                digits.append(temp % 4)
+                temp //= 4
+            raw_stack = convert_recipe_between_orders(
+                digits,
+                "Bottom2Top",
+                "Top2Bottom",
+            )
+
+            real_rgb = measured_colors[i]
+            distance = np.linalg.norm(real_rgb - base_blue)
+            if distance < _LEGACY_4COLOR_BLUE_OUTLIER_MAX_DISTANCE and not any(
+                channel in blue_like_raw_channels for channel in raw_stack
+            ):
+                dropped += 1
+                continue
+            valid_stacks.append(
+                tuple(int(channel_remap[int(channel)]) for channel in raw_stack)
+            )
+            valid_rgb.append(real_rgb)
+
+        rgb = np.asarray(valid_rgb, dtype=measured_colors.dtype).reshape(-1, 3)
+        stacks = np.asarray(valid_stacks, dtype=np.int32).reshape(
+            -1,
+            PrinterConfig.COLOR_LAYERS,
+        )
+        return rgb, stacks, channel_remap, dropped
+
+    @staticmethod
     def _legacy_standard_stacks_for_count(color_count: int) -> np.ndarray | None:
         if 30 <= color_count <= 36:
             rows = []
@@ -1151,13 +1360,7 @@ class LUTManager:
             return np.asarray(rows, dtype=np.int32)
 
         if color_count == 1296:
-            from core.calibration import get_top_1296_colors
-
-            rows = [
-                convert_recipe_between_orders(row, "Bottom2Top", "Top2Bottom")
-                for row in get_top_1296_colors()
-            ]
-            return np.asarray(rows[:color_count], dtype=np.int32)
+            return _legacy_smart_6color_stacks()[:color_count]
 
         if color_count == 2468:
             from core.calibration import select_extended_1444_colors
@@ -1177,8 +1380,6 @@ class LUTManager:
             return np.asarray(rows[:color_count], dtype=np.int32)
 
         if color_count == 2738:
-            from config import get_asset_path
-
             stacks_path = get_asset_path("smart_8color_stacks.npy")
             rows = [
                 convert_recipe_between_orders(row, "Bottom2Top", "Top2Bottom")

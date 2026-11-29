@@ -275,7 +275,7 @@ describe("readLumProject", () => {
 describe("inspectLocalLumProject", () => {
   it("accepts a four-material project and derives the local plan", async () => {
     const project = await readFixture();
-    const inspected = inspectLocalLumProject(project);
+    const inspected = await inspectLocalLumProject(project);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan).not.toBeNull();
     expect(inspected.plan?.colorMode).toBe(ColorMode.FOUR_COLOR_RYBW);
@@ -291,7 +291,7 @@ describe("inspectLocalLumProject", () => {
 
   it("accepts a project with a non-default local quantize count", async () => {
     const project = await readFixture({ quantizeColors: 64 });
-    const inspected = inspectLocalLumProject(project);
+    const inspected = await inspectLocalLumProject(project);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.quantizeColors).toBe(64);
   });
@@ -309,14 +309,14 @@ describe("inspectLocalLumProject", () => {
     ["unsupported feature", { outline: true }, "local_project_issue_unsupported"],
   ])("reports %s without producing a plan", async (_label, options, expectedKey) => {
     const project = await readFixture(options);
-    const inspected = inspectLocalLumProject(project);
+    const inspected = await inspectLocalLumProject(project);
     expect(inspected.plan).toBeNull();
     expect(issueKeys(inspected.issues)).toContain(expectedKey);
   });
 
   it("reports a material archive missing Stage A data", async () => {
     const project = await readFixture({ omitStageA: true });
-    const inspected = inspectLocalLumProject(project);
+    const inspected = await inspectLocalLumProject(project);
     expect(inspected.plan).toBeNull();
     expect(issueKeys(inspected.issues)).toContain(
       "local_project_issue_material_archive",
@@ -328,14 +328,14 @@ describe("inspectLocalLumProject", () => {
 
   it("rejects an SVG primary image", async () => {
     const project = await readFixture({ imageMime: "image/svg+xml" });
-    const inspected = inspectLocalLumProject(project);
+    const inspected = await inspectLocalLumProject(project);
     expect(inspected.plan).toBeNull();
     expect(issueKeys(inspected.issues)).toContain("local_project_issue_image");
   });
 
   it("reports a target/image aspect mismatch when the browser decoded it", async () => {
     const project = await readFixture();
-    const inspected = inspectLocalLumProject(project, 1);
+    const inspected = await inspectLocalLumProject(project, 1);
     expect(inspected.plan).toBeNull();
     expect(issueKeys(inspected.issues)).toContain("local_project_issue_size");
   });
@@ -373,7 +373,7 @@ describe("importLocalLumProject", () => {
 
   it("maps the project into the converter and keeps the embedded archive", async () => {
     const project = await readFixture();
-    const inspected = inspectLocalLumProject(project);
+    const inspected = await inspectLocalLumProject(project);
     expect(inspected.plan).not.toBeNull();
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const summary = importLocalLumProject(project, inspected.plan!);
@@ -409,7 +409,7 @@ describe("importLocalLumProject", () => {
 
   it("uses the embedded archive bytes for the local export", async () => {
     const project = await readFixture();
-    const inspected = inspectLocalLumProject(project);
+    const inspected = await inspectLocalLumProject(project);
     importLocalLumProject(project, inspected.plan!);
 
     const state = useConverterStore.getState();
@@ -424,7 +424,7 @@ describe("importLocalLumProject", () => {
 
   it("maps a non-default quantize count into the converter state", async () => {
     const project = await readFixture({ quantizeColors: 64 });
-    const inspected = inspectLocalLumProject(project);
+    const inspected = await inspectLocalLumProject(project);
     importLocalLumProject(project, inspected.plan!);
 
     const state = useConverterStore.getState();
@@ -434,7 +434,7 @@ describe("importLocalLumProject", () => {
 
   it("maps a non-default backing infill density into the converter state", async () => {
     const project = await readFixture({ backingInfillDensityPercent: 25 });
-    const inspected = inspectLocalLumProject(project);
+    const inspected = await inspectLocalLumProject(project);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.backingInfillDensityPercent).toBe(25);
     importLocalLumProject(project, inspected.plan!);
@@ -448,7 +448,7 @@ describe("importLocalLumProject", () => {
 
   it("preserves a disabled isolated-pixel cleanup toggle", async () => {
     const project = await readFixture({ cleanup: false });
-    const inspected = inspectLocalLumProject(project);
+    const inspected = await inspectLocalLumProject(project);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.cleanupEnabled).toBe(false);
 
@@ -462,7 +462,7 @@ describe("importLocalLumProject", () => {
 
   it("preserves an enabled auto dynamic range toggle", async () => {
     const project = await readFixture({ autoDynamicRange: true });
-    const inspected = inspectLocalLumProject(project);
+    const inspected = await inspectLocalLumProject(project);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.autoDynamicRange).toBe(true);
 

@@ -673,8 +673,8 @@ class TestLUTManager:
         self,
         monkeypatch,
     ):
-        from core import calibration
         from core.pipeline.processing_ops.lut_loader import load_lut
+        from utils import lut_manager
 
         rgb = np.zeros((1296, 3), dtype=np.uint8)
         rgb[:, 0] = np.arange(1296, dtype=np.uint16) % 256
@@ -682,9 +682,9 @@ class TestLUTManager:
             np.arange(1296 * 5, dtype=np.int32).reshape(1296, 5) % 6
         ).astype(np.int32)
         monkeypatch.setattr(
-            calibration,
-            "_load_smart_6color_stacks_bottom_to_top",
-            lambda: cached_stacks,
+            lut_manager,
+            "_legacy_smart_6color_stacks",
+            lambda: cached_stacks[:, ::-1].astype(np.int32),
         )
         metadata = LUTManager.infer_default_metadata(
             "Custom - 6color",

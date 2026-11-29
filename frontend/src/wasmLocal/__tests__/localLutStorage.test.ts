@@ -11,7 +11,9 @@ import {
   importLocalLutFile,
   listLocalLuts,
 } from "../localLutStorage";
-import { LocalLutError, MAX_LOCAL_LUT_BYTES } from "../localLutParser";
+import { LocalLutError, MAX_LOCAL_LUT_BYTES } from "../localLutTypes";
+import { setLocalLutBridgeRunnerForTests } from "../localLutBridge";
+import { runLutBridgeInPython } from "./localLutPython";
 
 function fixture(relative: string): { name: string; bytes: Uint8Array } {
   const path = fileURLToPath(new URL(relative, import.meta.url));
@@ -34,10 +36,14 @@ async function errorFrom(run: () => Promise<unknown>): Promise<LocalLutError> {
 
 describe("local LUT storage", () => {
   beforeEach(async () => {
+    setLocalLutBridgeRunnerForTests((fileName, bytes, requireRuntime) =>
+      runLutBridgeInPython(fileName, new Uint8Array(bytes), requireRuntime),
+    );
     await clearLocalLutLibrary();
   });
 
   afterEach(async () => {
+    setLocalLutBridgeRunnerForTests(null);
     await clearLocalLutLibrary();
   });
 
@@ -130,10 +136,10 @@ describe("local LUT storage", () => {
   });
 
   it("reports unsupported formats", async () => {
-    const unsupported = new File([new Uint8Array([1, 2, 3])], "broken.msgpack");
+    const unsupported = new File([new Uint8Array([1, 2, 3])], "broken.txt");
     const error = await errorFrom(() => importLocalLutFile(unsupported));
 
-    expect(error.code).toBe("msgpack-unsupported");
+    expect(error.code).toBe("unsupported-format");
     expect(await listLocalLuts()).toEqual([]);
   });
 

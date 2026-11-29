@@ -24,14 +24,14 @@ import {
 import { resolveLocalBambuDevice } from "./bambuDevices";
 import { buildSelectedMaterialArchive } from "./localMaterials";
 import {
-  buildLocalLutRuntime,
-  localLutApplyErrorMessage,
-  type LocalLutRuntime,
-} from "./localLutApply";
+  loadLocalLutRuntime as loadLocalLutRuntimeFromBridge,
+} from "./localLutBridge";
 import {
   LOCAL_LUT_COLOR_LAYERS,
-  localLutPlanSlots,
-} from "./localLutColorSystems";
+  localLutChannelCount,
+  localLutSupportsColorMode,
+  type LocalLutRuntime,
+} from "./localLutTypes";
 import { getLocalLutFile } from "./localLutStorage";
 
 const SUPPORTED_LAYER_HEIGHT_MM = 0.08;
@@ -141,8 +141,16 @@ export function inspectLocalWasm(
     (Boolean(state.localLutId) || state.projectLutFile !== null)
       ? "local-lut"
       : "material";
+  const lutChannelCount =
+    source === "local-lut" ? localLutChannelCount(state.color_mode) : null;
+  const lutSupported =
+    source === "local-lut" &&
+    lutChannelCount !== null &&
+    localLutSupportsColorMode(state.color_mode);
   const lutSlots =
-    source === "local-lut" ? localLutPlanSlots(state.color_mode) : null;
+    lutSupported && lutChannelCount !== null
+      ? Array.from({ length: lutChannelCount }, (_value, index) => `Slot ${index + 1}`)
+      : null;
   const localLut: LocalLutPlan | null =
     source === "local-lut"
       ? {
@@ -201,7 +209,7 @@ export function inspectLocalWasm(
   const materialNames = materialDirectories.map(lastSegment);
   const backingName =
     source === "local-lut"
-      ? lutSlots?.[0] ?? "White"
+      ? lutSlots?.[0] ?? "Slot 1"
       : state.materialBackingMaterialDirName
         ? lastSegment(state.materialBackingMaterialDirName)
         : null;
@@ -345,7 +353,7 @@ export function inspectLocalWasm(
     materialCount,
     colorMode:
       source === "local-lut"
-        ? (localLutPlanSlots(state.color_mode) ? state.color_mode : null)
+        ? (lutSupported ? state.color_mode : null)
         : localColorModeForMaterialCount(materialCount),
     maxColorLayers,
     materialNames,
@@ -434,15 +442,13 @@ export async function loadLocalLutRuntime(
   state: ConverterState,
   plan: LocalWasmPlan,
 ): Promise<LocalLutRuntime> {
-  const expected = plan.localLut;
   const source = await loadSelectedLocalLutFile(state);
   try {
-    return buildLocalLutRuntime(source.fileName, source.bytes, {
-      expectedName: expected?.name,
+    return await loadLocalLutRuntimeFromBridge(source.fileName, source.bytes, {
       expectedColorMode: plan.colorMode ?? undefined,
     });
   } catch (error) {
-    throw new Error(localLutApplyErrorMessage(error));
+    throw new Error(error instanceof Error ? error.message : String(error));
   }
 }
 

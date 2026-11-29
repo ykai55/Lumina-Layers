@@ -38,16 +38,15 @@ import {
 } from "./localCapabilities";
 import { applyLocalBambuDevice } from "./localDeviceSettings";
 import {
-  LocalLutApplyError,
-  buildLocalLutRuntime,
-  type LocalLutRuntime,
-} from "./localLutApply";
-import { LOCAL_LUT_COLOR_LAYERS } from "./localLutColorSystems";
-import {
   LumProjectError,
   readLumProject,
   type LumProject,
 } from "./lumProject";
+import { loadLocalLutRuntime as loadLocalLutRuntimeFromBridge } from "./localLutBridge";
+import {
+  LOCAL_LUT_COLOR_LAYERS,
+  type LocalLutRuntime,
+} from "./localLutTypes";
 
 const MIN_COLOR_LAYERS = 5;
 const SUPPORTED_LAYER_HEIGHT_MM = 0.08;
@@ -373,13 +372,13 @@ function resolveStrictDevice(
   };
 }
 
-export function inspectLocalLumProject(
+export async function inspectLocalLumProject(
   project: LumProject,
   imageAspectRatio?: number | null,
-): {
+): Promise<{
   plan: LocalLumProjectPlan | null;
   issues: LumProjectIssue[];
-} {
+}> {
   const issues: LumProjectIssue[] = [];
   const settings = project.settings;
 
@@ -403,17 +402,18 @@ export function inspectLocalLumProject(
       issues.push(issue("local_project_issue_lut", "missing LUT asset"));
     } else {
       try {
-        lut = buildLocalLutRuntime(project.lut.filename, project.lut.bytes, {
-          expectedName: settings.lutName ?? undefined,
-          expectedColorMode: settings.colorMode ?? undefined,
-        });
+        lut = await loadLocalLutRuntimeFromBridge(
+          project.lut.filename,
+          project.lut.bytes,
+          {
+            expectedColorMode: settings.colorMode ?? undefined,
+          },
+        );
       } catch (error) {
         issues.push(
           issue(
             "local_project_issue_lut",
-            error instanceof LocalLutApplyError || error instanceof Error
-              ? error.message
-              : String(error),
+            error instanceof Error ? error.message : String(error),
           ),
         );
       }
@@ -855,7 +855,7 @@ export async function importLocalLumProjectFile(
       ]);
     }
   }
-  const inspected = inspectLocalLumProject(project, imageAspectRatio);
+  const inspected = await inspectLocalLumProject(project, imageAspectRatio);
   if (!inspected.plan) {
     throw new LumProjectImportError(inspected.issues);
   }

@@ -11,7 +11,7 @@ import {
   listLocalLuts,
   type LocalLutEntry,
 } from "./localLutStorage";
-import type { LocalLutErrorCode } from "./localLutParser";
+import type { LocalLutErrorCode } from "./localLutTypes";
 
 export interface LocalLutUiError {
   code: LocalLutErrorCode;

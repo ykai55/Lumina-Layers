@@ -10,6 +10,8 @@ import { useConverterStore } from "../../stores/converter";
 import LocalLutLibrary from "../LocalLutLibrary";
 import { resetLocalLutLibraryStore, useLocalLutLibraryStore } from "../localLutLibraryStore";
 import { clearLocalLutLibrary, listLocalLuts } from "../localLutStorage";
+import { setLocalLutBridgeRunnerForTests } from "../localLutBridge";
+import { runLutBridgeInPython } from "./localLutPython";
 
 const zh = (key: keyof typeof translations): string => translations[key].zh;
 
@@ -36,6 +38,9 @@ async function upload(file: File): Promise<void> {
 describe("LocalLutLibrary", () => {
   beforeEach(async () => {
     resetLocalLutLibraryStore();
+    setLocalLutBridgeRunnerForTests((fileName, bytes, requireRuntime) =>
+      runLutBridgeInPython(fileName, new Uint8Array(bytes), requireRuntime),
+    );
     await clearLocalLutLibrary();
     useConverterStore.setState({
       source_version: "material",
@@ -125,15 +130,15 @@ describe("LocalLutLibrary", () => {
     expect(await listLocalLuts()).toEqual([]);
   });
 
-  it("shows a clear error for unsupported msgpack files", async () => {
+  it("shows a clear error for unsupported files", async () => {
     render(<LocalLutLibrary />);
     await waitFor(() => expect(useLocalLutLibraryStore.getState().loaded).toBe(true));
     await openLibrary();
 
-    await upload(new File([new Uint8Array([1, 2, 3])], "broken.msgpack"));
+    await upload(new File([new Uint8Array([1, 2, 3])], "broken.txt"));
 
     expect(await screen.findByTestId("local-lut-error")).toHaveTextContent(
-      zh("local_lut_error_msgpack"),
+      zh("local_lut_error_unsupported_format"),
     );
   });
 

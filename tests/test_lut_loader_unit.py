@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+from pathlib import Path
 
 import numpy as np
+import pytest
 
 from core.pipeline.processing_ops.dynamic_range_compressor import rgb_to_true_lab
 
@@ -89,3 +92,113 @@ def test_load_lut_reports_true_lstar_for_dynamic_range(tmp_path):
     assert 0.0 <= float(loaded["lut_true_lab"][:, 0].min())
     assert float(loaded["lut_true_lab"][:, 0].max()) <= 100.0
     assert float(loaded["lut_lab"][:, 0].max()) > 100.0
+
+
+LUT_FIXTURES = Path(__file__).resolve().parent / "fixtures/frozen_assets/luts"
+
+
+@pytest.mark.parametrize(
+    ("label", "relative_path", "color_mode", "rgb_sha256", "stacks_sha256"),
+    [
+        (
+            "4c-cmyw",
+            "4c/Aliz&PLA&4色CMYW&20260223.npy",
+            "4-Color (CMYW)",
+            "7ad4a4fc1088a4930cca47383621be94b9a2d63790a48b4605cd66c8b8607ee9",
+            "865a4708302d96c8814a2572c7266ec863018bf2147fa7dabb6f3cfd0e836906",
+        ),
+        (
+            "4c-rybw",
+            "4c/Aliz&PLA&4色RYBW&20260211.npy",
+            "4-Color (RYBW)",
+            "d5a4e7d225ec5f6b5fddf64ee50b358303268a3b27113cb8ca4acec34ea94273",
+            "865a4708302d96c8814a2572c7266ec863018bf2147fa7dabb6f3cfd0e836906",
+        ),
+        (
+            "6c-cmyw",
+            "6c/Aliz&PLA&CMYW&品红-青-黄-绿-白-黑&20260223.npy",
+            "6-Color (CMYWGK 1296)",
+            "e79b5eb07c7461e5f99b98c33bf0c5c8b2690ca549b8f1d6701d6d18e8d31a88",
+            "e0b829dd96c8afd101dd2959e33ae17440a20af8a6ec1e3dde3a21e6ea266c63",
+        ),
+        (
+            "6c-rybw",
+            "6c/Aliz&PLA&RYBW&红-蓝-黄-绿-白-黑&20260211.npy",
+            "6-Color (RybwGK 1296)",
+            "d65bdebb5fbbeb516c6047f1d3d586cc54a2ac16862deee4c48ba6f3bd159ee8",
+            "e0b829dd96c8afd101dd2959e33ae17440a20af8a6ec1e3dde3a21e6ea266c63",
+        ),
+        (
+            "8c",
+            "8c/Aliz&PLA&8色红-黄-蓝-品红-青-白-绿-黑&20260213.npy",
+            "8-Color Max",
+            "a23e79f411900ee99cf20136102997cae5a19d9545ef6509c605634700bf9d8e",
+            "688a08fd9d162c26e51b4a56ac65ec7ed3b65b162a76e79e068e8e9dedaef7d2",
+        ),
+    ],
+)
+def test_load_lut_fixture_hashes(
+    label: str,
+    relative_path: str,
+    color_mode: str,
+    rgb_sha256: str,
+    stacks_sha256: str,
+) -> None:
+    """Frozen runtime fixtures keep the backend RGB/recipe bytes stable."""
+    from core.pipeline.processing_ops.lut_loader import load_lut
+
+    loaded = load_lut(str(LUT_FIXTURES / relative_path), color_mode)
+    rgb = np.ascontiguousarray(loaded["lut_rgb"], dtype=np.uint8)
+    stacks = np.ascontiguousarray(loaded["ref_stacks"], dtype=np.int32)
+    assert hashlib.sha256(rgb.tobytes()).hexdigest() == rgb_sha256, label
+    assert hashlib.sha256(stacks.tobytes()).hexdigest() == stacks_sha256, label
+
+
+def test_legacy_1296_helper_matches_calibration_selection() -> None:
+    """The shared asset helper returns the calibration selection byte-for-byte."""
+    from core import calibration
+    from core.recipe_order import convert_recipe_between_orders
+    from utils.lut_manager import LUTManager
+
+    expected = np.asarray(
+        [
+            convert_recipe_between_orders(row, "Bottom2Top", "Top2Bottom")
+            for row in calibration.get_top_1296_colors()
+        ],
+        dtype=np.int32,
+    )
+    actual = LUTManager._legacy_standard_stacks_for_count(1296)
+    assert actual is not None
+    np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize(
+    ("relative_path", "color_mode"),
+    [
+        ("4c/Aliz&PLA&4色CMYW&20260223.npy", "4-Color (CMYW)"),
+        ("4c/Aliz&PLA&4色RYBW&20260211.npy", "4-Color (RYBW)"),
+    ],
+)
+def test_legacy_4color_helper_matches_loader(
+    relative_path: str,
+    color_mode: str,
+) -> None:
+    """The shared 4-color helper returns the loader's filtered RGB and recipes."""
+    from core.pipeline.processing_ops.lut_loader import load_lut
+    from utils.lut_manager import LUTManager
+
+    path = LUT_FIXTURES / relative_path
+    measured_rgb, _stacks, metadata = LUTManager.load_lut_with_metadata(str(path))
+    helper_rgb, helper_stacks, channel_remap, dropped = (
+        LUTManager._legacy_4color_runtime_rows(
+            measured_rgb.reshape(-1, 3),
+            color_mode,
+        )
+    )
+    loaded = load_lut(str(path), color_mode)
+
+    np.testing.assert_array_equal(helper_rgb, loaded["lut_rgb"])
+    np.testing.assert_array_equal(helper_stacks, loaded["ref_stacks"])
+    assert dropped == 0
+    assert channel_remap.tolist() == [0, 1, 2, 3]
+    assert metadata.color_mode == color_mode

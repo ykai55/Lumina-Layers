@@ -2,16 +2,17 @@
  * Browser-local LUT storage.
  *
  * IndexedDB keeps the original imported file bytes exactly as selected, plus
- * the metadata derived by `localLutParser`. Nothing here calls the backend.
+ * the metadata returned by the shared Python LUT manager. Nothing here calls
+ * the conversion backend.
  */
 
 import {
   MAX_LOCAL_LUT_BYTES,
   LocalLutError,
-  parseLocalLutBytes,
   type LocalLutFormat,
   type LocalLutPaletteEntry,
-} from "./localLutParser";
+} from "./localLutTypes";
+import { loadLocalLutMetadata } from "./localLutBridge";
 
 const DATABASE_NAME = "lumina-local-luts-v1";
 const DATABASE_VERSION = 1;
@@ -117,7 +118,7 @@ export async function importLocalLutFile(file: File): Promise<LocalLutEntry> {
     });
   }
 
-  const parsed = parseLocalLutBytes(file.name, bytes);
+  const parsed = await loadLocalLutMetadata(file.name, bytes);
   const entry: LocalLutEntry = {
     id: newId(),
     name: parsed.name,

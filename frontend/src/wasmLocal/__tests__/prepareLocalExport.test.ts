@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -10,6 +10,16 @@ import { localMaxColorLayers } from "../localCapabilities";
 import { localConverterStatePatch } from "../localState";
 import { buildLocalWasmInput, inspectLocalWasm } from "../prepareLocalExport";
 import { localWasmPlanKey } from "../useLocalWasmPlan";
+import { setLocalLutBridgeRunnerForTests } from "../localLutBridge";
+import { runLutBridgeInPython } from "./localLutPython";
+
+beforeEach(() => {
+  setLocalLutBridgeRunnerForTests((fileName, bytes, requireRuntime) =>
+    runLutBridgeInPython(fileName, new Uint8Array(bytes), requireRuntime),
+  );
+});
+
+afterEach(() => setLocalLutBridgeRunnerForTests(null));
 
 const MATERIALS = [
   "brand/dark",
@@ -550,14 +560,14 @@ describe("localConverterStatePatch", () => {
     expect(plan.colorMode).toBe(ColorMode.FOUR_COLOR_RYBW);
     expect(plan.colorLayers).toBe(5);
     expect(plan.materialCount).toBe(4);
-    expect(plan.materialNames).toEqual(["white", "red", "yellow", "blue"]);
+    expect(plan.materialNames).toEqual(["slot-1", "slot-2", "slot-3", "slot-4"]);
     expect(plan.backingIndex).toBe(0);
     expect(plan.localLut?.name).toBe("tiny_4c");
 
     expect(input.source).toBe("local-lut");
     expect(input.localLut?.rowCount).toBe(4);
     expect(input.localLut?.layerCount).toBe(5);
-    expect(input.localLut?.stacks).toEqual([
+    expect(Array.from(input.localLut?.stacks ?? [])).toEqual([
       0, 0, 0, 0, 0,
       0, 0, 0, 0, 1,
       0, 0, 0, 0, 2,
@@ -604,7 +614,9 @@ describe("localConverterStatePatch", () => {
       expect(plan.colorMode).toBe(mode);
       expect(plan.colorLayers).toBe(5);
       expect(plan.materialCount).toBe(materialNames.length);
-      expect(plan.materialNames).toEqual(materialNames);
+      expect(plan.materialNames).toEqual(
+        materialNames.map((_name, index) => `slot-${index + 1}`),
+      );
       expect(plan.backingIndex).toBe(0);
       expect(plan.localLut?.name).toBe(name);
 
@@ -613,11 +625,13 @@ describe("localConverterStatePatch", () => {
       expect(input.localLut?.layerCount).toBe(5);
       expect(input.localLut?.slotNames).toHaveLength(materialNames.length);
       expect(input.localLut?.stacks).toHaveLength(rowCount * 5);
-      expect(input.localLut?.stacks.slice(-5)).toEqual(lastStack);
+      expect(Array.from(input.localLut?.stacks.slice(-5) ?? [])).toEqual(lastStack);
       expect(input.colorLayers).toBe(5);
       expect(input.backingIndex).toBe(0);
       expect(input.materialDirectories).toEqual(
-        materialNames.map((materialName) => `local-lut/${materialName}`),
+        materialNames.map(
+          (_name, index) => `local-lut/slot-${index + 1}`,
+        ),
       );
     },
   );

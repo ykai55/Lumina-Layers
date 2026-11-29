@@ -13184,8 +13184,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Importing…",
   },
   local_lut_accepts: {
-    zh: "支持 .json、.npy 和 .npz；.msgpack 暂不支持。",
-    en: "Supports .json, .npy and .npz; .msgpack is not supported yet.",
+    zh: "支持 .json、.npy、.npz 和 .msgpack。",
+    en: "Supports .json, .npy, .npz and .msgpack.",
   },
   local_lut_loading: {
     zh: "正在读取本地 LUT…",
@@ -13252,12 +13252,16 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Original file bytes and derived metadata are stored in this browser's IndexedDB; clearing site data removes them.",
   },
   local_lut_error_unsupported_format: {
-    zh: "不支持的 LUT 格式。请选择 .json、.npy 或 .npz 文件。",
-    en: "Unsupported LUT format. Choose a .json, .npy or .npz file.",
+    zh: "不支持的 LUT 格式。请选择 .json、.npy、.npz 或 .msgpack 文件。",
+    en: "Unsupported LUT format. Choose a .json, .npy, .npz or .msgpack file.",
   },
-  local_lut_error_msgpack: {
-    zh: ".msgpack LUT 暂不支持浏览器本地导入。",
-    en: ".msgpack LUTs are not supported by the browser-local library yet.",
+  local_lut_error_unsupported_mode: {
+    zh: "本地生成暂不支持该 LUT 模式（支持 4、6、8 色 LUT）。",
+    en: "Local generation does not support this LUT mode yet (4-, 6- and 8-color LUTs are supported).",
+  },
+  local_lut_error_invalid_lut: {
+    zh: "LUT 的 RGB 或配方数据不一致，无法用于本地生成。",
+    en: "The LUT RGB or recipe data is inconsistent and cannot be used for local generation.",
   },
   local_lut_error_too_large: {
     zh: "LUT 文件超过本地库的 {max} 上限。",
