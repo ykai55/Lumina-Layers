@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   _clearClientLogBufferForTests,
+  configureClientLogRelay,
   getRecentClientLogs,
   installGlobalClientLogCapture,
   loadPersistedLogs,
@@ -91,6 +92,7 @@ describe("clientLog", () => {
   });
 
   afterEach(() => {
+    configureClientLogRelay(true);
     vi.restoreAllMocks();
     _clearClientLogBufferForTests();
     vi.useRealTimers();
@@ -131,6 +133,14 @@ describe("clientLog", () => {
         body: expect.stringContaining("preview: failed"),
       }),
     );
+  });
+
+  it("keeps logs local when the relay is disabled for a backendless build", () => {
+    configureClientLogRelay(false);
+    postClientLog("preview: local", { scope: "preview", phase: "local" });
+
+    expect(getRecentClientLogs()).toHaveLength(1);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("does not propagate synchronous client-log relay failures", () => {

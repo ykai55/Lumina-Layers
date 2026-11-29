@@ -29,6 +29,16 @@ export interface ClientLogEntry {
 const CLIENT_LOG_EXPORT_LIMIT = Number.POSITIVE_INFINITY;
 const CLIENT_LOG_RELAY_FAILURE_BACKOFF_MS = 10_000;
 
+let clientLogRelayEnabled = true;
+
+/**
+ * Disable the `/api/client-log` relay in builds without a backend. The local
+ * ring and console capture stay available for diagnostics.
+ */
+export function configureClientLogRelay(enabled: boolean): void {
+  clientLogRelayEnabled = enabled;
+}
+
 /**
  * Session-storage key backing the optional persistence layer for the
  * in-memory client-log ring. The ``v1`` suffix lets us evolve the stored
@@ -487,6 +497,9 @@ export function postClientLog(
       : console.log;
   logger(`[LUMINA] ${consoleMessage}`);
 
+  if (!clientLogRelayEnabled) {
+    return;
+  }
   if (typeof fetch !== "function") {
     return;
   }
