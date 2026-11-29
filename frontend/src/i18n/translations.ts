@@ -7239,6 +7239,22 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "顶层耗材 2D 预览",
     en: "Top-layer material 2D preview",
   },
+  local_preview_layer: {
+    zh: "色层",
+    en: "Layer",
+  },
+  local_preview_layer_preview: {
+    zh: "色层 2D 预览",
+    en: "Color-layer 2D preview",
+  },
+  local_preview_layer_strip: {
+    zh: "色层缩略图",
+    en: "Color-layer thumbnails",
+  },
+  local_preview_layer_order_hint: {
+    zh: "1 为底层，末层为顶层；点击切换 2D 预览。",
+    en: "Layer 1 is the bottom and the last layer is the top; click to switch the 2D preview.",
+  },
   local_preview_mode_label: {
     zh: "预览模式",
     en: "Preview mode",

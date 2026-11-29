@@ -17,9 +17,9 @@ function formatBytes(bytes: number): string {
 
 /**
  * Center preview for the local-only converter page. Before generation it
- * shows the uploaded image; afterwards it shows the top-layer material map
- * from the retained result, or a Three.js view of the 3MF that is still in
- * memory. The page still has no backend scene or GLB.
+ * shows the uploaded image; afterwards it shows a material map from the
+ * retained result with a per-color-layer strip, or a Three.js view of the 3MF
+ * that is still in memory. The page still has no backend scene or GLB.
  */
 export default function LocalPreviewPanel() {
   const { t } = useI18n();
@@ -27,17 +27,48 @@ export default function LocalPreviewPanel() {
   const openDialog = useLocalWasmUi((state) => state.openDialog);
   const { plan, result } = useLocalWasmPlan();
   const [mode, setMode] = useState<LocalPreviewMode>("2d");
+  const [selectedLayer, setSelectedLayer] = useState<number | null>(null);
 
   useEffect(() => {
     setMode("2d");
+    setSelectedLayer(
+      result && result.layerPreviews.length > 0
+        ? result.layerPreviews[result.layerPreviews.length - 1].layer
+        : null,
+    );
   }, [result]);
 
-  const topLayerPreview = (className: string) => {
-    if (result?.preview) {
+  const layerPreviews = result?.layerPreviews ?? [];
+  const topLayer = layerPreviews.length > 0
+    ? layerPreviews[layerPreviews.length - 1].layer
+    : null;
+  const activeLayer = selectedLayer != null &&
+    layerPreviews.some((layer) => layer.layer === selectedLayer)
+    ? selectedLayer
+    : topLayer;
+  const selectedLayerPreview = activeLayer != null
+    ? layerPreviews.find((layer) => layer.layer === activeLayer) ?? null
+    : null;
+  // Keep the full-resolution top map for the default view; other layers and
+  // the strip use the compact per-layer maps.
+  const activeLayerPreview = activeLayer != null && activeLayer !== topLayer
+    ? selectedLayerPreview
+    : result?.preview ?? selectedLayerPreview;
+  const previewLabel = activeLayer != null && activeLayer !== topLayer
+    ? `${t("local_preview_layer_preview")} · ${activeLayer}/${layerPreviews.length}`
+    : t("local_preview_top_layer");
+
+  const selectLayer = (layer: number) => {
+    setSelectedLayer(layer);
+    setMode("2d");
+  };
+
+  const materialPreview = (className: string) => {
+    if (activeLayerPreview) {
       return (
         <LocalWasmPreviewCanvas
-          preview={result.preview}
-          label={t("local_preview_top_layer")}
+          preview={activeLayerPreview}
+          label={previewLabel}
           className={className}
         />
       );
@@ -95,7 +126,7 @@ export default function LocalPreviewPanel() {
             <LocalWasm3DViewer
               bytes={result.bytes}
               label={t("local_preview_3d_model")}
-              fallback={topLayerPreview(
+              fallback={materialPreview(
                 "block h-auto max-h-full w-auto max-w-full rounded-md border border-[var(--surface-card-outline)] bg-[var(--surface-card)] object-contain",
               )}
               loadingLabel={t("local_preview_3d_loading")}
@@ -104,22 +135,55 @@ export default function LocalPreviewPanel() {
               resetLabel={t("local_preview_3d_reset")}
               hintLabel={t("local_preview_3d_drag_hint")}
             />
-          ) : result.preview ? (
-            <LocalWasmPreviewCanvas
-              preview={result.preview}
-              label={t("local_preview_top_layer")}
-              className="block h-[min(48vh,30rem)] w-auto max-w-full rounded-lg border border-[var(--surface-card-outline)] bg-[var(--surface-card)] object-contain"
-            />
           ) : (
-            topLayerPreview(
-              "block h-auto max-h-[48vh] w-auto max-w-full rounded-lg border border-[var(--surface-card-outline)] bg-[var(--surface-card)] object-contain",
+            materialPreview(
+              "block h-[min(42vh,26rem)] w-auto max-w-full rounded-lg border border-[var(--surface-card-outline)] bg-[var(--surface-card)] object-contain",
             )
+          )}
+          {layerPreviews.length > 0 && (
+            <div
+              data-testid="local-preview-layer-strip"
+              role="group"
+              aria-label={t("local_preview_layer_strip")}
+              title={t("local_preview_layer_order_hint")}
+              className="flex max-w-full flex-wrap items-center justify-center gap-1"
+            >
+              {layerPreviews.map((layer) => {
+                const active = layer.layer === activeLayer;
+                const label = `${t("local_preview_layer")} ${layer.layer}/${layerPreviews.length}`;
+                return (
+                  <button
+                    key={layer.layer}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={label}
+                    title={`${label} · ${t("local_preview_layer_order_hint")}`}
+                    data-testid={`local-preview-layer-${layer.layer}`}
+                    onClick={() => selectLayer(layer.layer)}
+                    className={`flex flex-col items-center gap-0.5 rounded-md border p-0.5 transition-colors ${
+                      active
+                        ? "border-blue-500 bg-[var(--nav-chip-hover)]"
+                        : "border-[var(--surface-card-outline)] hover:border-blue-300 hover:bg-[var(--nav-chip-hover)]"
+                    }`}
+                  >
+                    <LocalWasmPreviewCanvas
+                      preview={layer}
+                      label={label}
+                      className="block h-9 w-9 rounded-[4px] bg-[var(--surface-card)] object-contain"
+                    />
+                    <span className="font-mono text-[10px] leading-none text-[var(--surface-text-muted)]">
+                      {layer.layer}/{layerPreviews.length}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           )}
           <p className="text-[11px] font-medium leading-4 text-[var(--surface-text-muted)]">
             {mode === "3d"
               ? t("local_preview_3d_model")
-              : result.preview
-                ? t("local_preview_top_layer")
+              : activeLayerPreview
+                ? previewLabel
                 : t("local_preview_no_material_map")}
           </p>
           <div

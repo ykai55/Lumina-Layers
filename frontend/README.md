@@ -98,7 +98,16 @@ backend/hybrid features.
 
 The generated 3MF is available for download and is also previewed in the main
 center panel. The panel keeps the 2D top-layer material map as the default and
-adds a **3D model** toggle. The 3D view parses the same in-memory
+adds a **3D model** toggle. After generation it also shows a compact layer strip
+with one labeled thumbnail per colour layer (`1/5` through `5/5`, bottom to
+top). Selecting a thumbnail switches the large 2D map to that layer and returns
+from the 3D view when needed; every new result starts again on the top layer.
+The per-layer maps are built from the pipeline's existing mesh labels, recipes
+and material palette, without a second pipeline run. They are downsampled to at
+most 300 px on the long edge, while the full-resolution top-layer map remains
+the default 2D image. A plan change drops the retained result and its strip with
+it.
+The 3D view parses the same in-memory
 `result.bytes` with fflate, reads part extruders from
 `Metadata/model_settings.config` and filament colours from
 `Metadata/project_settings.config`, and renders one Three.js mesh per material.
@@ -110,11 +119,11 @@ involved.
 The archive is filtered before unzip so plate thumbnails and other large
 package entries are never inflated. Parsing runs on the main thread, and the
 renderer, geometries and materials are disposed when the result changes or the
-panel unmounts. If WebGL is unavailable, the 3D tab shows the 2D top-layer
-preview with an explicit message instead of a blank canvas. Remaining
-limitations: no print bed, grid or textures; the parser expects the flat
-BambuStudio-style part layout and attribute order emitted by the local writer;
-and layer thumbnails are still not generated locally.
+panel unmounts. If WebGL is unavailable, the 3D tab shows the 2D layer preview
+with an explicit message instead of a blank canvas. Remaining limitations:
+no print bed, grid or textures; the parser expects the flat BambuStudio-style
+part layout and attribute order emitted by the local writer; and a converted
+preview before generation is still unavailable.
 
 An eight-filament project exceeds a single four-slot AMS: A1 mini needs manual
 spool changes mid-print, while H2D/X1/P1 reach eight colours with two AMS units.

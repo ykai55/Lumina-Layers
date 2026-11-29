@@ -55,18 +55,26 @@ export interface LocalWasmFatCatSummary {
   tower: { xMm: number; yMm: number; widthMm: number; depthMm: number } | null;
 }
 
-/** Top-layer material map, one RGBA pixel per mesh cell. */
+/** Material map, one RGBA pixel per mesh cell or per downsampled thumbnail cell. */
 export interface LocalWasmPreview {
   width: number;
   height: number;
   rgba: Uint8ClampedArray;
 }
 
+/** One material map per colour layer, numbered from the bottom layer (`1`). */
+export interface LocalWasmLayerPreview extends LocalWasmPreview {
+  layer: number;
+}
+
 export interface LocalWasmResult {
   bytes: Uint8Array;
   sha256: string;
   filename: string;
+  /** Full-resolution top-layer material map, or null when it cannot be built. */
   preview: LocalWasmPreview | null;
+  /** One compact map per colour layer, bottom to top. */
+  layerPreviews: LocalWasmLayerPreview[];
   warnings: string[];
   stats: {
     production: boolean;
@@ -255,6 +263,7 @@ interface ActiveRun {
   reject: (error: Error) => void;
   pipeline: PipelinePayload | null;
   preview: LocalWasmPreview | null;
+  layerPreviews: LocalWasmLayerPreview[];
   fatcat: FatCatResult | null;
   fatcatError: string | null;
   pipelineMs: number | null;
@@ -390,6 +399,7 @@ function succeed(run: ActiveRun, message: MeshResultMessage, sha256: string): vo
     sha256,
     filename: `${stats.title || run.title}${stats.production ? "-production" : "-core"}.3mf`,
     preview: run.preview,
+    layerPreviews: run.layerPreviews,
     warnings: run.warnings,
     stats: {
       production: stats.production,
@@ -467,37 +477,111 @@ function previewRgb(entry: CatalogMaterialEntry | undefined): readonly [number, 
 }
 
 /**
- * Paint each mesh cell with the material of its top colour layer. The labels
- * are target indices, and the recipes store one material index per target and
+ * The pipeline data needed to paint material maps. Keeping this narrow lets
+ * the layer-preview builder run without a worker or a full pipeline payload.
+ */
+export interface MaterialPreviewPayload {
+  meshShape: { width: number; height: number };
+  meshLabels: Uint8Array;
+  meshRecipes: ArrayLike<number> | null;
+  catalog: { material_palette?: Array<{ estimated_rgb?: number[] | null }> | null };
+}
+
+/** Keep one thumbnail per layer in a few hundred KiB even for large prints. */
+const LAYER_PREVIEW_MAX_EDGE = 300;
+
+/**
+ * Paint each mesh cell with the material of one colour layer. The labels are
+ * target indices, and the recipes store one material index per target and
  * layer; both map directly to the catalog's user-ordered material palette.
  */
-function buildMaterialPreview(payload: PipelinePayload, colorLayers: number): LocalWasmPreview | null {
-  const width = Math.round(Number(payload.meshShape?.width));
-  const height = Math.round(Number(payload.meshShape?.height));
+function paintMaterialLayer(
+  payload: MaterialPreviewPayload,
+  colorLayers: number,
+  layerOffset: number,
+  maxEdge = Number.POSITIVE_INFINITY,
+): LocalWasmPreview | null {
+  const sourceWidth = Math.round(Number(payload.meshShape?.width));
+  const sourceHeight = Math.round(Number(payload.meshShape?.height));
   const labels = payload.meshLabels;
   const recipes = payload.meshRecipes;
   const palette = payload.catalog.material_palette;
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
-  if (!(labels instanceof Uint8Array) || labels.length !== width * height) return null;
+  if (!Number.isFinite(sourceWidth) || !Number.isFinite(sourceHeight) || sourceWidth <= 0 || sourceHeight <= 0) {
+    return null;
+  }
+  if (!(labels instanceof Uint8Array) || labels.length !== sourceWidth * sourceHeight) return null;
   if (!Number.isInteger(colorLayers) || colorLayers <= 0) return null;
+  if (!Number.isInteger(layerOffset) || layerOffset < 0 || layerOffset >= colorLayers) return null;
   if (!recipes || recipes.length === 0) return null;
   if (!Array.isArray(palette) || palette.length === 0) return null;
   const colors = palette.map(previewRgb);
+  const scale = Number.isFinite(maxEdge) && maxEdge > 0
+    ? Math.min(1, maxEdge / Math.max(sourceWidth, sourceHeight))
+    : 1;
+  const width = Math.max(1, Math.round(sourceWidth * scale));
+  const height = Math.max(1, Math.round(sourceHeight * scale));
   const rgba = new Uint8ClampedArray(width * height * 4);
-  const topLayerOffset = colorLayers - 1;
-  for (let pixel = 0; pixel < labels.length; pixel += 1) {
-    const recipeIndex = labels[pixel] * colorLayers + topLayerOffset;
-    const material = recipeIndex >= 0 && recipeIndex < recipes.length ? recipes[recipeIndex] : -1;
-    const color = Number.isInteger(material) && material >= 0 && material < colors.length
-      ? colors[material]
-      : PREVIEW_FALLBACK_RGB;
-    const offset = pixel * 4;
-    rgba[offset] = color[0];
-    rgba[offset + 1] = color[1];
-    rgba[offset + 2] = color[2];
-    rgba[offset + 3] = 255;
+  for (let y = 0; y < height; y += 1) {
+    const sourceY = Math.min(
+      sourceHeight - 1,
+      Math.floor(((y + 0.5) * sourceHeight) / height),
+    );
+    const sourceRow = sourceY * sourceWidth;
+    for (let x = 0; x < width; x += 1) {
+      const sourceX = Math.min(
+        sourceWidth - 1,
+        Math.floor(((x + 0.5) * sourceWidth) / width),
+      );
+      const recipeIndex = labels[sourceRow + sourceX] * colorLayers + layerOffset;
+      const material = recipeIndex >= 0 && recipeIndex < recipes.length ? recipes[recipeIndex] : -1;
+      const color = Number.isInteger(material) && material >= 0 && material < colors.length
+        ? colors[material]
+        : PREVIEW_FALLBACK_RGB;
+      const offset = (y * width + x) * 4;
+      rgba[offset] = color[0];
+      rgba[offset + 1] = color[1];
+      rgba[offset + 2] = color[2];
+      rgba[offset + 3] = 255;
+    }
   }
   return { width, height, rgba };
+}
+
+function buildMaterialPreview(
+  payload: MaterialPreviewPayload,
+  colorLayers: number,
+): LocalWasmPreview | null {
+  return paintMaterialLayer(payload, colorLayers, colorLayers - 1);
+}
+
+/**
+ * Build one small material map per colour layer, bottom to top. Every entry is
+ * downsampled to `LAYER_PREVIEW_MAX_EDGE`; the full-resolution top-layer map
+ * stays in `preview`. Any structural problem returns an empty list and leaves
+ * the top-layer preview as the only 2D map.
+ */
+export function buildMaterialLayerPreviews(
+  payload: MaterialPreviewPayload,
+  colorLayers: number,
+): LocalWasmLayerPreview[] {
+  if (!Number.isInteger(colorLayers) || colorLayers <= 0) return [];
+  const previews: LocalWasmLayerPreview[] = [];
+  for (let layer = 1; layer <= colorLayers; layer += 1) {
+    const preview = paintMaterialLayer(
+      payload,
+      colorLayers,
+      layer - 1,
+      LAYER_PREVIEW_MAX_EDGE,
+    );
+    if (!preview) return [];
+    previews.push({
+      layer,
+      width: preview.width,
+      height: preview.height,
+      rgba: preview.rgba,
+    });
+  }
+  return previews;
 }
 
 function fatcatMaterialType(raw: string | undefined): string {
@@ -789,8 +873,9 @@ function onPipelineMessage(event: MessageEvent): void {
     }
     try {
       const materials = meshMaterials(payload);
-      // Build the preview before the labels buffer is transferred to the mesh worker.
+      // Build the previews before the labels buffer is transferred to the mesh worker.
       run.preview = buildMaterialPreview(payload, run.input.colorLayers);
+      run.layerPreviews = buildMaterialLayerPreviews(payload, run.input.colorLayers);
       const backingMaterial = payload.backingMaterial ?? run.input.backingIndex;
       if (backingMaterial == null) {
         throw new Error("Project catalog did not provide a backing material index");
@@ -1015,6 +1100,7 @@ export function generateLocalProduction3mf(
       reject,
       pipeline: null,
       preview: null,
+      layerPreviews: [],
       fatcat: null,
       fatcatError: null,
       pipelineMs: null,

@@ -1,10 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { translations } from "../../i18n/translations";
 import { useConverterStore } from "../../stores/converter";
 import { useSettingsStore } from "../../stores/settingsStore";
-import type { LocalWasmResult } from "../localExport";
+import type { LocalWasmPreview, LocalWasmResult } from "../localExport";
 import LocalPreviewPanel from "../LocalPreviewPanel";
 import { inspectLocalWasm } from "../prepareLocalExport";
 import { useLocalWasmUi } from "../uiStore";
@@ -12,21 +12,41 @@ import { localWasmPlanKey } from "../useLocalWasmPlan";
 
 const zh = (key: keyof typeof translations): string => translations[key].zh;
 
-function makeResult(): LocalWasmResult {
+const MATERIAL_DIRS = [
+  "brand/white",
+  "brand/red",
+  "brand/yellow",
+  "brand/blue",
+  "brand/green",
+  "brand/black",
+  "brand/cyan",
+  "brand/magenta",
+];
+
+function makePreview(rgb: readonly [number, number, number]): LocalWasmPreview {
+  return {
+    width: 2,
+    height: 2,
+    rgba: new Uint8ClampedArray([
+      ...rgb, 255,
+      ...rgb, 255,
+      ...rgb, 255,
+      ...rgb, 255,
+    ]),
+  };
+}
+
+function makeResult(layerCount = 5): LocalWasmResult {
+  const layerPreviews = Array.from({ length: layerCount }, (_, index) => ({
+    layer: index + 1,
+    ...makePreview([20 + index * 20, 40, 80] as const),
+  }));
   return {
     bytes: new Uint8Array(1024),
     sha256: "abc123",
     filename: "art-local-production.3mf",
-    preview: {
-      width: 2,
-      height: 2,
-      rgba: new Uint8ClampedArray([
-        255, 255, 255, 255,
-        255, 0, 0, 255,
-        255, 255, 0, 255,
-        0, 0, 255, 255,
-      ]),
-    },
+    preview: layerPreviews[layerPreviews.length - 1],
+    layerPreviews,
     warnings: [],
     stats: {
       production: true,
@@ -41,7 +61,7 @@ function makeResult(): LocalWasmResult {
       widthPx: 120,
       heightPx: 150,
       pixelScaleMm: 0.4,
-      layers: 5,
+      layers: layerCount,
       quantizeColors: 48,
       cleanup: null,
       catalogRows: 48,
@@ -60,19 +80,14 @@ function makeResult(): LocalWasmResult {
   };
 }
 
-function setConverterForPanel(): void {
+function setConverterForPanel(materialCount = 4, colorLayers = 5): void {
   useConverterStore.setState({
     imageFile: null,
     imagePreviewUrl: null,
-    selectedMaterialDirNames: [
-      "brand/white",
-      "brand/red",
-      "brand/yellow",
-      "brand/blue",
-    ],
+    selectedMaterialDirNames: MATERIAL_DIRS.slice(0, materialCount),
     target_width_mm: 48,
     target_height_mm: 60,
-    materialLayerCount: 5,
+    materialLayerCount: colorLayers,
     materialLayerHeightMm: 0.08,
     materialBackingMaterialDirName: null,
     materialDynamicLayerCountEnabled: false,
@@ -94,8 +109,8 @@ function currentPlanKey(): string {
   );
 }
 
-function storeResultForCurrentPlan(): LocalWasmResult {
-  const result = makeResult();
+function storeResultForCurrentPlan(layerCount = 5): LocalWasmResult {
+  const result = makeResult(layerCount);
   useLocalWasmUi.setState({
     lastResult: { result, planKey: currentPlanKey() },
   });
@@ -158,6 +173,9 @@ describe("LocalPreviewPanel", () => {
     expect(screen.getByText(zh("local_preview_top_layer"))).toBeInTheDocument();
     expect(screen.getByTestId("local-preview-mode-2d")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("local-preview-mode-3d")).toHaveAttribute("aria-pressed", "false");
+    const strip = screen.getByTestId("local-preview-layer-strip");
+    expect(within(strip).getAllByRole("button")).toHaveLength(5);
+    expect(screen.getByTestId("local-preview-layer-5")).toHaveAttribute("aria-pressed", "true");
     const metadata = screen.getByTestId("local-preview-metadata");
     expect(metadata).toHaveTextContent("120 × 150 像素");
     expect(metadata).toHaveTextContent("色层: 5");
@@ -169,6 +187,83 @@ describe("LocalPreviewPanel", () => {
     expect(useLocalWasmUi.getState().autoStart).toBe(false);
   });
 
+  it.each([
+    { materials: 4, colorLayers: 5 },
+    { materials: 6, colorLayers: 7 },
+    { materials: 8, colorLayers: 6 },
+  ])(
+    "shows one labeled thumbnail per color layer for a $materials-color, $colorLayers-layer result",
+    ({ materials, colorLayers }) => {
+      setConverterForPanel(materials, colorLayers);
+      storeResultForCurrentPlan(colorLayers);
+
+      render(<LocalPreviewPanel />);
+
+      const strip = screen.getByTestId("local-preview-layer-strip");
+      const thumbnails = within(strip).getAllByRole("button");
+      expect(thumbnails).toHaveLength(colorLayers);
+      for (let layer = 1; layer <= colorLayers; layer += 1) {
+        expect(screen.getByTestId(`local-preview-layer-${layer}`)).toHaveTextContent(
+          `${layer}/${colorLayers}`,
+        );
+      }
+      expect(screen.getByTestId(`local-preview-layer-${colorLayers}`)).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+    },
+  );
+
+  it("switches the large 2D preview to a selected color layer", () => {
+    storeResultForCurrentPlan();
+    render(<LocalPreviewPanel />);
+
+    fireEvent.click(screen.getByTestId("local-preview-layer-2"));
+
+    expect(screen.getByTestId("local-preview-layer-2")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("local-preview-layer-5")).toHaveAttribute("aria-pressed", "false");
+    expect(
+      screen.getByRole("img", {
+        name: `${zh("local_preview_layer_preview")} · 2/5`,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("img", { name: zh("local_preview_top_layer") }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: zh("local_preview_layer_strip") })).toBeInTheDocument();
+  });
+
+  it("returns from the 3D view to the selected layer's 2D preview", () => {
+    storeResultForCurrentPlan();
+    render(<LocalPreviewPanel />);
+
+    fireEvent.click(screen.getByTestId("local-preview-mode-3d"));
+    expect(screen.getByTestId("local-preview-3d")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("local-preview-layer-3"));
+
+    expect(screen.getByTestId("local-preview-mode-2d")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByTestId("local-preview-3d")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("img", {
+        name: `${zh("local_preview_layer_preview")} · 3/5`,
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("resets the selected layer to the top when a new result arrives", () => {
+    storeResultForCurrentPlan();
+    render(<LocalPreviewPanel />);
+    fireEvent.click(screen.getByTestId("local-preview-layer-2"));
+    expect(screen.getByTestId("local-preview-layer-2")).toHaveAttribute("aria-pressed", "true");
+
+    act(() => {
+      storeResultForCurrentPlan();
+    });
+
+    expect(screen.getByTestId("local-preview-layer-5")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("local-preview-layer-2")).toHaveAttribute("aria-pressed", "false");
+  });
   it("switches to the local 3D view and falls back to 2D when WebGL is unavailable", async () => {
     storeResultForCurrentPlan();
 
@@ -219,6 +314,7 @@ describe("LocalPreviewPanel", () => {
     storeResultForCurrentPlan();
     render(<LocalPreviewPanel />);
     expect(screen.getByText(zh("local_preview_top_layer"))).toBeInTheDocument();
+    expect(screen.getByTestId("local-preview-layer-strip")).toBeInTheDocument();
 
     act(() => {
       useConverterStore.setState({
@@ -235,6 +331,7 @@ describe("LocalPreviewPanel", () => {
       expect(useLocalWasmUi.getState().lastResult).toBeNull();
     });
     expect(screen.queryByText(zh("local_preview_top_layer"))).not.toBeInTheDocument();
+    expect(screen.queryByTestId("local-preview-layer-strip")).not.toBeInTheDocument();
   });
 
   it("clears a retained result when the backing or target size changes", async () => {

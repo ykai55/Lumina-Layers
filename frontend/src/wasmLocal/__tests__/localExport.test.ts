@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildLocalGenerationConfig,
+  buildMaterialLayerPreviews,
   buildProductionRequest,
   localPipelineSettings,
   localProductionFallbackError,
   type LocalWasmInput,
+  type MaterialPreviewPayload,
   type ProductionFacts,
 } from "../localExport";
 
@@ -354,5 +356,84 @@ describe("localProductionFallbackError", () => {
   it("keeps the warned core fallback for the 4-color baseline", () => {
     expect(localProductionFallbackError(4, false)).toBeNull();
     expect(localProductionFallbackError(4, true)).toBeNull();
+  });
+});
+
+describe("buildMaterialLayerPreviews", () => {
+  const PALETTE = Array.from({ length: 10 }, (_, index) => ({
+    estimated_rgb: [index * 20, 255 - index * 20, index * 10],
+  }));
+
+  function payload(
+    labels: Uint8Array,
+    colorLayers: number,
+    materialCount = colorLayers,
+    width = 2,
+    height = 2,
+  ): MaterialPreviewPayload {
+    const recipes = new Int32Array(2 * colorLayers);
+    for (let target = 0; target < 2; target += 1) {
+      for (let layer = 0; layer < colorLayers; layer += 1) {
+        recipes[target * colorLayers + layer] = layer % materialCount;
+      }
+    }
+    return {
+      meshShape: { width, height },
+      meshLabels: labels,
+      meshRecipes: recipes,
+      catalog: { material_palette: PALETTE },
+    };
+  }
+
+  it.each([
+    { materials: 4, colorLayers: 5 },
+    { materials: 6, colorLayers: 7 },
+    { materials: 8, colorLayers: 6 },
+  ])(
+    "builds one bottom-to-top preview for a $materials-color, $colorLayers-layer result",
+    ({ materials, colorLayers }) => {
+      const previews = buildMaterialLayerPreviews(
+        payload(new Uint8Array([0, 1, 1, 0]), colorLayers, materials),
+        colorLayers,
+      );
+
+      expect(previews.map((preview) => preview.layer)).toEqual(
+        Array.from({ length: colorLayers }, (_, index) => index + 1),
+      );
+      for (const preview of previews) {
+        const material = (preview.layer - 1) % materials;
+        const rgb = PALETTE[material].estimated_rgb;
+        expect(Array.from(preview.rgba.slice(0, 4))).toEqual([...rgb, 255]);
+      }
+    },
+  );
+
+  it("downsamples large meshes so each thumbnail stays small", () => {
+    const colorLayers = 8;
+    const labels = new Uint8Array(600 * 600);
+    const previews = buildMaterialLayerPreviews(
+      payload(labels, colorLayers, colorLayers, 600, 600),
+      colorLayers,
+    );
+
+    expect(previews).toHaveLength(colorLayers);
+    for (const preview of previews) {
+      expect(Math.max(preview.width, preview.height)).toBe(300);
+      expect(preview.rgba.byteLength).toBe(preview.width * preview.height * 4);
+    }
+  });
+
+  it("returns no layer previews when the payload has no recipes", () => {
+    const previews = buildMaterialLayerPreviews(
+      {
+        meshShape: { width: 2, height: 2 },
+        meshLabels: new Uint8Array([0, 0, 0, 0]),
+        meshRecipes: null,
+        catalog: { material_palette: PALETTE },
+      },
+      5,
+    );
+
+    expect(previews).toEqual([]);
   });
 });
