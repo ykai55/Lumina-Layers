@@ -60,6 +60,7 @@ function input(): LocalWasmInput {
     colorMode: "6-Color (CMYWGK 1296)",
     quantizeColors: QUANTIZE,
     enableCleanup: true,
+    autoDynamicRange: false,
     backingInfillDensityPercent: 100,
     machineUid: "bambu-lab:x2d",
     nozzleUid: "nozzle:0.4mm",
@@ -172,6 +173,7 @@ describe("generateLocalPreview", () => {
       config: expect.objectContaining({
         paletteSource: "browser",
         selectedMaterialDirectories: PALETTE.map((entry) => entry.directory_name),
+        settings: expect.objectContaining({ autoDynamicRange: false }),
       }),
     });
     expect(worker.messages[0].data.config).toHaveProperty("imageBytes");

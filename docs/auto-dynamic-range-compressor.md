@@ -167,6 +167,41 @@ core/pipeline/s02_image_processing.py
       compute_target_l_range(lut_lab) → apply_auto_dynamic_range()
 ```
 
+### 3.7 浏览器本地路径（`VITE_LOCAL_ONLY=1`）
+
+本地页面不调用任何后端接口，调用链改为：
+
+```
+[前端] AdvancedSettings.tsx → setAutoDynamicRange()
+  │
+  ▼
+[前端] store.auto_dynamic_range = true
+  │
+  ▼
+inspectLocalWasm() → LocalWasmPlan.autoDynamicRange → LocalWasmInput.autoDynamicRange
+  │                                   （同时进入 localWasmPlanKey，切换即作废旧结果）
+  ▼
+localPipelineSettings() → pipeline-worker.js normalizeConfig().autoDynamicRange
+  │
+  ▼
+catalog = selectCatalog()（本次任务的耗材 + 层数精确目录）
+  │
+  ▼
+localDynamicRangeTarget(catalog.arrays.lab) → (tgt_lo, tgt_hi)
+  │
+  ▼
+Pyodide 阶段：imdecode → cvtColor(BGR2Lab) → localDynamicRangeTable(src_lo, src_hi, tgt_lo, tgt_hi)
+  │            → lab[..., 0] = table[lab[..., 0]] → cvtColor(Lab2BGR)
+  ▼
+预览缩放 / K-Means 调色板 / 120×150 网格标签 / 配方检索全部使用压缩后的源图
+```
+
+**目标范围来源**：后端耗材档案分支使用持久化求解缓存的 `lab_centers`（exact 模式下即各配方实际打印出的 Lab）。本地没有该缓存，改用本次任务项目目录的 `catalog.arrays.lab`——WASM 搜索用的候选行就是所选耗材与固定层数能实际打印出的 Lab 集合，因此同样是“可达范围”，并且针对当前任务而不是历史缓存。两者都不是像素级同一数据：本地目录受 `minCap/maxCap`（本地固定为所选层数）、去重和 1,048,576 候选预算约束。
+
+**曲线实现位置**：Cineon 三段曲线在 worker 的 `// --- local dynamic range ---` 代码块中用 JS 实现（`localDynamicRangeTarget` / `localDynamicRangeLStar` / `localDynamicRangeTable`），Pyodide 通过 `from js import localDynamicRangeTable` 取回 256 项 uint8 L 查找表。OpenCV 的 L 通道本身就是 0–255 的整数编码，按存储值查表与后端对 `L/2.55` 做 float64 重映射后截断到 uint8 完全等价；因此曲线本身是逐字节一致的（单测用后端 `_remap_l_channel` 生成的三组 256 项表 SHA-256 校验），差异只可能来自目标范围数据源与像素路径。
+
+**作用范围**：本地页面固定使用高保真模式，压缩在解码后、任何缩放之前对整幅图执行一次，等价于后端高保真分支的处理位置；透明像素与其 RGB 一起参与（后端该分支同样只看 RGB）。压缩结果同时进入预览 RGB、K-Means 调色板、120×150 网格标签与配方检索，因此预览和 3MF 配色一致。
+
 ## 4. 算法细节
 
 ### 4.1 目标范围计算
@@ -360,7 +395,15 @@ Cineon 指数曲线的核心优势：**单一形状常数 k 同时保证两种�
 | 参数化 `test_endpoints_clamped_to_target` | 3 | 多组目标范围端点钳制 |
 | `TestCineonCurveProperties` | 5 | 中段恒等、C1 连续、尾部宽度自适应、重度压缩相接、指数 toe 凸性 |
 
-### 6.2 演示脚本
+### 6.2 浏览器本地测试（`frontend/src/wasmLocal/__tests__/localDynamicRange.test.ts`）
+
+| 用例组 | 覆盖内容 |
+|--------|---------|
+| `localDynamicRangeTarget` | 目录 Lab 的 L\* 极值、忽略非有限值、空/常量返回 `null` |
+| `localDynamicRangeTable` | 三组参数与后端 `_remap_l_channel` 的 256 项表 SHA-256 一致；端点吸附、单调、轻度压缩中段恒等；跳过条件与后端一致 |
+| `auto dynamic range plan wiring` | 开关进入 `LocalWasmPlan` 与 `localWasmPlanKey`；只切换开关即丢弃已保留的结果 |
+
+### 6.3 演示脚本
 
 `scripts/build_auto_dr_curve_excel.py`：生成 Excel 文件，包含三种典型目标范围下的映射曲线可视化（401 个采样点），用于人工审查曲线形状。
 
@@ -382,5 +425,9 @@ Cineon 指数曲线的核心优势：**单一形状常数 k 同时保证两种�
 | Pipeline P03 | `core/pipeline/p03_core_processing.py` | 预览/光栅核心处理步骤 |
 | 图像处理器 | `core/image_processing.py` | LuminaImageProcessor |
 | **核心算法** | `core/pipeline/processing_ops/dynamic_range_compressor.py` | 算法实现 |
+| 本地算法 | `frontend/src/wasmLocal/runtime-overrides/pipeline-worker.js` | `// --- local dynamic range ---` 曲线与 uint8 L 表，Pyodide 阶段应用 |
+| 本地计划 | `frontend/src/wasmLocal/prepareLocalExport.ts` / `localExport.ts` / `useLocalWasmPlan.ts` | 开关进入 worker 输入与计划键 |
+| 本地工程 | `frontend/src/wasmLocal/lumProject.ts` / `localProjectImport.ts` / `localProjectExport.ts` | `.lum` 保留开关 |
+| 本地测试 | `frontend/src/wasmLocal/__tests__/localDynamicRange.test.ts` | 曲线/目标范围/计划失效 |
 | 单元测试 | `tests/test_dynamic_range_compressor_unit.py` | 算法测试 |
 | 演示脚本 | `scripts/build_auto_dr_curve_excel.py` | 曲线可视化 |

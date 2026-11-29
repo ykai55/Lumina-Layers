@@ -28,6 +28,7 @@ export function localWasmPlanKey(state: ConverterState, plan: LocalWasmPlan): st
     plan.layerHeightMm,
     plan.quantizeColors,
     plan.enableCleanup,
+    plan.autoDynamicRange,
     plan.backingInfillDensityPercent,
     plan.backingIndex,
     plan.materialDirectories,

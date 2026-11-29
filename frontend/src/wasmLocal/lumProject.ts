@@ -43,6 +43,7 @@ export interface LumProjectSettings {
   targetHeightMm: number | null;
   quantizeColors: number | null;
   cleanupEnabled: boolean | null;
+  autoDynamicRange: boolean | null;
   layerCount: number | null;
   minLayerCount: number | null;
   maxLayerCount: number | null;
@@ -429,6 +430,14 @@ export async function readLumProject(
               base.enable_cleanup,
               "converter.payload.recipe.base.enable_cleanup",
               true,
+            ),
+      autoDynamicRange:
+        base.auto_dynamic_range === undefined ||
+        base.auto_dynamic_range === null
+          ? null
+          : booleanValue(
+              base.auto_dynamic_range,
+              "converter.payload.recipe.base.auto_dynamic_range",
             ),
       layerCount:
         finiteNumber(

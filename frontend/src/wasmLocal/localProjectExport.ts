@@ -225,6 +225,7 @@ export async function buildLocalLumProject(
     quantize_colors: plan.quantizeColors,
     quantize_colors_unlocked: false,
     enable_cleanup: state.enable_cleanup !== false,
+    auto_dynamic_range: state.auto_dynamic_range === true,
     spacer_thick: 1.2,
     backing_infill_density_percent: normalizeLocalBackingInfillDensityPercent(
       state.backing_infill_density_percent,

@@ -48,6 +48,8 @@ export interface LocalWasmPlan {
   backingMm: number;
   quantizeColors: number;
   enableCleanup: boolean;
+  /** Compress the source L* range into the selected catalog's reachable range. */
+  autoDynamicRange: boolean;
   backingInfillDensityPercent: number;
   materialCount: number;
   colorMode: ColorMode | null;
@@ -121,6 +123,7 @@ export function inspectLocalWasm(
     ? requestedQuantizeColors
     : clampLocalQuantizeColors(requestedQuantizeColors);
   const enableCleanup = state.enable_cleanup !== false;
+  const autoDynamicRange = state.auto_dynamic_range === true;
   const backingInfillDensityPercent = normalizeLocalBackingInfillDensityPercent(
     state.backing_infill_density_percent,
   );
@@ -240,6 +243,7 @@ export function inspectLocalWasm(
     backingMm,
     quantizeColors,
     enableCleanup,
+    autoDynamicRange,
     backingInfillDensityPercent,
     materialCount,
     colorMode: localColorModeForMaterialCount(materialCount),
@@ -327,6 +331,7 @@ export async function buildLocalWasmInput(
       colorMode,
       quantizeColors: plan.quantizeColors,
       enableCleanup: plan.enableCleanup,
+      autoDynamicRange: plan.autoDynamicRange,
       backingInfillDensityPercent: plan.backingInfillDensityPercent,
       machineUid: plan.machineUid,
       nozzleUid: plan.nozzleUid,

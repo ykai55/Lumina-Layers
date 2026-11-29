@@ -88,6 +88,7 @@ export interface LocalLumProjectPlan {
   layerHeightMm: number;
   quantizeColors: number;
   cleanupEnabled: boolean;
+  autoDynamicRange: boolean;
   backingInfillDensityPercent: number;
   materialDirectories: string[];
   backingMaterialDirectoryName: string;
@@ -607,6 +608,7 @@ export function inspectLocalLumProject(
       layerHeightMm: settings.layerHeightMm ?? SUPPORTED_LAYER_HEIGHT_MM,
       quantizeColors: settings.quantizeColors,
       cleanupEnabled: settings.cleanupEnabled ?? true,
+      autoDynamicRange: settings.autoDynamicRange ?? false,
       backingInfillDensityPercent,
       materialDirectories: directories,
       backingMaterialDirectoryName,
@@ -636,6 +638,7 @@ function buildLocalProjectStatePatch(
     quantize_colors: plan.quantizeColors,
     quantize_colors_unlocked: false,
     enable_cleanup: plan.cleanupEnabled,
+    auto_dynamic_range: plan.autoDynamicRange,
     materialLayerCount: plan.colorLayers,
     materialLayerHeightMm: plan.layerHeightMm,
     materialDynamicLayerCountEnabled: false,

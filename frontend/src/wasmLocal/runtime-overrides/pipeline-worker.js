@@ -193,6 +193,138 @@ function stackIdsForRecipes(recipes, targetCount, colorLayers) {
 }
 // --- end isolated label cleanup ---
 
+// --- local dynamic range ---
+/*
+ * L* dynamic-range compression for the browser pipeline.
+ *
+ * Port of core/pipeline/processing_ops/dynamic_range_compressor.py: map the
+ * source image's L* into the range reachable by the selected print catalog
+ * with the Cineon exponential three-segment curve. Under light compression
+ * the middle keeps slope 1 (identity midtones) and two exponential toes
+ * soften only the endpoints; under heavy compression the two exponentials
+ * meet directly. The curve is C1 continuous and modifies L* only, so a*b*
+ * and therefore hue/chroma stay intact.
+ *
+ * The Python stage applies the curve through a 256-entry uint8 L table:
+ * OpenCV stores L* 0..100 as 0..255, so indexing by the stored L byte
+ * reproduces the backend's float64 remap at the pipeline's input
+ * resolution. Keeping the curve here gives the page, its preview and its
+ * mesh one definition that the unit tests can run directly.
+ *
+ * Keep this block dependency-free apart from Math: the unit test extracts it
+ * from the worker source and runs it directly.
+ */
+// OpenCV Lab encodes L* [0, 100] as [0, 255] (matches _OPENCV_L_SCALE).
+const DYNAMIC_RANGE_L_SCALE = 255.0 / 100.0;
+// k·e^k = 2·(e^k − 1); the exponential toe/shoulder then has slope 1 at its
+// inner boundary, which keeps the curve C1 continuous (_CINEON_K).
+const DYNAMIC_RANGE_CINEON_K = 1.593624260040;
+const DYNAMIC_RANGE_CINEON_E = Math.exp(DYNAMIC_RANGE_CINEON_K) - 1;
+// Skip a near-constant source; skip a target that is not meaningfully
+// narrower (the backend's _MIN_SOURCE_SPAN / _MIN_COMPRESSION_DELTA).
+const DYNAMIC_RANGE_MIN_SOURCE_SPAN = 1.0;
+const DYNAMIC_RANGE_MIN_COMPRESSION_DELTA = 1.0;
+
+/*
+ * Min/max L* of a catalog Lab array (true L*, one row per printable
+ * candidate). Mirrors compute_target_l_range: non-finite samples are
+ * ignored and an empty, constant or unusable set returns null.
+ */
+function localDynamicRangeTarget(labValues) {
+  if (!labValues || labValues.length < 3) return null;
+  let low = Infinity;
+  let high = -Infinity;
+  for (let index = 0; index + 2 < labValues.length; index += 3) {
+    const value = Number(labValues[index]);
+    if (!Number.isFinite(value)) continue;
+    if (value < low) low = value;
+    if (value > high) high = value;
+  }
+  if (!Number.isFinite(low) || !Number.isFinite(high) || high <= low) return null;
+  return [low, high];
+}
+
+/*
+ * Scalar form of the backend's _remap_l_channel, including its final
+ * np.clip(out, tgt_lo, tgt_hi).
+ */
+function localDynamicRangeLStar(lStar, srcLo, srcHi, tgtLo, tgtHi) {
+  const srcSpan = srcHi - srcLo;
+  const tgtSpan = tgtHi - tgtLo;
+  if (srcSpan <= 1e-6) return 0.5 * (tgtLo + tgtHi);
+
+  const shadowAmount = Math.max(0, tgtLo - srcLo);
+  const highlightAmount = Math.max(0, srcHi - tgtHi);
+  const toeWidth = 2 * shadowAmount;
+  const shoulderWidth = 2 * highlightAmount;
+  let value;
+
+  if (toeWidth + shoulderWidth <= srcSpan) {
+    if (toeWidth > 1e-9 && lStar <= srcLo + toeWidth) {
+      const u = (lStar - srcLo) / toeWidth;
+      value = tgtLo + shadowAmount * (Math.exp(DYNAMIC_RANGE_CINEON_K * u) - 1) / DYNAMIC_RANGE_CINEON_E;
+    } else if (shoulderWidth > 1e-9 && lStar >= srcHi - shoulderWidth) {
+      const u = (srcHi - lStar) / shoulderWidth;
+      value = tgtHi - highlightAmount * (Math.exp(DYNAMIC_RANGE_CINEON_K * u) - 1) / DYNAMIC_RANGE_CINEON_E;
+    } else {
+      value = lStar;
+    }
+  } else {
+    const totalAmount = shadowAmount + highlightAmount;
+    if (totalAmount <= 1e-6) return 0.5 * (tgtLo + tgtHi);
+    const shadowRatio = shadowAmount / totalAmount;
+    const highlightRatio = 1 - shadowRatio;
+    if (shadowRatio <= 1e-9) {
+      const u = (srcHi - lStar) / srcSpan;
+      value = tgtHi - tgtSpan * (Math.exp(DYNAMIC_RANGE_CINEON_K * u) - 1) / DYNAMIC_RANGE_CINEON_E;
+    } else if (highlightRatio <= 1e-9) {
+      const u = (lStar - srcLo) / srcSpan;
+      value = tgtLo + tgtSpan * (Math.exp(DYNAMIC_RANGE_CINEON_K * u) - 1) / DYNAMIC_RANGE_CINEON_E;
+    } else {
+      const meetingPoint = srcLo + srcSpan * shadowRatio;
+      if (lStar <= meetingPoint) {
+        const u = (lStar - srcLo) / (srcSpan * shadowRatio);
+        value = tgtLo + tgtSpan * shadowRatio * (Math.exp(DYNAMIC_RANGE_CINEON_K * u) - 1) / DYNAMIC_RANGE_CINEON_E;
+      } else {
+        const u = (srcHi - lStar) / (srcSpan * highlightRatio);
+        value = tgtHi - tgtSpan * highlightRatio * (Math.exp(DYNAMIC_RANGE_CINEON_K * u) - 1) / DYNAMIC_RANGE_CINEON_E;
+      }
+    }
+  }
+
+  return Math.min(tgtHi, Math.max(tgtLo, value));
+}
+
+/*
+ * 256-entry uint8 L table for the OpenCV Lab round trip, or null when the
+ * backend's apply_auto_dynamic_range would skip this image.
+ */
+function localDynamicRangeTable(srcLo, srcHi, tgtLo, tgtHi) {
+  const values = [srcLo, srcHi, tgtLo, tgtHi];
+  if (!values.every((value) => Number.isFinite(value))) return null;
+  if (tgtHi <= tgtLo) return null;
+  const srcSpan = srcHi - srcLo;
+  const tgtSpan = tgtHi - tgtLo;
+  if (srcSpan < DYNAMIC_RANGE_MIN_SOURCE_SPAN) return null;
+  if (tgtSpan >= srcSpan - DYNAMIC_RANGE_MIN_COMPRESSION_DELTA) return null;
+  const table = new Uint8Array(256);
+  for (let level = 0; level < 256; level++) {
+    const remapped = localDynamicRangeLStar(
+      level / DYNAMIC_RANGE_L_SCALE,
+      srcLo,
+      srcHi,
+      tgtLo,
+      tgtHi,
+    );
+    table[level] = Math.max(
+      0,
+      Math.min(255, Math.trunc(remapped * DYNAMIC_RANGE_L_SCALE)),
+    );
+  }
+  return table;
+}
+// --- end local dynamic range ---
+
 function normalizeConfig(raw) {
   const input = raw || {};
   const settings = input.settings || {};
@@ -209,6 +341,7 @@ function normalizeConfig(raw) {
     capCount: maxCap - minCap + 1,
     colorLayers: Math.max(1, Math.min(30, intOr(input.colorLayers ?? settings.colorLayers, DEFAULTS.colorLayers))),
     enableCleanup: input.enableCleanup !== false && settings.enableCleanup !== false,
+    autoDynamicRange: input.autoDynamicRange === true || settings.autoDynamicRange === true,
     previewMaxWidth: Math.max(32, intOr(input.previewMaxWidth, DEFAULTS.previewMaxWidth)),
     previewMaxHeight: Math.max(32, intOr(input.previewMaxHeight, DEFAULTS.previewMaxHeight)),
     meshWidth: Math.max(1, intOr(input.meshWidth, DEFAULTS.meshWidth)),
@@ -976,6 +1109,48 @@ if bgr is None:
     raise ValueError("cv2.imdecode returned None")
 decode_ms = (time.perf_counter() - t) * 1000.0
 
+# ---- Auto dynamic range: compress L* into the catalog's achievable range ----
+# Runs before the preview resize, K-Means and the mesh resize so every later
+# stage (palette, preview labels, mesh labels, recipe search) sees the same
+# compressed source. The curve lives in the worker JS block so the page and
+# its unit tests share one definition; Python only applies the uint8 L table,
+# which is the same Lab round trip the backend performs.
+t = time.perf_counter()
+dynamic_range = {
+    "enabled": bool(cfg["auto_dynamic_range"]),
+    "applied": False,
+    "reason": None,
+    "src_l_range": None,
+    "tgt_l_range": None,
+}
+if dynamic_range["enabled"]:
+    target = cfg.get("dynamic_range_target")
+    if not target:
+        dynamic_range["reason"] = "no_target_range"
+    else:
+        from js import localDynamicRangeTable as _worker_dynamic_range_table
+
+        target_lo = float(target[0])
+        target_hi = float(target[1])
+        lab_u8 = cv2.cvtColor(bgr, cv2.COLOR_BGR2Lab)
+        l_u8 = lab_u8[:, :, 0]
+        # OpenCV stores L* [0, 100] as [0, 255]; report true L* units.
+        src_lo = float(l_u8.min()) / 2.55
+        src_hi = float(l_u8.max()) / 2.55
+        dynamic_range["src_l_range"] = [src_lo, src_hi]
+        dynamic_range["tgt_l_range"] = [target_lo, target_hi]
+        table = _worker_dynamic_range_table(src_lo, src_hi, target_lo, target_hi)
+        if table is None:
+            dynamic_range["reason"] = "skipped"
+        else:
+            table_u8 = np.fromiter(table, dtype=np.uint8, count=256)
+            lab_u8[:, :, 0] = table_u8[l_u8]
+            bgr = cv2.cvtColor(lab_u8, cv2.COLOR_Lab2BGR)
+            dynamic_range["applied"] = True
+            dynamic_range["reason"] = "compressed"
+        del lab_u8, l_u8
+dynamic_range_ms = (time.perf_counter() - t) * 1000.0
+
 t = time.perf_counter()
 h0, w0 = bgr.shape[:2]
 scale = min(
@@ -1059,7 +1234,13 @@ counts = np.bincount(labels, minlength=centers_u8.shape[0]).astype(np.int64)
 t = time.perf_counter()
 mesh_w = int(cfg["mesh_width"])
 mesh_h = int(cfg["mesh_height"])
-pil_image = Image.open(io.BytesIO(raw)).convert("RGB")
+# A compressed source must feed this resize too, otherwise the mesh labels
+# would keep the original L* distribution while the preview and palette use
+# the compressed one.
+if dynamic_range["applied"]:
+    pil_image = Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+else:
+    pil_image = Image.open(io.BytesIO(raw)).convert("RGB")
 mesh_image = pil_image.resize((mesh_w, mesh_h), Image.Resampling.LANCZOS)
 mesh_rgb = np.asarray(mesh_image, dtype=np.uint8)
 mesh_resize_ms = (time.perf_counter() - t) * 1000.0
@@ -1094,6 +1275,8 @@ json.dumps({
     "full_shape": [int(h0), int(w0)],
     "mesh_shape": [mesh_h, mesh_w],
     "decode_ms": round(decode_ms, 2),
+    "dynamic_range": dynamic_range,
+    "dynamic_range_ms": round(dynamic_range_ms, 2),
     "resize_ms": round(resize_ms, 2),
     "sample_ms": round(sample_ms, 2),
     "kmeans_ms": round(kmeans_ms, 2),
@@ -1431,6 +1614,14 @@ async function runPipeline(runId, mode, rawConfig) {
 
   progress("catalog: resolving project material descriptors…");
   const catalog = await selectCatalog(config, run);
+  // Auto dynamic range targets the L* range the catalog can actually print:
+  // the same role the backend material-archive branch gives the solver
+  // cache's achieved Lab centers. Local jobs build a catalog for exactly the
+  // selected palette and layer count, so these rows are the reachable set for
+  // this job rather than a persisted legacy cache.
+  const dynamicRangeTarget = config.autoDynamicRange
+    ? localDynamicRangeTarget(catalog.arrays && catalog.arrays.lab)
+    : null;
 
   const pyodide = state.pyodide;
   const pyStart = now();
@@ -1448,10 +1639,12 @@ async function runPipeline(runId, mode, rawConfig) {
     kmeans_iter: config.kmeansIter,
     kmeans_eps: config.kmeansEps,
     label_chunk: config.labelChunk,
+    auto_dynamic_range: config.autoDynamicRange,
+    dynamic_range_target: dynamicRangeTarget,
   }));
   pyodide.globals.set("PIPELINE_REFERENCE_SRGB", JSON.stringify(Array.from(state.reference.targetSrgb)));
   pyodide.globals.set("PIPELINE_REFERENCE_LAB", JSON.stringify(Array.from(state.reference.targetLab)));
-  progress(`Pyodide: decode → 300x375 preview → ${config.paletteSource === "reference" ? "reference palette" : "K-Means " + config.quantizeColors} → 120x150 mesh labels`);
+  progress(`Pyodide: decode → ${config.autoDynamicRange ? "auto dynamic range → " : ""}300x375 preview → ${config.paletteSource === "reference" ? "reference palette" : "K-Means " + config.quantizeColors} → 120x150 mesh labels`);
   const rawResult = await pyodide.runPythonAsync(PYTHON_PIPELINE);
   const pythonMs = now() - pyStart;
   const result = JSON.parse(rawResult);
@@ -1666,7 +1859,7 @@ async function runPipeline(runId, mode, rawConfig) {
   };
 
   state.runSerial += 1;
-  const runKey = `${state.runSerial}:${state.imageKey}:${config.paletteSource}:${config.quantizeColors}:${config.minCap}-${config.maxCap}:${catalog.key}`;
+  const runKey = `${state.runSerial}:${state.imageKey}:${config.paletteSource}:${config.quantizeColors}:${config.minCap}-${config.maxCap}:${catalog.key}:${config.autoDynamicRange ? "dr" : "plain"}`;
   state.lastRun = {
     runKey,
     imageKey: state.imageKey,
@@ -1695,6 +1888,7 @@ async function runPipeline(runId, mode, rawConfig) {
       kmeansAttempts: config.kmeansAttempts,
       seed: config.seed,
       enableCleanup: config.enableCleanup,
+      autoDynamicRange: config.autoDynamicRange,
     },
     project: config.project,
     catalog: catalogSummary,
@@ -1726,6 +1920,7 @@ async function runPipeline(runId, mode, rawConfig) {
     paletteCompare,
     centerLabDiff,
     cleanup,
+    dynamicRange: result.dynamic_range,
     stage: {
       pyodide_init_ms: run.pyodide_init_ms,
       package_load_ms: run.package_load_ms,
@@ -1738,6 +1933,7 @@ async function runPipeline(runId, mode, rawConfig) {
       catalog_build_ms: run.catalog_build_ms ?? null,
       python_total_ms: pythonMs,
       decode_ms: result.decode_ms,
+      dynamic_range_ms: result.dynamic_range_ms,
       resize_ms: result.resize_ms,
       sample_ms: result.sample_ms,
       kmeans_ms: result.kmeans_ms,

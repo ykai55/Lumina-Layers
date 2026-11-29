@@ -59,6 +59,7 @@ function converterPayload(options: {
   dynamicLayerCount?: boolean;
   quantizeColors?: number;
   cleanup?: boolean;
+  autoDynamicRange?: boolean;
   layerHeight?: number;
   spacerThick?: number;
   backingInfillDensityPercent?: number;
@@ -88,6 +89,9 @@ function converterPayload(options: {
         target_height_mm: 60,
         quantize_colors: options.quantizeColors ?? 48,
         enable_cleanup: options.cleanup ?? true,
+        ...(options.autoDynamicRange === undefined
+          ? {}
+          : { auto_dynamic_range: options.autoDynamicRange }),
       },
       source: {
         source_version: "material",
@@ -208,6 +212,7 @@ describe("readLumProject", () => {
     expect(project.settings.layerHeightMm).toBe(0.08);
     expect(project.settings.backingInfillDensityPercent).toBe(100);
     expect(project.settings.cleanupEnabled).toBe(true);
+    expect(project.settings.autoDynamicRange).toBeNull();
     expect(project.settings.device.printerModel).toBe("bambu-lab-x2d");
   });
 
@@ -404,6 +409,20 @@ describe("importLocalLumProject", () => {
 
     const { input } = await buildLocalWasmInput(state, useSettingsStore.getState());
     expect(input.enableCleanup).toBe(false);
+  });
+
+  it("preserves an enabled auto dynamic range toggle", async () => {
+    const project = await readFixture({ autoDynamicRange: true });
+    const inspected = inspectLocalLumProject(project);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan?.autoDynamicRange).toBe(true);
+
+    importLocalLumProject(project, inspected.plan!);
+    const state = useConverterStore.getState();
+    expect(state.auto_dynamic_range).toBe(true);
+
+    const { input } = await buildLocalWasmInput(state, useSettingsStore.getState());
+    expect(input.autoDynamicRange).toBe(true);
   });
 
   it("does not change state when the project is unsupported", async () => {

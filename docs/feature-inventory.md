@@ -42,7 +42,7 @@ session does not infer status from the old "current state" wording.
 | P0-1 offline shell/material cache | Done |
 | P0-2 local 2D preview and layer thumbnails | Done: uploaded-image, pre-generation color/layer and generated-result 2D previews, the generated-result layer strip, and the local 3D viewer |
 | P0-3 local device picker | Done |
-| P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors and backing infill done; separate backing, precise matching, hue/auto-range, high-precision preview and 30-layer unlock open |
+| P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors, backing infill and auto dynamic range done; separate backing, precise matching, hue, high-precision preview and 30-layer unlock open |
 | P0-5 local 3D preview | Done |
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
@@ -91,7 +91,8 @@ P1-10 Orca and custom templates, then P2 geometry/vector/calibration/editing.
 | 5/6/8-color | 4/6/8-color are local; four materials support 5–10 layers, six 5–7 and eight 5–6, and the 0.08 mm first-layer alignment for every local palette is validated | Local now | Pyodide + tracked runtime overrides | None |
 | LUT / predictive LUT / native material source | Backend | Needs port | Python | None |
 | Quantize colors | Local K-Means palette takes 8–255 quantized colors (48 default); the 8192-color unlock stays visible but only the 255 cap applies locally | Local now | Pyodide/JS | None |
-| Hue protection, precise matching, auto dynamic range, auto color detection | UI is local but the settings are ignored or need the conversion backend | Local possible, not wired | Pyodide/JS + backend | None for local math; auto detection needs the backend |
+| Hue protection, precise matching, auto color detection | UI is local but the settings are ignored or need the conversion backend | Local possible, not wired | Pyodide/JS + backend | None for local math; auto detection needs the backend |
+| Auto dynamic range | Local pipeline compresses the source L* range into the catalog's reachable L* range before quantization, using the same Cineon curve as the backend; preview and mesh share the compressed source | Local now | JS curve + Pyodide Lab table | None |
 
 ## 3. Layer structure, geometry and special processes
 
@@ -222,6 +223,16 @@ optional enhancements, not prerequisites.
      import/export preserves the flag. The local path resolves every target
      label to its fixed-layer recipe stack first, so isolation and the copied
      neighbour use the same material-stack identity as the backend.
+   - Auto dynamic range is wired into the local pipeline and stays visible. The
+     toggle reaches the worker, which takes the L* range reachable by that job's
+     catalog and compresses the decoded source with the backend's Cineon curve
+     before the preview resize, the K-Means palette, the mesh labels and the
+     recipe search. Preview and mesh therefore use one compressed source, and
+     changing the toggle invalidates the retained result. `.lum` import/export
+     and the Production 3MF provenance record the flag. The curve matches the
+     backend implementation table-for-table; the target range comes from the
+     job catalog instead of the backend's persisted solver cache, so it is not
+     claimed as pixel-identical backend parity.
    - Colour matching, hue protection and separate backing should be wired or
      return an explicit unsupported state; hiding is a later polish decision,
      not part of this migration.

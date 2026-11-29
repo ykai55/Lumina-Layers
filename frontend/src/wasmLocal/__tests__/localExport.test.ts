@@ -91,6 +91,7 @@ function input(overrides: Partial<LocalWasmInput> = {}): LocalWasmInput {
     colorMode: "6-Color (CMYWGK 1296)",
     quantizeColors: 48,
     enableCleanup: true,
+    autoDynamicRange: false,
     backingInfillDensityPercent: 100,
     machineUid: "bambu-lab:x2d",
     nozzleUid: "nozzle:0.4mm",
@@ -312,6 +313,7 @@ describe("localPipelineSettings", () => {
       colorLayers: 6,
       layerHeightMm: 0.08,
       enableCleanup: false,
+      autoDynamicRange: true,
     }))).toEqual({
       quantizeColors: 64,
       minLayerCount: 6,
@@ -320,6 +322,7 @@ describe("localPipelineSettings", () => {
       colorMode: "6-Color (CMYWGK 1296)",
       layerHeightMm: 0.08,
       enableCleanup: false,
+      autoDynamicRange: true,
     });
   });
 });
@@ -330,6 +333,7 @@ describe("buildLocalGenerationConfig", () => {
       schema: "lumina-local-generation-v1",
       quantize_colors: 128,
       enable_cleanup: true,
+      auto_dynamic_range: false,
       color_layers: 5,
       backing_layers: 15,
       backing_infill_density_percent: 100,

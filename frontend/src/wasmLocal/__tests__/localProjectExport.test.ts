@@ -70,6 +70,7 @@ function converterPayload(
   layers = 5,
   quantizeColors = 48,
   backingInfillDensityPercent = 100,
+  autoDynamicRange = false,
 ): JsonObject {
   return {
     files: {
@@ -89,6 +90,7 @@ function converterPayload(
         target_height_mm: TARGET_HEIGHT_MM,
         quantize_colors: quantizeColors,
         enable_cleanup: false,
+        auto_dynamic_range: autoDynamicRange,
       },
       source: {
         source_version: "material",
@@ -151,6 +153,7 @@ async function embeddedProjectBytes(
   layers = 5,
   quantizeColors = 48,
   backingInfillDensityPercent = 100,
+  autoDynamicRange = false,
 ): Promise<Uint8Array> {
   const image = await createProjectAsset(
     "converter.image",
@@ -175,7 +178,7 @@ async function embeddedProjectBytes(
     documentId: "converter.main",
     kind: "converter",
     schemaVersion: 2,
-    payload: converterPayload(directories, layers, quantizeColors, backingInfillDensityPercent),
+    payload: converterPayload(directories, layers, quantizeColors, backingInfillDensityPercent, autoDynamicRange),
     inputRevisionIds: [],
     resourceRefs: ["converter.image", "converter.original", "converter.materials"],
     requiredCapabilities: ["converter.recipe-v5"],
@@ -487,6 +490,39 @@ describe("buildLocalLumProject", () => {
       useSettingsStore.getState(),
     );
     expect(input.backingInfillDensityPercent).toBe(35);
+  });
+
+  it("preserves auto dynamic range through import, export and import", async () => {
+    const fixture = await readLumProject(
+      await embeddedProjectBytes(DIRECTORIES.slice(0, 4), 5, 48, 100, true),
+    );
+    const inspected = inspectLocalLumProject(fixture);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan?.autoDynamicRange).toBe(true);
+    importLocalLumProject(fixture, inspected.plan!);
+    expect(useConverterStore.getState().auto_dynamic_range).toBe(true);
+
+    const result = await buildLocalLumProject(
+      useConverterStore.getState(),
+      useSettingsStore.getState(),
+    );
+    const exported = await readLumProject(result.bytes);
+    expect(exported.settings.autoDynamicRange).toBe(true);
+
+    const reimported = inspectLocalLumProject(
+      exported,
+      TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
+    );
+    expect(reimported.issues).toEqual([]);
+    expect(reimported.plan?.autoDynamicRange).toBe(true);
+    importLocalLumProject(exported, reimported.plan!);
+    expect(useConverterStore.getState().auto_dynamic_range).toBe(true);
+
+    const { input } = await buildLocalWasmInput(
+      useConverterStore.getState(),
+      useSettingsStore.getState(),
+    );
+    expect(input.autoDynamicRange).toBe(true);
   });
 
   it.each([

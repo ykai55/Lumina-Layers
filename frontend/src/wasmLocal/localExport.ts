@@ -37,6 +37,8 @@ export interface LocalWasmInput {
   colorMode: string;
   quantizeColors: number;
   enableCleanup: boolean;
+  /** Compress the source L* range into the selected catalog's reachable range. */
+  autoDynamicRange: boolean;
   backingInfillDensityPercent: number;
   machineUid: string;
   nozzleUid: string;
@@ -661,6 +663,7 @@ export function localPipelineSettings(input: LocalWasmInput): {
   colorMode: string;
   layerHeightMm: number;
   enableCleanup: boolean;
+  autoDynamicRange: boolean;
 } {
   return {
     quantizeColors: input.quantizeColors,
@@ -670,6 +673,7 @@ export function localPipelineSettings(input: LocalWasmInput): {
     colorMode: input.colorMode,
     layerHeightMm: input.layerHeightMm,
     enableCleanup: input.enableCleanup,
+    autoDynamicRange: input.autoDynamicRange,
   };
 }
 
@@ -681,6 +685,7 @@ export function buildLocalGenerationConfig(
   schema: "lumina-local-generation-v1";
   quantize_colors: number;
   enable_cleanup: boolean;
+  auto_dynamic_range: boolean;
   color_layers: number;
   backing_layers: number;
   backing_infill_density_percent: number;
@@ -691,6 +696,7 @@ export function buildLocalGenerationConfig(
     schema: "lumina-local-generation-v1",
     quantize_colors: quantizeColors,
     enable_cleanup: input.enableCleanup,
+    auto_dynamic_range: input.autoDynamicRange,
     color_layers: input.colorLayers,
     backing_layers: input.backingLayers,
     backing_infill_density_percent: normalizeLocalBackingInfillDensityPercent(
