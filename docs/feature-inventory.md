@@ -166,10 +166,13 @@ optional enhancements, not prerequisites.
      new printer. A1 mini has one four-slot AMS; six- and eight-color jobs need
      another AMS or manual spool changes. Generation remains enabled for 4, 6
      and 8 colors because the file format is not limited by the hardware slots.
-4. **Fix local no-op controls**
+4. **Wire local advanced controls (do not hide during migration)**
+   - The migration keeps the existing controls visible until the feature set is
+     complete; do not hide controls merely because they are not wired yet.
    - Backing infill density must reach the mesh worker.
-   - Advanced settings that the local generator ignores must be hidden or
-     wired.
+   - Cleanup, quantize unlock, colour matching, hue protection and separate
+     backing should be wired or return an explicit unsupported state; hiding is
+     a later polish decision, not part of this migration.
 5. **Local 3D preview**
    - Done for the generated local result: the center panel switches between the
      2D top-layer map and a Three.js view that parses the in-memory 3MF with
@@ -250,7 +253,7 @@ optional enhancements, not prerequisites.
 | `offline-web` | P0-1 offline shell/material cache + offline reload test | P0 | None |
 | `local-preview` | P0-2 and P0-5: 2D preview, layer thumbnails, local 3MF 3D viewer | P0 | None for 2D and 3D; layer thumbnails open |
 | `local-device` | P0-3 static device profiles and picker | P0 | None |
-| `local-fixes` | P0-4 backing infill/advanced no-op controls | P0 | None |
+| `local-fixes` | P0-4 wire backing infill and advanced local controls; keep controls visible during migration | P0 | None |
 | `local-colors` | P1-6 6/8 correctness with limited layers | P1 | Local preview/validation harness |
 | `local-project` | P1-7 project import/export: `.lum` import landed; save/export open | P1 | `.lum` parser + local persistence |
 | `local-lut` | P1-9 LUT management + five-color | P1 | LUT bundle/local storage |
@@ -261,6 +264,8 @@ optional enhancements, not prerequisites.
 
 - Keep the original converter UI. Do not replace the page with a new studio.
 - Do not add backend calls to the local-only path.
+- Do not hide a control only because it is not wired yet; finish the migration
+  first and keep unsupported states explicit.
 - Do not cache user images, project archives or generated 3MF in the service
   worker.
 - Keep cloud services optional; local mode must remain usable with the network
