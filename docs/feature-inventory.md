@@ -90,14 +90,15 @@ Rules for every correction and every later feature:
 | A2 isolated cleanup | Local recipe-stack cleanup implemented in the pipeline worker | Call `core/isolated_pixel_cleanup.py` through Pyodide; keep only the worker adapter | P0 | Open |
 | A3 auto dynamic range | Local JS Cineon curve plus a Pyodide L table | Call `core/pipeline/processing_ops/dynamic_range_compressor.py` through Pyodide | P0 | Open |
 | A4 LUT parse/apply | New `localLutParser.ts` and `localLutApply.ts` reimplement LUT parsing, recipe reconstruction and nearest matching | Reuse `utils/lut_manager.py` and the existing LUT/stack assets in Pyodide; keep IndexedDB/file UI as browser glue | P1 | Open |
-| A5 `.lum` parser | New `lumProject.ts` duplicates the integration-app `.lum` reader | Reuse/share the integration-app `lum-project.js` reader; keep only import/export mapping glue | P1 | Open |
+| A5 `.lum` parser | `lumProject.ts` already reads archives through `frontend/src/project/archive.ts::parseProject`; what remains duplicated is the converter payload to settings mapping in `localProjectImport.ts` | Extract a backend-free `readConverterPayload` from `converterAdapter.payloadOf`; keep local-only subset checks and nested `materials.zip` extraction; do not use the less strict kernel `lum-project.js` | P1 | Open |
 | A6 batch UI/results | New local batch panel duplicates result presentation | Reuse existing batch stores/components for rows/results; keep only the browser queue/ZIP transport | P1 | Open |
 | A7 browser-only infra | Service Worker, IndexedDB LUT storage, ZIP download, static device table, preview panel chrome | Keep: no equivalent backend module; document the boundary | Keep | Accepted |
 | A8 worker overrides | `pipeline-worker.js`/`mesh-worker.js` are tracked copies with local patches | Audit against the kernel source; keep only patches that cannot live in shared modules | P1 | Open |
 
 P1-9 five-color/merge/compare remains paused until A2/A3 are complete and A4/A5
 have a concrete bridge plan. The next queue is A2/A3, then A4/A5, then
-resume P1-9.
+resume P1-9. The file-level audit with dependencies and deletion lists is in
+[local-web-reuse-audit.md](local-web-reuse-audit.md).
 
 ## 1. Input and conversion core
 
