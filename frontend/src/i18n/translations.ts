@@ -6936,8 +6936,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Open browser-local 3MF generation",
   },
   local_wasm_intro: {
-    zh: "在浏览器内运行 FatCat + neroued，用当前项目的图片与耗材生成可切片的 4、6 或 8 色 3MF。图片、标签和网格不会上传到转换后端。",
-    en: "Runs FatCat + neroued in the browser and turns the current image and materials into a slicer-ready 4-, 6-, or 8-color 3MF. The image, labels and mesh are not uploaded to the conversion backend.",
+    zh: "在浏览器内运行 FatCat + neroued，用当前项目的图片与耗材生成可切片的 4、5、6 或 8 色 3MF。图片、标签和网格不会上传到转换后端。",
+    en: "Runs FatCat + neroued in the browser and turns the current image and materials into a slicer-ready 4-, 5-, 6-, or 8-color 3MF. The image, labels and mesh are not uploaded to the conversion backend.",
   },
   local_wasm_close: {
     zh: "关闭",
@@ -7188,16 +7188,16 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "The local path supports raster images only; keep using the backend for SVG.",
   },
   local_wasm_issue_source: {
-    zh: "本地路径支持耗材档案来源或已选用的 4、6、8 色本地 LUT。",
-    en: "The local path supports the material-archive source or a selected 4-, 6- or 8-color local LUT.",
+    zh: "本地路径支持耗材档案来源或已选用的 4、5、6、8 色本地 LUT。",
+    en: "The local path supports the material-archive source or a selected 4-, 5-, 6-, or 8-color local LUT.",
   },
   local_wasm_issue_lut_mode: {
-    zh: "本地生成目前支持 4、6、8 色 LUT；五色扩展 LUT 尚不可用。",
-    en: "Local generation currently supports 4-, 6- and 8-color LUTs; five-color extended LUTs are not available yet.",
+    zh: "本地生成支持 4、5、6、8 色 LUT；其他色彩模式尚不可用。",
+    en: "Local generation supports 4-, 5-, 6-, and 8-color LUTs; other color modes are not available yet.",
   },
   local_wasm_issue_lut_selection: {
-    zh: "请先打开本地 LUT 库并选用一个 4、6 或 8 色 LUT。",
-    en: "Open the local LUT library and choose a 4-, 6- or 8-color LUT first.",
+    zh: "请先打开本地 LUT 库并选用一个 4、5、6 或 8 色 LUT。",
+    en: "Open the local LUT library and choose a 4-, 5-, 6-, or 8-color LUT first.",
   },
   local_wasm_issue_lut_layers: {
     zh: "该 LUT 的配方层数与本地 LUT 路径不兼容。",
@@ -13120,8 +13120,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Local LUT library",
   },
   local_lut_intro: {
-    zh: "导入的 LUT 保存在此浏览器的 IndexedDB 中，不会上传到服务器。本地生成支持 4、6、8 色 LUT；五色扩展 LUT 暂不可用。",
-    en: "Imported LUTs stay in this browser's IndexedDB and are never uploaded. Local generation supports 4-, 6- and 8-color LUTs; five-color extended LUTs are not available yet.",
+    zh: "导入的 LUT 保存在此浏览器的 IndexedDB 中，不会上传到服务器。本地生成支持 4、5、6、8 色 LUT。",
+    en: "Imported LUTs stay in this browser's IndexedDB and are never uploaded. Local generation supports 4-, 5-, 6-, and 8-color LUTs.",
   },
   local_lut_use: {
     zh: "使用",
@@ -13136,8 +13136,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Use {name}",
   },
   local_lut_unsupported_generation: {
-    zh: "本地生成暂不支持该 LUT 模式（支持 4、6、8 色 LUT）",
-    en: "Local generation does not support this LUT mode yet (4-, 6- and 8-color LUTs are supported)",
+    zh: "本地生成暂不支持该 LUT 模式（支持 4、5、6、8 色 LUT）",
+    en: "Local generation does not support this LUT mode yet (4-, 5-, 6-, and 8-color LUTs are supported)",
   },
   local_source_version_label: {
     zh: "颜色来源",
@@ -13156,8 +13156,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Selected LUT: {name} ({mode})",
   },
   local_lut_source_none: {
-    zh: "尚未选择本地 LUT。打开本地 LUT 库并选用一个 4、6 或 8 色 LUT。",
-    en: "No local LUT selected. Open the local LUT library and choose a 4-, 6- or 8-color LUT.",
+    zh: "尚未选择本地 LUT。打开本地 LUT 库并选用一个 4、5、6 或 8 色 LUT。",
+    en: "No local LUT selected. Open the local LUT library and choose a 4-, 5-, 6-, or 8-color LUT.",
   },
   local_lut_source_note: {
     zh: "本地 LUT 会提供颜色表和材料配方；背板固定使用白色通道，生成过程不调用后端。",
@@ -13244,8 +13244,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Unsupported LUT format. Choose a .json, .npy, .npz or .msgpack file.",
   },
   local_lut_error_unsupported_mode: {
-    zh: "本地生成暂不支持该 LUT 模式（支持 4、6、8 色 LUT）。",
-    en: "Local generation does not support this LUT mode yet (4-, 6- and 8-color LUTs are supported).",
+    zh: "本地生成暂不支持该 LUT 模式（支持 4、5、6、8 色 LUT）。",
+    en: "Local generation does not support this LUT mode yet (4-, 5-, 6-, and 8-color LUTs are supported).",
   },
   local_lut_error_invalid_lut: {
     zh: "LUT 的 RGB 或配方数据不一致，无法用于本地生成。",

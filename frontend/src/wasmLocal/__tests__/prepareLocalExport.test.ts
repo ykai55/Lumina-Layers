@@ -637,17 +637,72 @@ describe("localConverterStatePatch", () => {
     },
   );
 
+  it("builds a five-color extended local LUT plan and worker input", async () => {
+    const converter = localLutState(
+      ColorMode.FIVE_COLOR_EXT,
+      lutFile(
+        "../tests/fixtures/lut_regression/Aliz/PETG/5色/Aliz&PETG&5color&红-黄-蓝-白-黑-20260304.npy",
+        "Aliz&PETG&5color&红-黄-蓝-白-黑-20260304.npy",
+      ),
+      "5color",
+    );
+    const { plan, input } = await buildLocalWasmInput(converter, settings());
+
+    expect(plan.available).toBe(true);
+    expect(plan.source).toBe("local-lut");
+    expect(plan.colorMode).toBe(ColorMode.FIVE_COLOR_EXT);
+    expect(plan.colorLayers).toBe(6);
+    expect(plan.maxColorLayers).toBe(6);
+    expect(plan.materialCount).toBe(5);
+    expect(plan.materialNames).toEqual([
+      "slot-1",
+      "slot-2",
+      "slot-3",
+      "slot-4",
+      "slot-5",
+    ]);
+    expect(plan.backingIndex).toBe(0);
+    expect(plan.localLut?.name).toBe("5color");
+
+    expect(input.source).toBe("local-lut");
+    expect(input.localLut?.rowCount).toBe(2468);
+    expect(input.localLut?.layerCount).toBe(6);
+    expect(input.localLut?.slotNames).toEqual([
+      "White",
+      "Red",
+      "Yellow",
+      "Blue",
+      "Black",
+    ]);
+    expect(input.localLut?.stacks).toHaveLength(2468 * 6);
+    expect(Array.from(input.localLut?.stacks.slice(0, 6) ?? [])).toEqual([
+      -1, 0, 0, 0, 0, 0,
+    ]);
+    expect(Array.from(input.localLut?.stacks.slice(-6) ?? [])).toEqual([
+      2, 1, 1, 3, 2, 0,
+    ]);
+    expect(input.colorLayers).toBe(6);
+    expect(input.backingIndex).toBe(0);
+    expect(input.materialDirectories).toEqual([
+      "local-lut/slot-1",
+      "local-lut/slot-2",
+      "local-lut/slot-3",
+      "local-lut/slot-4",
+      "local-lut/slot-5",
+    ]);
+  });
+
   it("reports unsupported local LUT modes instead of building an input", () => {
-    const converter = localLutState(ColorMode.FIVE_COLOR_EXT);
+    const converter = localLutState(ColorMode.BW);
     converter.projectLutFile = null;
-    converter.localLutId = "five-color-id";
+    converter.localLutId = "bw-id";
     converter.projectSourceKey = converterSourceKey(converter);
     const plan = inspectLocalWasm(converter, settings());
 
     expect(plan.available).toBe(false);
     expect(plan.issues).toContainEqual({
       key: "local_wasm_issue_lut_mode",
-      detail: ColorMode.FIVE_COLOR_EXT,
+      detail: ColorMode.BW,
     });
   });
 

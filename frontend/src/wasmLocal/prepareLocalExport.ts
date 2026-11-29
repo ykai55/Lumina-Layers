@@ -27,8 +27,8 @@ import {
   loadLocalLutRuntime as loadLocalLutRuntimeFromBridge,
 } from "./localLutBridge";
 import {
-  LOCAL_LUT_COLOR_LAYERS,
   localLutChannelCount,
+  localLutColorLayers,
   localLutSupportsColorMode,
   type LocalLutRuntime,
 } from "./localLutTypes";
@@ -178,11 +178,11 @@ export function inspectLocalWasm(
   const materialCount = materialDirectories.length;
   const maxColorLayers =
     source === "local-lut"
-      ? LOCAL_LUT_COLOR_LAYERS
+      ? localLutColorLayers(state.color_mode)
       : localMaxColorLayers(materialCount) ?? 10;
   const colorLayers =
     source === "local-lut"
-      ? LOCAL_LUT_COLOR_LAYERS
+      ? localLutColorLayers(state.color_mode)
       : Number.isInteger(requestedColorLayers) &&
           requestedColorLayers >= MIN_COLOR_LAYERS &&
           requestedColorLayers <= maxColorLayers

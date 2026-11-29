@@ -16,6 +16,7 @@ const FIXTURES = {
     path: "tests/fixtures/frozen_assets/luts/4c/Aliz&PLA&4色CMYW&20260223.npy",
     mode: "4-Color (CMYW)",
     rows: 1024,
+    layers: 5,
     slots: ["White", "Cyan", "Magenta", "Yellow"],
     rgb: "7ad4a4fc1088a4930cca47383621be94b9a2d63790a48b4605cd66c8b8607ee9",
     stacks: "865a4708302d96c8814a2572c7266ec863018bf2147fa7dabb6f3cfd0e836906",
@@ -24,14 +25,25 @@ const FIXTURES = {
     path: "tests/fixtures/frozen_assets/luts/4c/Aliz&PLA&4色RYBW&20260211.npy",
     mode: "4-Color (RYBW)",
     rows: 1024,
+    layers: 5,
     slots: ["White", "Red", "Yellow", "Blue"],
     rgb: "d5a4e7d225ec5f6b5fddf64ee50b358303268a3b27113cb8ca4acec34ea94273",
     stacks: "865a4708302d96c8814a2572c7266ec863018bf2147fa7dabb6f3cfd0e836906",
+  },
+  "5c-extended": {
+    path: "tests/fixtures/lut_regression/Aliz/PETG/5色/Aliz&PETG&5color&红-黄-蓝-白-黑-20260304.npy",
+    mode: "5-Color Extended",
+    rows: 2468,
+    layers: 6,
+    slots: ["White", "Red", "Yellow", "Blue", "Black"],
+    rgb: "8847ba31d7ac646a3532caef1741445705334740ab3562065103f78ccc09a1fc",
+    stacks: "17719a8da0b5d4b9b2e784b402ccec7a458f31844e28c9a2ba7ffc96e56e351f",
   },
   "6c-cmyw": {
     path: "tests/fixtures/frozen_assets/luts/6c/Aliz&PLA&CMYW&品红-青-黄-绿-白-黑&20260223.npy",
     mode: "6-Color (CMYWGK 1296)",
     rows: 1296,
+    layers: 5,
     slots: ["White", "Cyan", "Magenta", "Green", "Yellow", "Black"],
     rgb: "e79b5eb07c7461e5f99b98c33bf0c5c8b2690ca549b8f1d6701d6d18e8d31a88",
     stacks: "e0b829dd96c8afd101dd2959e33ae17440a20af8a6ec1e3dde3a21e6ea266c63",
@@ -40,6 +52,7 @@ const FIXTURES = {
     path: "tests/fixtures/frozen_assets/luts/6c/Aliz&PLA&RYBW&红-蓝-黄-绿-白-黑&20260211.npy",
     mode: "6-Color (RYBWGK 1296)",
     rows: 1296,
+    layers: 5,
     slots: ["White", "Red", "Yellow", "Blue", "Green", "Black"],
     rgb: "d65bdebb5fbbeb516c6047f1d3d586cc54a2ac16862deee4c48ba6f3bd159ee8",
     stacks: "e0b829dd96c8afd101dd2959e33ae17440a20af8a6ec1e3dde3a21e6ea266c63",
@@ -48,6 +61,7 @@ const FIXTURES = {
     path: "tests/fixtures/frozen_assets/luts/8c/Aliz&PLA&8色红-黄-蓝-品红-青-白-绿-黑&20260213.npy",
     mode: "8-Color Max",
     rows: 2738,
+    layers: 5,
     slots: [
       "Slot 1 (White)",
       "Slot 2 (Cyan)",
@@ -95,13 +109,15 @@ describe("local LUT bridge", () => {
 
       expect(runtime.colorMode).toBe(fixture.mode);
       expect(runtime.rowCount).toBe(fixture.rows);
-      expect(runtime.layerCount).toBe(5);
+      expect(runtime.layerCount).toBe(fixture.layers);
+      expect(runtime.channelCount).toBe(fixture.slots.length);
       expect(runtime.slotNames).toEqual(fixture.slots);
+      expect(runtime.baseChannelIndex).toBe(0);
       expect(runtime.backingIndex).toBe(0);
       expect(runtime.rgb).toBeInstanceOf(Uint8Array);
       expect(runtime.stacks).toBeInstanceOf(Int32Array);
       expect(runtime.rgb.length).toBe(fixture.rows * 3);
-      expect(runtime.stacks.length).toBe(fixture.rows * 5);
+      expect(runtime.stacks.length).toBe(fixture.rows * fixture.layers);
       expect(sha256Bytes(runtime.rgb)).toBe(fixture.rgb);
       expect(sha256Stacks(runtime.stacks)).toBe(fixture.stacks);
     },
@@ -124,11 +140,19 @@ describe("local LUT bridge", () => {
     expect(metadata.swatches[0]).toBe("#ffffff");
   });
 
-  it("keeps five-color extended LUTs out of the local generation path", async () => {
+  it("rejects five-color recipes that do not use six layers", async () => {
     usePythonRunner();
     const payload = new TextEncoder().encode(
       JSON.stringify({
         color_mode: "5-Color Extended",
+        max_color_layers: 5,
+        palette: {
+          White: { material: "PLA Basic", hex_color: "#FFFFFF" },
+          Red: { material: "PLA Basic", hex_color: "#DC143C" },
+          Yellow: { material: "PLA Basic", hex_color: "#FFE600" },
+          Blue: { material: "PLA Basic", hex_color: "#0064F0" },
+          Black: { material: "PLA Basic", hex_color: "#141414" },
+        },
         entries: [
           {
             rgb: [255, 255, 255],
@@ -137,10 +161,28 @@ describe("local LUT bridge", () => {
         ],
       }),
     );
-    const metadata = await loadLocalLutMetadata("extended.json", payload);
-    expect(metadata.colorMode).toBe("5-Color Extended");
     await expect(
-      loadLocalLutRuntime("extended.json", payload),
+      loadLocalLutRuntime("extended-five-layer.json", payload),
+    ).rejects.toMatchObject({ code: "lut-layer-count" });
+  });
+
+  it("keeps unsupported color modes out of the local generation path", async () => {
+    usePythonRunner();
+    const payload = new TextEncoder().encode(
+      JSON.stringify({
+        color_mode: "BW (Black & White)",
+        entries: [
+          {
+            rgb: [255, 255, 255],
+            recipe: ["White", "White", "White", "White", "White"],
+          },
+        ],
+      }),
+    );
+    const metadata = await loadLocalLutMetadata("bw.json", payload);
+    expect(metadata.colorMode).toBe("BW (Black & White)");
+    await expect(
+      loadLocalLutRuntime("bw.json", payload),
     ).rejects.toMatchObject({ code: "lut-mode-unsupported" });
   });
 
@@ -183,7 +225,58 @@ const EIGHT_COLOR_200_INDICES = [
   276, 488, 1364, 1138, 1719, 968, 605, 656, 276, 2466, 1664,
 ];
 
+const FIVE_COLOR_LUT =
+  "tests/fixtures/lut_regression/Aliz/PETG/5色/Aliz&PETG&5color&红-黄-蓝-白-黑-20260304.npy";
+
 describe("local LUT matcher", () => {
+  it("matches the shared DB matcher for the five-color LUT and 200 centres", () => {
+    const parity = runPythonBridgeTest(`
+import json
+import numpy as np
+from scipy.spatial import KDTree
+
+from local_lut_bridge import load_local_lut, match_centers
+from core.pipeline.processing_ops.lut_color_matcher import _rgb_to_lab, match_db_colors
+
+loaded = load_local_lut(${JSON.stringify(FIVE_COLOR_LUT)}, require_runtime=True)
+rgb = loaded["_rgb"]
+lut_lab = _rgb_to_lab(rgb)
+tree = KDTree(lut_lab)
+
+neutral = np.repeat(np.arange(0, 256, 13, dtype=np.uint8)[:20, None], 3, axis=1)
+random = np.random.default_rng(20261127).integers(0, 256, size=(180, 3), dtype=np.uint8)
+centers = np.vstack([neutral, random])
+
+bridge = match_centers(loaded["handle"], centers)
+backend, _ = match_db_colors(centers, lut_lab, tree, lut_rgb=rgb)
+known = np.array([[200, 248, 20]], dtype=np.uint8)
+known_bridge = match_centers(loaded["handle"], known)
+known_backend, _ = match_db_colors(known, lut_lab, tree, lut_rgb=rgb)
+
+print(json.dumps({
+    "bridge": bridge.tolist(),
+    "backend": backend.tolist(),
+    "mismatch": int(np.count_nonzero(bridge != backend)),
+    "knownBridge": int(known_bridge[0]),
+    "knownBackend": int(known_backend[0]),
+    "knownRgb": rgb[int(known_bridge[0])].tolist(),
+}))
+`) as {
+      bridge: number[];
+      backend: number[];
+      mismatch: number;
+      knownBridge: number;
+      knownBackend: number;
+      knownRgb: number[];
+    };
+
+    expect(parity.mismatch).toBe(0);
+    expect(parity.bridge).toEqual(parity.backend);
+    expect(parity.knownBridge).toBe(643);
+    expect(parity.knownBackend).toBe(643);
+    expect(parity.knownRgb).toEqual([205, 236, 90]);
+  });
+
   it("matches the shared DB matcher for the 8-color LUT and 200 centres", () => {
     const parity = runPythonBridgeTest(`
 import json

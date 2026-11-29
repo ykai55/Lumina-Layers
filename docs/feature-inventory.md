@@ -47,7 +47,7 @@ session does not infer status from the old "current state" wording.
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
-| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/6/8-color LUT apply run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; five-color query/apply and merge/compare remain open. |
+| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/5/6/8-color LUT apply, including 5-Color Extended (2468) with six-layer air-padded recipes, run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; merge/compare/details, precision and Hue controls remain open. |
 | P1-10 Orca/other targets + custom templates | Open |
 | P2-11 geometry ports | Open |
 | P2-12 vector input | Open |
@@ -56,10 +56,10 @@ session does not infer status from the old "current state" wording.
 | P2-15 local editing | Open |
 | P3 cloud/workshop/external | Open |
 
-Next queue: P1-9 LUT/five-color (4/6/8-color local LUT parsing, recipes, exact
-matching and apply are done through Pyodide, on the shared high-fidelity raster
-grid; five-color query/apply and merge/compare are next, which unlock the
-remaining precision/Hue controls), P1-10 Orca and custom templates, then P2
+Next queue: P1-9 LUT/five-color (4/5/6/8-color local LUT parsing, recipes,
+exact matching and apply are done through Pyodide on the shared high-fidelity
+raster grid; merge/compare/details and the remaining precision/Hue controls are
+next), P1-10 Orca and custom templates, then P2
 geometry/vector/calibration/editing. The 30-layer and 6x8/8x7 questions remain
 in P1-6 as exact-vs-sampled catalog decisions.
 
@@ -90,7 +90,7 @@ Rules for every correction and every later feature:
 | A1 3D preview | Mesh-worker `viewerMeshes` become a GLB Blob URL through Three's `GLTFExporter`, then render in `Scene3D` with a local-only mode; `local3mfPreview.ts` and `LocalWasm3DViewer.tsx` are removed | Reuse `Scene3D`/the existing viewer; bridge the local mesh or GLB into it; keep only a thin browser loader if required | P0 | Done |
 | A2 isolated cleanup | The pipeline worker calls `core/isolated_pixel_cleanup.py` through Pyodide; the old JS detector is deleted | Reuse the shared Python cleanup through a label-grid bridge | P0 | Done |
 | A3 auto dynamic range | The pipeline worker calls `core/pipeline/processing_ops/dynamic_range_compressor.py` through Pyodide; the local JS Cineon curve is deleted and LUT targets use true L* | Reuse the shared Python compressor and true-L* targets | P0 | Done |
-| A4 LUT parse/apply | LUT parsing, color-mode canonicalization, 4/6/8-color recipe reconstruction, the backend 10 px/mm raster resize, shared bilateral/median/K-Means quantization, `count_visible_rgb` palette order (`all` colours for LUT, `mask_solid`-scoped for material archive), `MIN_PRINTABLE_ALPHA` air labels through cleanup/mesh/preview and `lut_color_matcher.match_db_colors` all run through shared Python in Pyodide; the worker only passes the LUT handle | Reuse `utils/lut_manager.py`, `raster_scale.py`, `raster_quantize.py`, `color_histogram.py`, the shared matcher and the existing LUT/stack assets in Pyodide; keep IndexedDB/file UI as browser glue | P1 | Done for resolution/quantize/matching/air |
+| A4 LUT parse/apply | LUT parsing, color-mode canonicalization, 4/5/6/8-color recipe reconstruction (including 5-Color Extended 2468 with Air members), the backend 10 px/mm raster resize, shared bilateral/median/K-Means quantization, `count_visible_rgb` palette order (`all` colours for LUT, `mask_solid`-scoped for material archive), `MIN_PRINTABLE_ALPHA` air labels through cleanup/mesh/preview and `lut_color_matcher.match_db_colors` all run through shared Python in Pyodide; the worker only passes the LUT handle | Reuse `utils/lut_manager.py`, `raster_scale.py`, `raster_quantize.py`, `color_histogram.py`, the shared matcher and the existing LUT/stack assets in Pyodide; keep IndexedDB/file UI as browser glue | P1 | Done for resolution/quantize/matching/air/five-color |
 | A5 `.lum` parser | `lumProject.ts` reads archives through `frontend/src/project/archive.ts::parseProject` and the shared `frontend/src/project/converterPayload.ts` reader; `localProjectImport.ts` keeps only local subset checks and nested `materials.zip` extraction | Reuse the canonical project parser and converter payload adapter; do not use the less strict kernel `lum-project.js` | P1 | Done |
 | A6 batch UI/results | The local batch queue maps its manifest through `localBatchResult.ts` to the shared `BatchResponse` and renders `BatchResultSummary`; only queue/progress/cancel and object URLs stay local | Reuse existing batch components/types for rows/results; keep only the browser queue/ZIP transport | P1 | Done |
 | A7 browser-only infra | Service Worker, IndexedDB LUT storage, ZIP download, static device table, preview panel chrome | Keep: no equivalent backend module; document the boundary | Keep | Accepted |
@@ -127,13 +127,13 @@ remaining A4 differences listed in
 | Offline material catalog | 82 profiles packaged for the local page | Local now | JS catalog + Pyodide | None; build-time snapshot |
 | Material import/export/delete/calibration | Backend `/extractor` | Needs port | Python/OpenCV; OPFS + Pyodide possible | None |
 | Material cloud sync / community | Backend registry | External only | HTTP | Material registry / GitHub |
-| LUT library, manager, merge, compare, details | The local page imports, lists, deletes and applies 4/6/8-color LUTs from IndexedDB; parsing and recipes come from `utils/lut_manager.py` in Pyodide, and only the original bytes plus UI metadata stay in IndexedDB. The hybrid library/manager/merge/compare/details still use `/lut/*` and server files | Partial: local import/list/delete/apply | JS + IndexedDB + Pyodide | None for local files; cloud sync is separate |
+| LUT library, manager, merge, compare, details | The local page imports, lists, deletes and applies 4/5/6/8-color LUTs from IndexedDB; parsing and recipes come from `utils/lut_manager.py` in Pyodide, and only the original bytes plus UI metadata stay in IndexedDB. The hybrid library/manager/merge/compare/details still use `/lut/*` and server files | Partial: local import/list/delete/apply | JS + IndexedDB + Pyodide | None for local files; cloud sync is separate |
 | LUT cloud sync | Backend registry | External only | HTTP | LUT registry / GitHub |
-| Five-color query, matching and swatches | UI is local; calculation is backend `core/five_color_combination.py` | Needs port | Python/NumPy + LUT; Pyodide possible | None |
+| Five-color query, matching and swatches | UI is local; 5-Color Extended LUT apply is local through A4, while the separate five-of-eight color-combination query still uses backend `core/five_color_combination.py` | Partial: LUT apply local, combination query needs port | Python/NumPy + LUT; Pyodide possible | None |
 | Material recipe, Stage A, color checker, extractor | Backend `/extractor` | Needs port | Python/OpenCV | None |
 | Material gamut and solver cache | Backend/Python | Needs port | Python; IndexedDB cache possible | None |
 | 4-color RYBW/CMYW/BW | Local supports 4-color RYBW; CMYW/BW are not wired | Partial | Pyodide/JS | None |
-| 5/6/8-color | 4/6/8-color are local; four materials support 5–10 layers, six 5–7 and eight 5–6, and the 0.08 mm first-layer alignment for every local palette is validated | Local now | Pyodide + tracked runtime overrides | None |
+| 5/6/8-color | 4/5/6/8-color are local; the 5-Color Extended LUT applies six-layer recipes with five slots and Air members, four materials support 5–10 layers, six 5–7 and eight 5–6, and the 0.08 mm first-layer alignment for every local palette is validated | Local now | Pyodide + tracked runtime overrides | None |
 | LUT / predictive LUT / native material source | Backend | Needs port | Python | None |
 | Quantize colors | Local high-fidelity palette takes 8–255 quantized colors (48 default) through the shared bilateral/median/K-Means raster quantizer; the 8192-color unlock stays visible but only the 255 cap applies locally | Local now | Pyodide | None |
 | Hue protection, precise matching, auto color detection | UI is local but the settings are ignored or need the conversion backend | Local possible, not wired | Pyodide/JS + backend | None for local math; auto detection needs the backend |

@@ -43,10 +43,7 @@ import {
   type LumProject,
 } from "./lumProject";
 import { loadLocalLutRuntime as loadLocalLutRuntimeFromBridge } from "./localLutBridge";
-import {
-  LOCAL_LUT_COLOR_LAYERS,
-  type LocalLutRuntime,
-} from "./localLutTypes";
+import type { LocalLutRuntime } from "./localLutTypes";
 
 const MIN_COLOR_LAYERS = 5;
 const SUPPORTED_LAYER_HEIGHT_MM = 0.08;
@@ -439,7 +436,9 @@ export async function inspectLocalLumProject(
   if (!isLutSource && settings.dynamicLayerCount) {
     issues.push(issue("local_project_issue_dynamic_layers"));
   }
-  const colorLayers = isLutSource ? LOCAL_LUT_COLOR_LAYERS : settings.layerCount;
+  const colorLayers = isLutSource
+    ? lut?.layerCount ?? null
+    : settings.layerCount;
   const maxColorLayers = materialCountSupported
     ? localMaxColorLayers(materialCount)
     : null;

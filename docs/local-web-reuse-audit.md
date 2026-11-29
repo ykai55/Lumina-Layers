@@ -92,10 +92,12 @@ prove the fixed true-L* target applies while the legacy 0–255 target is
 
 ## A4 — LUT parsing/apply
 
-Status: Done for 4/6/8-color parsing, recipes, resolution, quantization and
+Status: Done for 4/5/6/8-color parsing, recipes, resolution, quantization and
 exact matching. Parsing and recipe reconstruction run through the shared Python
 manager in Pyodide; the raster path uses the backend 10 px/mm grid and shared
 quantizer, and matching calls `lut_color_matcher.match_db_colors` through SciPy.
+5-Color Extended uses the backend's six-layer 2468 recipes, five `ColorSystem`
+slots and Air (-1) members.
 
 Shared backend refactor:
 
@@ -104,13 +106,26 @@ Shared backend refactor:
   `_legacy_standard_stacks_for_count(1296)`. `lut_loader.load_lut` calls that
   helper instead of importing `core.calibration`, so the 6-color path no longer
   reaches `fatcat_metadata_neroued`.
+- `utils/lut_manager.py` also owns `_legacy_smart_5color_stacks()`, which reads
+  the committed `assets/smart_5color_stacks.npy` (2468×6 int32) and returns the
+  rows in Top2Bottom order. The asset stores the 1024 air-padded base rows and
+  the 1444 extended rows exactly as `select_extended_1444_colors()` produced
+  them. `_legacy_standard_stacks_for_count(2468)` and the `lut_loader` 5-color
+  branch use it directly, so the 2468 path no longer imports
+  `core.calibration` or native modules. Asset file SHA-256:
+  `ec9866d9570a74a6c41477e77290f5eb1563d225dca6d71d4acaa0d374aba605`;
+  runtime array SHA-256:
+  `17719a8da0b5d4b9b2e784b402ccec7a458f31844e28c9a2ba7ffc96e56e351f`.
 - `LUTManager._legacy_4color_runtime_rows()` owns the 4-color channel remap,
   blue-like outlier filter and Top2Bottom rebuild. `lut_loader.load_lut` and the
   browser bridge both call it; the loader logic was moved, not duplicated.
 - Backend tests in `tests/test_lut_loader_unit.py` assert the 1296 helper is
   byte-equal to `get_top_1296_colors()` (after the same order conversion), the
-  4-color helper is byte-equal to `load_lut`'s `lut_rgb`/`ref_stacks`, and the
-  five frozen fixtures keep their SHA-256 values.
+  2468 asset is byte-equal to `select_extended_1444_colors()` plus the padded
+  base rows, the 5-color fixture keeps its `lut_rgb`/`ref_stacks` SHA-256 and
+  six layers without importing `core.calibration`, the 4-color helper is
+  byte-equal to `load_lut`'s `lut_rgb`/`ref_stacks`, and the five frozen
+  fixtures keep their SHA-256 values.
 
 Vendored `msgpack`:
 
@@ -163,9 +178,12 @@ Bridge:
 - Worker message `lut` writes `/tmp/lut/<basename>` in MEMFS, imports
   `local_lut_bridge.load_local_lut`, and calls
   `LUTManager.load_lut_with_metadata`. The Python glue only validates the
-  4/6/8-color local subset, derives slots/palette/swatches from the shared
+  4/5/6/8-color local subset, derives slots/palette/swatches from the shared
   `ColorSystem`, and reports typed errors; it does not parse or rebuild recipes
-  itself.
+  itself. Returned recipes may contain `-1` Air members: they are real layers,
+  so the bridge validates them against `[-1, slot_count)` instead of rejecting
+  them. `5-Color Extended` requires six-layer recipes and five slots; the
+  standard 4/6/8-color modes keep five layers.
 - The bridge returns color mode, row/layer counts, slots, slot colors, backing
   index, base channel, palette, swatches and dropped/remap diagnostics, plus
   binary RGB and recipe tables.
@@ -176,8 +194,30 @@ Bridge:
   `load_local_lut(..., require_runtime=True)` returns a `handle`;
   `match_centers(handle, centers_u8)` calls
   `match_db_colors(..., hue_matcher=None)` and returns one row index per
-  centre. The 4-color remap/filter and 6/8-color Smart stacks are the same
+  centre. The 4-color remap/filter and 5/6/8-color Smart stacks are the same
   rows returned as recipes.
+
+Five-color local path:
+
+- The plan takes `color_layers` from the LUT runtime (6 for `5-Color Extended`,
+  5 for the standard modes) instead of the material-layer UI value, and keeps
+  the LUT's five slots as the palette. `.lum` import/export writes and
+  re-establishes the six-layer LUT project.
+- `mesh-roles.mjs` is the tracked pure recipe-expansion module used by
+  `mesh-worker.js`. It maps a `-1` recipe member to an empty layer while the
+  layers above and below keep their geometry; the shared mesher then emits no
+  surface for that cell/layer and every component stays watertight.
+- Node tests cover the bridge RGB/recipe hashes against `load_lut`, the shared
+  matcher for 200 centres, the five-color palette, air-recipe previews and an
+  air member meshed with valid surrounding layers.
+- Chromium 156 CDP on a fresh static port (no API proxy) imported the
+  `Aliz/PETG/5色` fixture, previewed six layers and five slots, generated a
+  2.95 MiB Production 3MF in 2.98 s (pipeline 0.15 s, mesh 2.82 s, write
+  0.31 s), and made zero `/api`, `/health`, `/convert` or `/extractor`
+  requests. The 3MF had five watertight, winding-consistent objects
+  (White/Red/Yellow/Blue/Black), 5 filaments, `color_layers: 6`,
+  `backing_layers: 15`, total volume 4701.40 mm³ and a 48 × 60 × 1.68 mm
+  bounding box.
 - The worker receives `lutHandle` with the LUT config and
   `PYTHON_PIPELINE` calls `match_centers`; `_legacy_lab`, `_lab_lch`,
   `_match_legacy_lut` and its local tie-break/neutral-preference loops are
@@ -315,9 +355,10 @@ conversion lives in `frontend/src/project/converterLegacyPayload.ts`, so payload
 validation is independent of the editor replay API.
 
 `frontend/src/wasmLocal/localProjectImport.ts` keeps only the local supported
-subset (4/6/8 colors, 0.08 mm layers, 1.2 mm backing, single-sided, no
-editor/model/relief/puzzle), strict Bambu device resolution, local capability
-decisions and nested `materials.zip` extraction with size/path checks.
+subset (4/5/6/8-color LUT projects or 4/6/8 material colors, 0.08 mm layers,
+1.2 mm backing, single-sided, no editor/model/relief/puzzle), strict Bambu
+device resolution, local capability decisions and nested `materials.zip`
+extraction with size/path checks.
 
 The regression test in `lumProjectImport.test.ts` builds a `.lum` with
 `serializeProject` and compares the shared reader with `payloadOf()` on color
@@ -347,19 +388,20 @@ adapter leaves `warnings` empty instead of inventing backend warning codes.
 
 ## A8 — worker overrides
 
-The overrides are still whole-file copies:
+The overrides are still whole-file copies plus one pure helper module:
 
-- `runtime-overrides/pipeline-worker.js`: 2262 lines (kernel 1675)
-- `runtime-overrides/mesh-worker.js`: 760 lines (kernel 521)
+- `runtime-overrides/pipeline-worker.js`: 2222 lines (kernel 1675)
+- `runtime-overrides/mesh-worker.js`: 708 lines (kernel 521)
+- `runtime-overrides/mesh-roles.mjs`: 91 lines (extracted from the local
+  mesh-worker override so recipe expansion and Air handling can be tested)
 
 They now have a recorded baseline and a reviewable hunk disposition. The
 kernel checkout remains unversioned, so the lock is the version:
 
-- `frontend/scripts/wasm-local.lock.json` records the SHA-256 of all 41 kernel
+- `frontend/scripts/wasm-local.lock.json` records the SHA-256 of all 45 kernel
   runtime files copied by `sync-wasm-local.mjs` (the 15 single files plus the
-  26 files in the four vendored directories), the two tracked overrides, and
-  the 41 generated outputs (`generated` keys collide for the two worker files,
-  so they hold the override hash).
+  30 files in the four vendored directories), the three tracked overrides, the
+  23 copied Python bridge files/assets and the 69 generated outputs.
 - Kernel baseline for this revision:
   - `integration-app/pipeline-worker.js`: `6a05bd9c4a731d40016039ec849a853ac78805c9b22db3407867a1a0b1c0cf05`
   - `integration-app/mesh-worker.js`: `34616c26979d9d7ae4cbbc350bd07f54e3e646fc20aee37296611de794b1020b`
@@ -408,7 +450,7 @@ hunk starts from `diff -u <kernel> <override>`.
 | L1006 | `LOCAL_CLEANUP_PIPELINE` wrapper | U (A2) |
 | L1230 | FatCat `requestKey` / `projectRole` result fields | U |
 | L1295 | `runLocalCleanup`, `LOCAL_LUT_PIPELINE`, LUT filename and bridge helpers | G |
-| L1305 | 4/6/8-color LUT input validation | P support gate; input checks U with A4 |
+| L1305 | 4/5/6/8-color LUT input validation | P support gate; input checks U with A4 |
 | L1315 | LUT bootstrap, Python-module load, dynamic-range target file | G |
 | L1331 | `PIPELINE_CONFIG` fields, LUT/reference branch, progress copy | P and G; fields U with A3/A4 |
 | L1359 | LUT recipes/backing, cleanup stage, no invented backing slot | U (A2/A4, backing) plus P result handling |
@@ -426,7 +468,7 @@ hunk starts from `diff -u <kernel> <override>`.
 | L1 | Override header and local-change list | Keep |
 | L57 | `requestProductionParts` `requestKey` / `projectRole` | U |
 | L139 | `buildModel` renamed to `validateMeshMessage` | R |
-| L150 | `buildRoleModel` split by model/backing/combined role | U |
+| L150 | `buildRoleModel` moved to tracked `mesh-roles.mjs`; -1 Air recipe members | U plus local Air contract |
 | L193 | Palette return removed; `shiftRoleMeshZ` added | U (separate backing) and R |
 | L257 | `meshRole` returns role-tagged parts and validations | U plus P viewer contract |
 | L304 | `packProject`; compact `part_id`; full palette in facts | U (ids/materials) plus P `viewerMeshes` |
@@ -447,7 +489,7 @@ Summary by disposition:
 - Browser glue: Python MEMFS/module loading, the Pyodide package list
   (msgpack, SciPy/OpenBLAS), LUT bridge messages, filename handling, the
   runtime handle/cache lifetime, and the `lut` worker message.
-- Local page contract: `LocalWasmInput` → worker config mapping, 4/6/8 LUT
+- Local page contract: `LocalWasmInput` → worker config mapping, 4/5/6/8 LUT
   support gates, result fields (`cleanup`, `dynamicRange`, LUT catalog
   summary, `package`/`projects`, `viewerMeshes` roles), catalog report and
   stage/env diagnostics, progress copy, IndexedDB/ZIP/batch/project subset

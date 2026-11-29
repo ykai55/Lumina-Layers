@@ -6,7 +6,7 @@
  * whole-file override carries:
  *   - the shared Python MEMFS bridge (msgpack plus core/utils modules and
  *     local_algorithms/local_lut_bridge) used by the A2/A3/A4 refactors
- *   - the "lut" catalog source: 4/6/8-color input validation, LUT recipe
+ *   - the "lut" catalog source: 4/5/6/8-color input validation, LUT recipe
  *     matching through the shared Python matcher, LUT catalog summary and the
  *     LUT bridge worker message
  *   - the isolated-pixel cleanup and auto dynamic-range stages
@@ -225,6 +225,7 @@ const PYTHON_MODULES = [
 ];
 
 const PYTHON_ASSETS = [
+  ["python/assets/smart_5color_stacks.npy", "/tmp/python/assets/smart_5color_stacks.npy"],
   ["python/assets/smart_6color_stacks.npy", "/tmp/python/assets/smart_6color_stacks.npy"],
   ["python/assets/smart_8color_stacks.npy", "/tmp/python/assets/smart_8color_stacks.npy"],
 ];
@@ -1627,13 +1628,15 @@ async function runPipeline(runId, mode, rawConfig) {
     const lutColorMode = config.lutColorMode || "";
     const expectedSlots = /^4-Color/.test(lutColorMode)
       ? 4
-      : /^6-Color/.test(lutColorMode)
-        ? 6
-        : /^8-Color/.test(lutColorMode)
-          ? 8
-          : 0;
+      : /^5-Color/.test(lutColorMode)
+        ? 5
+        : /^6-Color/.test(lutColorMode)
+          ? 6
+          : /^8-Color/.test(lutColorMode)
+            ? 8
+            : 0;
     if (!expectedSlots) {
-      throw new Error("local LUT generation supports 4-, 6- and 8-color lookup tables only");
+      throw new Error("local LUT generation supports 4-, 5-, 6- and 8-color lookup tables only");
     }
     if (
       !config.lutHandle ||
@@ -1777,8 +1780,8 @@ async function runPipeline(runId, mode, rawConfig) {
       throw new Error("LUT recipes do not match the requested colour layers");
     }
     for (const material of recipes) {
-      if (!(Number.isInteger(material) && material >= 0 && material < config.lutSlotNames.length)) {
-        throw new Error(`LUT recipe material ${material} is outside the palette`);
+      if (!(Number.isInteger(material) && material >= -1 && material < config.lutSlotNames.length)) {
+        throw new Error(`LUT recipe material ${material} is outside the palette or the Air sentinel`);
       }
     }
     meshRecipes = recipes;

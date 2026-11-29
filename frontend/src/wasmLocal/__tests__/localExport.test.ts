@@ -538,6 +538,42 @@ describe("buildMaterialLayerPreviews", () => {
     expect(previews).toEqual([]);
   });
 
+  it("renders air recipe members transparent without disturbing other layers", () => {
+    const colorLayers = 6;
+    const recipes = new Int32Array([
+      0, 1, -1, 2, 3, 4,
+      4, 3, -1, 1, 0, 2,
+    ]);
+    const previews = buildMaterialLayerPreviews(
+      {
+        meshShape: { width: 2, height: 1 },
+        meshLabels: new Int16Array([0, 1]),
+        meshRecipes: recipes,
+        catalog: { material_palette: PALETTE },
+      },
+      colorLayers,
+    );
+
+    expect(previews).toHaveLength(colorLayers);
+    const airLayer = previews[2];
+    const alpha = Array.from(airLayer.rgba).filter((_, index) => index % 4 === 3);
+    expect(alpha).toEqual([0, 0]);
+    const below = previews[1];
+    expect(Array.from(below.rgba.slice(0, 4))).toEqual([
+      ...PALETTE[1].estimated_rgb,
+      255,
+    ]);
+    const above = previews[3];
+    expect(Array.from(above.rgba.slice(0, 4))).toEqual([
+      ...PALETTE[2].estimated_rgb,
+      255,
+    ]);
+    expect(Array.from(above.rgba.slice(4, 8))).toEqual([
+      ...PALETTE[1].estimated_rgb,
+      255,
+    ]);
+  });
+
   it("renders air labels as transparent instead of palette index 0", () => {
     const labels = new Int16Array([0, -1, 1, -1]);
     const colorLayers = 5;

@@ -74,16 +74,17 @@ export const DIRECTORIES = [
 ];
 
 // Tracked app-side patches for the kernel runtime. They are the source of
-// truth for the local 6/8-color and separate-backing changes and overlay the
-// kernel copies after the seed files are copied.
+// truth for the local LUT and separate-backing changes and overlay the kernel
+// copies after the seed files are copied.
 const OVERRIDES = [
+  ["src/wasmLocal/runtime-overrides/mesh-roles.mjs", "mesh-roles.mjs"],
   ["src/wasmLocal/runtime-overrides/mesh-worker.js", "mesh-worker.js"],
   ["src/wasmLocal/runtime-overrides/pipeline-worker.js", "pipeline-worker.js"],
 ];
 
 // Shared Python modules imported by the worker come from the app checkout,
 // never from the generated public tree.
-const PYTHON_FILES = [
+export const PYTHON_FILES = [
   [path.join(REPO, "api/structured_logging.py"), "python/api/structured_logging.py"],
   [path.join(REPO, "config.py"), "python/config.py"],
   [path.join(REPO, "core/isolated_pixel_cleanup.py"), "python/core/isolated_pixel_cleanup.py"],
@@ -108,7 +109,8 @@ const PYTHON_FILES = [
 
 // LUT recipe assets stay in this repository; Pyodide reads them through
 // config.get_asset_path() from the copied python/assets directory.
-const PYTHON_ASSETS = [
+export const PYTHON_ASSETS = [
+  [path.join(REPO, "assets/smart_5color_stacks.npy"), "python/assets/smart_5color_stacks.npy"],
   [path.join(REPO, "assets/smart_6color_stacks.npy"), "python/assets/smart_6color_stacks.npy"],
   [path.join(REPO, "assets/smart_8color_stacks.npy"), "python/assets/smart_8color_stacks.npy"],
 ];
@@ -273,6 +275,12 @@ async function currentGeneratedHashes(dest) {
     }
   }
   for (const [, target] of OVERRIDES) {
+    hashes[target] = await sha256File(path.join(dest, target));
+  }
+  for (const [, target] of PYTHON_FILES) {
+    hashes[target] = await sha256File(path.join(dest, target));
+  }
+  for (const [, target] of PYTHON_ASSETS) {
     hashes[target] = await sha256File(path.join(dest, target));
   }
   return hashes;

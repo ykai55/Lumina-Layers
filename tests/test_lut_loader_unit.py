@@ -95,6 +95,10 @@ def test_load_lut_reports_true_lstar_for_dynamic_range(tmp_path):
 
 
 LUT_FIXTURES = Path(__file__).resolve().parent / "fixtures/frozen_assets/luts"
+FIVE_COLOR_FIXTURE = (
+    Path(__file__).resolve().parent
+    / "fixtures/lut_regression/Aliz/PETG/5色/Aliz&PETG&5color&红-黄-蓝-白-黑-20260304.npy"
+)
 
 
 @pytest.mark.parametrize(
@@ -170,6 +174,65 @@ def test_legacy_1296_helper_matches_calibration_selection() -> None:
     actual = LUTManager._legacy_standard_stacks_for_count(1296)
     assert actual is not None
     np.testing.assert_array_equal(actual, expected)
+
+
+def test_legacy_2468_asset_matches_calibration_selection(monkeypatch) -> None:
+    """The bundled 2468 asset equals the extended selection, without importing it."""
+    import sys
+
+    from core import calibration
+    from core.recipe_order import convert_recipe_between_orders
+    from utils.lut_manager import LUTManager
+    from config import get_asset_path
+
+    base_5layer = [
+        tuple(
+            convert_recipe_between_orders(
+                [index // 4**position % 4 for position in range(5)],
+                "Bottom2Top",
+                "Top2Bottom",
+            )
+        )
+        for index in range(1024)
+    ]
+    expected = np.asarray(
+        [(-1,) + row for row in base_5layer]
+        + [tuple(row) for row in calibration.select_extended_1444_colors(base_5layer)],
+        dtype=np.int32,
+    )
+    asset = np.load(get_asset_path("smart_5color_stacks.npy"))
+    np.testing.assert_array_equal(asset, expected)
+    assert asset.shape == (2468, 6)
+    assert int(asset.min()) == -1
+
+    monkeypatch.setitem(sys.modules, "core.calibration", None)
+    actual = LUTManager._legacy_standard_stacks_for_count(2468)
+    assert actual is not None
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_load_lut_five_color_fixture_matches_frozen_runtime(monkeypatch) -> None:
+    """The 5-color fixture keeps its six-layer runtime tables without calibration."""
+    import sys
+
+    from core.pipeline.processing_ops.lut_loader import load_lut
+
+    monkeypatch.setitem(sys.modules, "core.calibration", None)
+    loaded = load_lut(str(FIVE_COLOR_FIXTURE), "5-Color Extended")
+
+    rgb = np.ascontiguousarray(loaded["lut_rgb"], dtype=np.uint8)
+    stacks = np.ascontiguousarray(loaded["ref_stacks"], dtype=np.int32)
+    assert loaded["layer_count"] == 6
+    assert rgb.shape == (2468, 3)
+    assert stacks.shape == (2468, 6)
+    assert hashlib.sha256(rgb.tobytes()).hexdigest() == (
+        "8847ba31d7ac646a3532caef1741445705334740ab3562065103f78ccc09a1fc"
+    )
+    assert hashlib.sha256(stacks.tobytes()).hexdigest() == (
+        "17719a8da0b5d4b9b2e784b402ccec7a458f31844e28c9a2ba7ffc96e56e351f"
+    )
+    np.testing.assert_array_equal(stacks[:1024, 0], -1)
+    assert bool((stacks[1024:, 0] >= 0).all())
 
 
 @pytest.mark.parametrize(

@@ -27,10 +27,16 @@ from core.pipeline.processing_ops.lut_color_matcher import (
 from utils.lut_manager import LUTManager
 
 LOCAL_LUT_COLOR_LAYERS = 5
+LOCAL_FIVE_COLOR_LAYERS = 6
 _MAX_SWATCHES = 12
 _LUT_RUNTIME_CACHE_LIMIT = 4
-_SUPPORTED_RUNTIME_PREFIXES = ("4-Color", "6-Color", "8-Color")
+_SUPPORTED_RUNTIME_PREFIXES = ("4-Color", "5-Color", "6-Color", "8-Color")
 _SUPPORTED_FORMATS = frozenset({"json", "npy", "npz", "msgpack"})
+
+
+def local_lut_layer_count(color_mode: str) -> int:
+    """Colour layers a supported local LUT mode prints."""
+    return LOCAL_FIVE_COLOR_LAYERS if color_mode.startswith("5-Color") else LOCAL_LUT_COLOR_LAYERS
 
 
 @dataclass(frozen=True)
@@ -291,7 +297,9 @@ def _stack_rows(
         )
         return runtime_rgb, runtime_stacks, channel_remap, dropped
 
-    if color_mode.startswith("6-Color"):
+    if color_mode.startswith("5-Color"):
+        standard = LUTManager._legacy_standard_stacks_for_count(2468)
+    elif color_mode.startswith("6-Color"):
         standard = LUTManager._legacy_standard_stacks_for_count(1296)
     elif color_mode.startswith("8-Color"):
         standard = LUTManager._legacy_standard_stacks_for_count(2738)
@@ -330,7 +338,7 @@ def _validate_runtime(
     if not color_mode.startswith(_SUPPORTED_RUNTIME_PREFIXES):
         raise LocalLutBridgeError(
             "lut-mode-unsupported",
-            f"Local LUT generation supports 4-, 6- and 8-color lookup tables; {color_mode or 'unknown'} is not supported yet",
+            f"Local LUT generation supports 4-, 5-, 6- and 8-color lookup tables; {color_mode or 'unknown'} is not supported yet",
         )
     if file_format == "npz" and stacks is None:
         raise LocalLutBridgeError(
@@ -351,20 +359,21 @@ def _validate_runtime(
     if stacks is not None:
         channel_remap = np.arange(len(slot_names), dtype=np.int32)
     layer_count = int(runtime_stacks.shape[1])
-    if layer_count != LOCAL_LUT_COLOR_LAYERS:
+    expected_layers = local_lut_layer_count(color_mode)
+    if layer_count != expected_layers:
         raise LocalLutBridgeError(
             "lut-layer-count",
-            f"Local LUT generation needs {LOCAL_LUT_COLOR_LAYERS}-layer recipes; this LUT has {layer_count}",
+            f"Local {color_mode} generation needs {expected_layers}-layer recipes; this LUT has {layer_count}",
         )
     if str(getattr(metadata, "layer_order", "Top2Bottom") or "Top2Bottom") != "Top2Bottom":
         raise LocalLutBridgeError(
             "lut-layer-order",
             f"Local LUT generation supports Top2Bottom recipes only; this LUT declares {metadata.layer_order}",
         )
-    if runtime_stacks.size and int(runtime_stacks.min()) < 0:
+    if runtime_stacks.size and int(runtime_stacks.min()) < -1:
         raise LocalLutBridgeError(
             "lut-recipe-member",
-            "Air recipes cannot be printed by the local mesh path",
+            f"Recipe member {int(runtime_stacks.min())} is below the Air sentinel (-1)",
         )
     if runtime_stacks.size and int(runtime_stacks.max()) >= len(slot_names):
         raise LocalLutBridgeError(
@@ -413,7 +422,7 @@ def load_local_lut(file_path: str, require_runtime: bool = False) -> dict:
 
     With ``require_runtime=False`` this is metadata-only and accepts unsupported
     color modes so the library can list them with an explicit warning. With
-    ``require_runtime=True`` the 4/6/8-color recipes are validated, returned and
+    ``require_runtime=True`` the 4/5/6/8-color recipes are validated, returned and
     cached for ``match_centers``.
     """
     path = Path(file_path)
@@ -475,7 +484,11 @@ def load_local_lut(file_path: str, require_runtime: bool = False) -> dict:
         "channel_count": channel_count,
         "color_count": int(measured_rgb.shape[0]),
         "row_count": int(measured_rgb.shape[0]),
-        "layer_count": int(metadata.max_color_layers or LOCAL_LUT_COLOR_LAYERS),
+        "layer_count": (
+            local_lut_layer_count(color_mode)
+            if color_mode.startswith(_SUPPORTED_RUNTIME_PREFIXES)
+            else int(metadata.max_color_layers or LOCAL_LUT_COLOR_LAYERS)
+        ),
         "palette": palette,
         "swatches": _swatches(palette, measured_rgb),
         "base_channel_index": int(metadata.base_channel_idx or 0),

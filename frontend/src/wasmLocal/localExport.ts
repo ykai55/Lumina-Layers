@@ -656,6 +656,7 @@ function paintMaterialLayer(
   colorLayers: number,
   layerOffset: number,
   maxEdge = Number.POSITIVE_INFINITY,
+  fallbackToBelow = false,
 ): LocalWasmPreview | null {
   const sourceWidth = Math.round(Number(payload.meshShape?.width));
   const sourceHeight = Math.round(Number(payload.meshShape?.height));
@@ -697,10 +698,21 @@ function paintMaterialLayer(
         continue;
       }
       const recipeIndex = label * colorLayers + layerOffset;
-      const material = recipeIndex >= 0 && recipeIndex < recipes.length ? recipes[recipeIndex] : -1;
-      const color = Number.isInteger(material) && material >= 0 && material < colors.length
-        ? colors[material]
-        : PREVIEW_FALLBACK_RGB;
+      let material = recipeIndex >= 0 && recipeIndex < recipes.length ? recipes[recipeIndex] : -1;
+      if (fallbackToBelow) {
+        // A top-layer map can land on an Air recipe member (for example the
+        // 5-Color Extended air-padded rows); use the nearest real material
+        // below it instead of painting a transparent hole.
+        for (let probe = layerOffset - 1; probe >= 0 && material < 0; probe -= 1) {
+          material = recipes[label * colorLayers + probe];
+        }
+      }
+      if (!Number.isInteger(material) || material < 0) {
+        // Air has no material; leave the cell transparent instead of painting
+        // a palette colour.
+        continue;
+      }
+      const color = material < colors.length ? colors[material] : PREVIEW_FALLBACK_RGB;
       rgba[offset] = color[0];
       rgba[offset + 1] = color[1];
       rgba[offset + 2] = color[2];
@@ -714,7 +726,13 @@ function buildMaterialPreview(
   payload: MaterialPreviewPayload,
   colorLayers: number,
 ): LocalWasmPreview | null {
-  return paintMaterialLayer(payload, colorLayers, colorLayers - 1);
+  return paintMaterialLayer(
+    payload,
+    colorLayers,
+    colorLayers - 1,
+    Number.POSITIVE_INFINITY,
+    true,
+  );
 }
 
 /**

@@ -10,8 +10,11 @@ export type LocalLutFormat = "json" | "npy" | "npz" | "msgpack";
 
 export const MAX_LOCAL_LUT_BYTES = 64 * 1024 * 1024;
 
-/** Color layers the local mesh path can print for a LUT source. */
+/** Color layers the local mesh path prints for a standard LUT source. */
 export const LOCAL_LUT_COLOR_LAYERS = 5;
+
+/** 5-Color Extended adds one viewing-surface layer to the standard stack. */
+export const LOCAL_FIVE_COLOR_LAYERS = 6;
 
 export type LocalLutErrorCode =
   | "unsupported-format"
@@ -95,8 +98,15 @@ export function localLutChannelCount(colorMode: string): number | null {
   return null;
 }
 
+/** Color layers a supported local LUT mode prints. */
+export function localLutColorLayers(colorMode: string): number {
+  return colorMode.trim().startsWith("5-Color")
+    ? LOCAL_FIVE_COLOR_LAYERS
+    : LOCAL_LUT_COLOR_LAYERS;
+}
+
 /** True when the local LUT mesh path can apply this color mode. */
 export function localLutSupportsColorMode(colorMode: string): boolean {
   const count = localLutChannelCount(colorMode);
-  return count === 4 || count === 6 || count === 8;
+  return count === 4 || count === 5 || count === 6 || count === 8;
 }

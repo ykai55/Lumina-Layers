@@ -99,8 +99,13 @@ describe("LocalLutLibrary", () => {
       "8-Color Max",
       "2738",
     ],
+    [
+      "../../../../tests/fixtures/lut_regression/Aliz/PETG/5色/Aliz&PETG&5color&红-黄-蓝-白-黑-20260304.npy",
+      "5-Color Extended",
+      "2468",
+    ],
   ])(
-    "lists a supported 6/8-color LUT without the unsupported warning",
+    "lists a supported 5/6/8-color LUT without the unsupported warning",
     async (relative, mode, count) => {
       render(<LocalLutLibrary />);
       await waitFor(() => expect(useLocalLutLibraryStore.getState().loaded).toBe(true));

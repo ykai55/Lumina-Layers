@@ -12,6 +12,8 @@
  *     equal to the used object count + 1, and the full selected palette
  *   - the local page contract: role-tagged viewerMeshes, package/projects
  *     stats, per-role progress copy and real build/validate timings
+ *   - recipe expansion and per-layer labels live in the tracked pure module
+ *     `mesh-roles.mjs`, including -1 (Air) recipe members
  *
  * Everything else is the kernel worker. Keep this list and the hunk table in
  * docs/local-web-reuse-audit.md A8 in sync when a change moves upstream.
@@ -19,10 +21,12 @@
  * Module worker so it can import the dependency-free ES modules copied from
  * mesh-prototype.  The pipeline worker resolves the project catalog into 48
  * cap-5 recipes already in the page's material order (top-to-bottom), so this
- * worker only expands the target-resolution palette labels into the 5 color layers plus
- * the backing layer and writes the 3MF.
+ * worker only expands the target-resolution palette labels into the color layers plus
+ * the backing layer and writes the 3MF. A recipe member of -1 is Air and stays
+ * empty in that layer while its neighbours keep their geometry.
  */
 import { meshLayers, validateMesh } from "./mesher.mjs";
+import { buildRoleModel } from "./mesh-roles.mjs";
 import { write3mf } from "./threemf.mjs";
 import { loadN3mf } from "./vendor/neroued/n3mf-client.mjs";
 import { unzipSync, zipSync } from "./vendor/fflate.js";
@@ -185,82 +189,6 @@ function validateMeshMessage(message) {
   if (!(backingMaterial >= 0 && backingMaterial < materials.length)) {
     throw new Error(`backing material ${backingMaterial} is outside the palette`);
   }
-}
-
-/**
- * Build one print role. The colour role expands the labels into the colour
- * recipe stack; the backing role is a single material slab. Keeping the roles
- * independent is what lets a material appear in both projects without the
- * backing geometry merging into a colour object.
- */
-function buildRoleModel(message, role) {
-  const {
-    width,
-    height,
-    labels,
-    paletteRecipes,
-    targetCount,
-    materials,
-    colorLayers,
-    backingLayers,
-    backingMaterial,
-    pixelScaleMm,
-    layerHeightMm,
-  } = message;
-  const cellCount = width * height;
-  const layers = [];
-  if (role !== "backing") {
-    const palette = [];
-    for (let target = 0; target < targetCount; target++) {
-      const recipe = [];
-      for (let layer = 0; layer < colorLayers; layer++) {
-        const material = paletteRecipes[target * colorLayers + layer];
-        if (!(material >= 0 && material < materials.length)) {
-          throw new Error(`target ${target} layer ${layer} material ${material} is outside the palette`);
-        }
-        recipe.push(material);
-      }
-      palette.push(recipe);
-    }
-    for (let layer = 0; layer < colorLayers; layer++) {
-      const layerLabels = new Int16Array(cellCount);
-      for (let i = 0; i < cellCount; i++) {
-        const label = labels[i];
-        // -1 is air: keep it in every colour layer so the mesher emits no
-        // surface across transparent cells.
-        if (label < 0) {
-          layerLabels[i] = -1;
-          continue;
-        }
-        if (label >= targetCount) {
-          throw new Error(`pixel ${i} label ${label} is outside the target palette`);
-        }
-        layerLabels[i] = palette[label][layer];
-      }
-      layers.push({ z0: layer, z1: layer + 1, labels: layerLabels });
-    }
-  }
-  if (role !== "model") {
-    const backing = new Int16Array(cellCount);
-    for (let i = 0; i < cellCount; i++) {
-      // Backing follows the solid footprint, like the backend's default
-      // backing_mask = mask_solid. Air cells stay open through all layers.
-      backing[i] = labels[i] >= 0 ? backingMaterial : -1;
-    }
-    const z0 = role === "combined" ? colorLayers : 0;
-    layers.push({ z0, z1: z0 + backingLayers, labels: backing });
-  }
-
-  const materialsWithIds = materials.map((material, id) => ({ id, ...material }));
-  return {
-    width,
-    height,
-    layers,
-    zEdges: [0, ...layers.map((layer) => layer.z1)],
-    pixelScaleMm,
-    layerHeightMm,
-    materials: materialsWithIds,
-  };
 }
 
 function shiftRoleMeshZ(part, dz) {

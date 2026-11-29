@@ -97,6 +97,29 @@ def _legacy_smart_6color_stacks() -> np.ndarray:
     return np.asarray(rows, dtype=np.int32)
 
 
+def _legacy_smart_5color_stacks() -> np.ndarray:
+    """Load the bundled 5-Color Extended 2468 recipes in Top2Bottom order.
+
+    资产已按运行时格式保存：前 1024 行是带顶部 Air(-1) 的 5 层基色堆叠，
+    后 1444 行是扩展 6 层堆叠。直接读取打包资产，不导入
+    ``core.calibration``（它会带入原生依赖）。
+    """
+    stacks_path = get_asset_path("smart_5color_stacks.npy")
+    stacks = np.load(stacks_path)
+    expected_shape = (2468, 6)
+    if stacks.shape != expected_shape:
+        raise ValueError(
+            f"smart_5color_stacks.npy has shape {stacks.shape}, expected {expected_shape}"
+        )
+    if not np.issubdtype(stacks.dtype, np.integer):
+        raise ValueError(
+            f"smart_5color_stacks.npy dtype must be integer, got {stacks.dtype}"
+        )
+    if int(stacks.min()) < -1 or int(stacks.max()) >= 5:
+        raise ValueError("smart_5color_stacks.npy material indices must be in [-1, 4]")
+    return np.ascontiguousarray(stacks, dtype=np.int32)
+
+
 def _looks_like_missing_keyed_stacks(stacks: object, color_count: int) -> bool:
     if color_count not in _RECONSTRUCTABLE_LUT_COUNTS:
         return False
@@ -1363,21 +1386,7 @@ class LUTManager:
             return _legacy_smart_6color_stacks()[:color_count]
 
         if color_count == 2468:
-            from core.calibration import select_extended_1444_colors
-
-            base_5layer = [
-                tuple(
-                    convert_recipe_between_orders(
-                        [index // 4**pos % 4 for pos in range(5)],
-                        "Bottom2Top",
-                        "Top2Bottom",
-                    )
-                )
-                for index in range(1024)
-            ]
-            rows: list[tuple[int, ...]] = [(-1,) + row for row in base_5layer]
-            rows.extend(tuple(row) for row in select_extended_1444_colors(base_5layer))
-            return np.asarray(rows[:color_count], dtype=np.int32)
+            return _legacy_smart_5color_stacks()[:color_count]
 
         if color_count == 2738:
             stacks_path = get_asset_path("smart_8color_stacks.npy")

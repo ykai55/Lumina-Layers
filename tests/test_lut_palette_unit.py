@@ -145,6 +145,21 @@ class TestDataModels:
 class TestLUTManager:
     """LUTManager 加载/保存功能测试。"""
 
+    def test_five_color_extended_color_system_has_six_layers_and_five_slots(self):
+        """5-Color Extended metadata drives the local palette and layer count."""
+        conf = ColorSystem.get("5-Color Extended")
+        assert conf["name"] == "5-Color Extended"
+        assert conf["layer_count"] == 6
+        assert conf["slots"] == ["White", "Red", "Yellow", "Blue", "Black"]
+        assert conf["map"] == {
+            "White": 0,
+            "Red": 1,
+            "Yellow": 2,
+            "Blue": 3,
+            "Black": 4,
+        }
+        assert len(conf["preview"]) == 5
+
     def test_load_legacy_npy(self):
         """加载旧版 .npy 文件，验证推断的默认元数据 palette 长度正确。"""
         with tempfile.NamedTemporaryFile(suffix=".npy", delete=False) as f:

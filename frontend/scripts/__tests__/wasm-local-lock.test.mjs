@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { DIRECTORIES, FILES } from "../sync-wasm-local.mjs";
+import { DIRECTORIES, FILES, PYTHON_ASSETS, PYTHON_FILES } from "../sync-wasm-local.mjs";
 import { readLock } from "../wasm-local-lock.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -62,8 +62,16 @@ describe("wasm-local lock check", () => {
 
     const lock = await readLock(fixture.lock);
     expect(Object.keys(lock.kernel)).toHaveLength(FILES.length + DIRECTORIES.length);
-    expect(Object.keys(lock.overrides)).toHaveLength(2);
-    expect(Object.keys(lock.generated)).toHaveLength(FILES.length + DIRECTORIES.length);
+    expect(Object.keys(lock.overrides)).toHaveLength(3);
+    // The third override (mesh-roles.mjs) is not a kernel file; the Python
+    // bridge files and LUT assets are copied from this repository.
+    expect(Object.keys(lock.generated)).toHaveLength(
+      FILES.length +
+        DIRECTORIES.length +
+        1 +
+        PYTHON_FILES.length +
+        PYTHON_ASSETS.length,
+    );
 
     const check = await runSync(["--check"], fixture);
     expect(check.code, check.stderr).toBe(0);

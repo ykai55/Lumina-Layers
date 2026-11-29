@@ -724,6 +724,76 @@ describe("buildLocalLumProject", () => {
     },
   );
 
+  it("round-trips a five-color extended LUT project with six color layers", async () => {
+    const bytes = new Uint8Array(
+      readFileSync(
+        resolve(
+          process.cwd(),
+          "../tests/fixtures/lut_regression/Aliz/PETG/5色/Aliz&PETG&5color&红-黄-蓝-白-黑-20260304.npy",
+        ),
+      ),
+    );
+    const lutFile = new File(
+      [bytes],
+      "Aliz&PETG&5color&红-黄-蓝-白-黑-20260304.npy",
+      { type: "application/octet-stream" },
+    );
+    const state = {
+      ...localState([]),
+      source_version: "legacy" as const,
+      localLutId: "",
+      color_mode: ColorMode.FIVE_COLOR_EXT,
+      lut_name: "5color",
+      lut_names: ["5color"],
+      projectLutFile: lutFile,
+    };
+    state.projectSourceKey = converterSourceKey(state);
+
+    const inspected = inspectLocalProjectExport(
+      state,
+      useSettingsStore.getState(),
+    );
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan?.source).toBe("local-lut");
+    expect(inspected.plan?.colorLayers).toBe(6);
+
+    const result = await buildLocalLumProject(
+      state,
+      useSettingsStore.getState(),
+    );
+    expect(result.source).toBe("local-lut");
+    expect(result.colorLayers).toBe(6);
+
+    const exported = await readLumProject(result.bytes);
+    const reimported = await inspectLocalLumProject(
+      exported,
+      TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
+    );
+    expect(reimported.issues).toEqual([]);
+    expect(reimported.plan?.colorMode).toBe(ColorMode.FIVE_COLOR_EXT);
+    expect(reimported.plan?.colorLayers).toBe(6);
+
+    importLocalLumProject(exported, reimported.plan!);
+    expect(useConverterStore.getState().color_mode).toBe(
+      ColorMode.FIVE_COLOR_EXT,
+    );
+    expect(useConverterStore.getState().materialLayerCount).toBe(6);
+
+    const { input } = await buildLocalWasmInput(
+      useConverterStore.getState(),
+      useSettingsStore.getState(),
+    );
+    expect(input.colorLayers).toBe(6);
+    expect(input.localLut?.layerCount).toBe(6);
+    expect(input.localLut?.slotNames).toEqual([
+      "White",
+      "Red",
+      "Yellow",
+      "Blue",
+      "Black",
+    ]);
+  });
+
   it("fails closed when the image is missing", async () => {
     const state = { ...localState(DIRECTORIES.slice(0, 4)), imageFile: null };
     const inspected = inspectLocalProjectExport(
