@@ -6,6 +6,8 @@ import os
 
 import numpy as np
 
+from core.pipeline.processing_ops.dynamic_range_compressor import rgb_to_true_lab
+
 
 def test_load_lut_reuses_runtime_cache_for_unchanged_file(tmp_path, monkeypatch):
     """Repeated identical LUT loads should avoid reparsing the source file."""
@@ -71,3 +73,19 @@ def test_load_lut_runtime_cache_invalidates_when_file_changes(tmp_path, monkeypa
     assert calls["count"] == 2
     np.testing.assert_array_equal(first["lut_rgb"][0], [0, 0, 0])
     np.testing.assert_array_equal(second["lut_rgb"][0], [255, 128, 0])
+
+
+def test_load_lut_reports_true_lstar_for_dynamic_range(tmp_path):
+    """Dynamic range needs true L* 0-100, not the OpenCV 0-255 lut_lab."""
+    from core.pipeline.processing_ops.lut_loader import load_lut
+
+    rgb = np.array([[64, 64, 64], [200, 200, 200]], dtype=np.uint8)
+    lut_path = tmp_path / "dynamic_range.npy"
+    np.save(lut_path, rgb)
+
+    loaded = load_lut(str(lut_path), "Merged")
+
+    np.testing.assert_allclose(loaded["lut_true_lab"], rgb_to_true_lab(rgb))
+    assert 0.0 <= float(loaded["lut_true_lab"][:, 0].min())
+    assert float(loaded["lut_true_lab"][:, 0].max()) <= 100.0
+    assert float(loaded["lut_lab"][:, 0].max()) > 100.0

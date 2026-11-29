@@ -20,6 +20,7 @@ from scipy.spatial import KDTree
 from config import PrinterConfig, ColorSystem, get_capabilities, get_source_kind, get_supported_modes, get_asset_path
 from core.native_reference import SOURCE_KIND_PACKAGE, SOURCE_KIND_STAGE_MODEL
 from core.predictive_lut import list_predictive_supported_modes, resolve_predictive_runtime
+from core.pipeline.processing_ops.dynamic_range_compressor import rgb_to_true_lab
 from core.recipe_order import convert_recipe_between_orders
 from utils.lut_manager import LUTManager
 
@@ -130,6 +131,9 @@ def _finalize_loaded_lut(
     result = {
         "lut_rgb": lut_rgb,
         "lut_lab": lut_lab,
+        # True L* 0-100 for dynamic-range targeting; ``lut_lab`` is OpenCV
+        # 0-255 and must not be passed to compute_target_l_range().
+        "lut_true_lab": rgb_to_true_lab(lut_rgb),
         "ref_stacks": ref_stacks,
         # ``ref_stacks`` keep the storage order declared by the LUT metadata.
         "layer_order": str(getattr(metadata, "layer_order", "Top2Bottom") or "Top2Bottom"),

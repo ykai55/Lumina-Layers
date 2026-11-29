@@ -1,138 +1,138 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 
-interface CleanupResult {
-  labels: Uint8Array;
-  isolated: number;
-  replaced: number;
-}
+import { runPythonBridgeTest } from "./pythonBridge";
 
-type CleanupLabels = (
-  labels: Uint8Array,
-  width: number,
-  height: number,
-  stackIds?: Uint8Array,
-) => CleanupResult;
+const WIDTH = 13;
+const HEIGHT = 11;
+const LAYERS = 5;
+const TARGETS = 4;
 
-type StackIdsForRecipes = (
-  recipes: ArrayLike<number>,
-  targetCount: number,
-  colorLayers: number,
-) => Uint8Array | null;
-
-const WORKER_SOURCE = readFileSync(
-  resolve(process.cwd(), "src/wasmLocal/runtime-overrides/pipeline-worker.js"),
-  "utf8",
-);
-
-function loadCleanup(): { cleanup: CleanupLabels; stackIds: StackIdsForRecipes } {
-  const start = WORKER_SOURCE.indexOf("// --- isolated label cleanup ---");
-  const end = WORKER_SOURCE.indexOf("// --- end isolated label cleanup ---", start);
-  if (start < 0 || end < 0) {
-    throw new Error("pipeline worker cleanup block is missing");
-  }
-  const sandbox: {
-    cleanupIsolatedLabels?: CleanupLabels;
-    stackIdsForRecipes?: StackIdsForRecipes;
-  } = {};
-  runInNewContext(
-    `${WORKER_SOURCE.slice(start, end)}
-this.cleanupIsolatedLabels = cleanupIsolatedLabels;
-this.stackIdsForRecipes = stackIdsForRecipes;`,
-    sandbox,
-  );
-  if (!sandbox.cleanupIsolatedLabels || !sandbox.stackIdsForRecipes) {
-    throw new Error("pipeline worker cleanup functions are missing");
-  }
-  return {
-    cleanup: sandbox.cleanupIsolatedLabels,
-    stackIds: sandbox.stackIdsForRecipes,
+function fixtureLabels(): Uint8Array {
+  const labels = new Uint8Array(HEIGHT * WIDTH);
+  const set = (y: number, x: number, value: number) => {
+    labels[y * WIDTH + x] = value;
   };
+  // Connected 3x3 target-1 region.
+  for (let y = 1; y <= 3; y += 1) {
+    for (let x = 1; x <= 3; x += 1) set(y, x, 1);
+  }
+  // Connected 2x2 target-2 region at the bottom-right corner.
+  for (const [y, x] of [
+    [9, 11],
+    [9, 12],
+    [10, 11],
+    [10, 12],
+  ]) {
+    set(y, x, 2);
+  }
+  // Interior 1-pixel isolate whose 8-neighbour ring has one recipe shared by
+  // targets 2 and 3. The NW neighbour carries target 3; copying target
+  // identity must keep 3 rather than collapsing both targets to 2.
+  for (let y = 4; y <= 6; y += 1) {
+    for (let x = 5; x <= 7; x += 1) set(y, x, 2);
+  }
+  set(5, 6, 1);
+  set(4, 5, 3);
+  // Border and tile-edge isolates at the default 256 edge and the test edge.
+  set(0, 4, 3);
+  set(10, 0, 2);
+  set(4, 4, 3);
+  set(8, 8, 2);
+  return labels;
 }
 
-const { cleanup, stackIds } = loadCleanup();
+const RECIPES = [
+  [0, 1, 0, 1, 0],
+  [1, 0, 1, 0, 1],
+  [2, 2, 3, 3, 2],
+  // Same recipe as target 2: target identity must come from the side channel.
+  [2, 2, 3, 3, 2],
+];
 
-describe("cleanupIsolatedLabels", () => {
-  it("replaces a strict isolated pixel with the neighbour mode without mutating the input", () => {
-    const labels = new Uint8Array([
-      0, 0, 0, 0, 0,
-      0, 0, 0, 0, 0,
-      0, 0, 1, 0, 0,
-      0, 0, 0, 0, 0,
-      0, 0, 0, 0, 0,
-    ]);
-    const original = labels.slice();
+interface CleanupFixtureResult {
+  bridge: number[];
+  expected: number[];
+  bridge_count: number;
+  expected_count: number;
+  changed_center: number;
+  fallback_bridge: number[];
+  fallback_expected: number[];
+  fallback_bridge_count: number;
+  fallback_expected_count: number;
+}
 
-    const result = cleanup(labels, 5, 5);
+const fixture = {
+  labels: Array.from(fixtureLabels()),
+  recipes: RECIPES,
+  width: WIDTH,
+  height: HEIGHT,
+  layers: LAYERS,
+  targets: TARGETS,
+};
 
-    expect(result.isolated).toBe(1);
-    expect(result.replaced).toBe(1);
-    expect(Array.from(result.labels)).toEqual(new Array(25).fill(0));
-    expect(labels).toEqual(original);
+const result = runPythonBridgeTest(`
+import json
+import numpy as np
+import core.isolated_pixel_cleanup as cleanup_module
+from core.isolated_pixel_cleanup import cleanup_isolated_pixels_with_target_map
+from local_algorithms import cleanup_label_grid
+
+cleanup_module._CLEANUP_TILE_EDGE = 4
+fixture = json.loads(${JSON.stringify(JSON.stringify(fixture))})
+width = int(fixture["width"])
+height = int(fixture["height"])
+layers = int(fixture["layers"])
+labels = np.asarray(fixture["labels"], dtype=np.uint8).reshape(height, width)
+recipes = np.asarray(fixture["recipes"], dtype=np.int32).reshape(-1, layers)
+target_map = np.repeat(labels[..., None], 3, axis=2)
+
+bridge_labels, bridge_count = cleanup_label_grid(
+    labels, width, height, recipes, layers, int(fixture["targets"])
+)
+expected_rgb, expected_matrix, expected_target = cleanup_isolated_pixels_with_target_map(
+    recipes[labels], target_map, target_map
+)
+expected_labels = expected_target[..., 0]
+expected_count = int(np.count_nonzero(expected_labels != labels))
+
+fallback_labels, fallback_count = cleanup_label_grid(
+    labels, width, height, None, layers, int(fixture["targets"])
+)
+_, _, fallback_target = cleanup_isolated_pixels_with_target_map(
+    labels[..., None], target_map, target_map
+)
+fallback_expected = fallback_target[..., 0]
+fallback_expected_count = int(np.count_nonzero(fallback_expected != labels))
+
+print(json.dumps({
+    "bridge": bridge_labels.ravel().tolist(),
+    "expected": expected_labels.ravel().tolist(),
+    "bridge_count": int(bridge_count),
+    "expected_count": expected_count,
+    "changed_center": int(bridge_labels[5, 6]),
+    "fallback_bridge": fallback_labels.ravel().tolist(),
+    "fallback_expected": fallback_expected.ravel().tolist(),
+    "fallback_bridge_count": int(fallback_count),
+    "fallback_expected_count": fallback_expected_count,
+}))
+`) as CleanupFixtureResult;
+
+describe("local isolated cleanup bridge", () => {
+  it("matches core.isolated_pixel_cleanup on an 11x13, 5-layer, 4-recipe fixture", () => {
+    expect(result.bridge).toEqual(result.expected);
+    expect(result.bridge_count).toBe(result.expected_count);
+    expect(result.bridge_count).toBeGreaterThan(0);
   });
 
-  it("cleans a synthetic noisy grid but leaves connected regions alone", () => {
-    const labels = new Uint8Array(7 * 7).fill(0);
-    labels[1 * 7 + 1] = 3;
-    labels[3 * 7 + 3] = 4;
-    labels[5 * 7 + 1] = 5;
-    for (const [y, x] of [[5, 5], [5, 6], [6, 5], [6, 6]]) {
-      labels[y * 7 + x] = 6;
-    }
-
-    const result = cleanup(labels, 7, 7);
-
-    expect(result.isolated).toBe(3);
-    expect(result.replaced).toBe(3);
-    expect(result.labels[1 * 7 + 1]).toBe(0);
-    expect(result.labels[3 * 7 + 3]).toBe(0);
-    expect(result.labels[5 * 7 + 1]).toBe(0);
-    for (const [y, x] of [[5, 5], [5, 6], [6, 5], [6, 6]]) {
-      expect(result.labels[y * 7 + x]).toBe(6);
-    }
+  it("keeps target identity when two targets share one recipe", () => {
+    // The NW neighbour is target 3; target 2 shares its recipe, so a
+    // stack-only copy would lose which target contributed the mode.
+    expect(result.changed_center).toBe(3);
+    expect(result.bridge[5 * WIDTH + 6]).toBe(3);
   });
 
-  it("breaks equal neighbour modes by the first direction, matching the backend", () => {
-    const labels = Uint8Array.from([
-      0, 0, 0, 0, 0,
-      0, 1, 1, 2, 3,
-      2, 2, 9, 3, 2,
-      3, 3, 4, 4, 0,
-      3, 0, 0, 0, 0,
-    ]);
-
-    const result = cleanup(labels, 5, 5);
-
-    expect(result.labels[2 * 5 + 2]).toBe(1);
-    expect(result.isolated).toBe(1);
-  });
-
-  it("compares resolved recipe stacks instead of raw target labels", () => {
-    const labels = new Uint8Array(3 * 3);
-    labels[4] = 1;
-
-    const sameStack = cleanup(labels, 3, 3, Uint8Array.from([7, 7]));
-    expect(sameStack.isolated).toBe(0);
-    expect(sameStack.labels).toEqual(labels);
-
-    const differentStacks = cleanup(labels, 3, 3, Uint8Array.from([7, 8]));
-    expect(differentStacks.isolated).toBe(1);
-    expect(differentStacks.labels[4]).toBe(0);
-  });
-
-  it("maps identical recipes to the same stack id", () => {
-    const identical = stackIds([1, 2, 3, 4, 1, 2, 3, 4], 2, 4);
-    expect(Array.from(identical!)).toEqual([0, 0]);
-
-    const distinct = stackIds([1, 2, 3, 4, 1, 2, 3, 5], 2, 4);
-    expect(Array.from(distinct!)).toEqual([0, 1]);
-  });
-
-  it("rejects a label grid whose shape does not match its buffer", () => {
-    expect(() => cleanup(new Uint8Array(8), 3, 3)).toThrow(
-      /label grid size mismatch/,
-    );
+  it("keeps the label-only fallback when recipes are unavailable", () => {
+    expect(result.fallback_bridge).toEqual(result.fallback_expected);
+    expect(result.fallback_bridge_count).toBe(result.fallback_expected_count);
   });
 });

@@ -20,78 +20,75 @@ bridges to existing Lumina code, not to keep growing a second product.
 
 ## A2 — isolated pixel cleanup
 
-Current local code is embedded in
-`frontend/src/wasmLocal/runtime-overrides/pipeline-worker.js`:
+Status: Done on `ykai55/fix/local-pyodide-bridges`.
 
-- `cleanupIsolatedLabels()` (about lines 105–171)
-- `stackIdsForRecipes()` (about 173–193)
-- preview/mesh invocation (about 1877–1911)
+The pipeline worker now runs the shared Python cleanup through Pyodide:
 
-Reuse:
+- `frontend/src/wasmLocal/python-bridge/local_algorithms.py:cleanup_label_grid()`
+  builds `material_matrix = recipes[labels]`, calls
+  `cleanup_isolated_pixels_with_target_map()`, and returns cleaned labels plus
+  the changed-label count. The target-label side channel keeps target identity
+  when different targets share one recipe.
+- `frontend/scripts/sync-wasm-local.mjs` copies
+  `core/isolated_pixel_cleanup.py` and `api/structured_logging.py` into
+  `frontend/public/wasm-local/python/` with a missing/empty-file check.
+- The worker writes preview/mesh labels and the recipe table to MEMFS and reads
+  the cleaned labels back; `runLocalCleanup()` is the only new browser glue.
+- `cleanupIsolatedLabels()`, `stackIdsForRecipes()` and the old call sites are
+  deleted. A missing or short recipe table still falls back to label-only
+  stacks, matching the old `stackIds = null` semantics.
+- `replaced` is derived by comparing cleaned labels with the input. Every
+  strict isolated pixel is replaced, so it equals the isolated count without a
+  second JS detector.
 
-- `core/isolated_pixel_cleanup.py`
-  - `cleanup_isolated_pixels(material_matrix, matched_rgb)`
-  - `cleanup_isolated_pixels_with_target_map(...)`
-- Oracle: `tests/test_isolated_pixel_cleanup_unit.py::_reference_cleanup`
-
-Dependencies: NumPy, `collections.Counter`, `api.structured_logging` (stdlib
-logging only). No new Pyodide wheel; namespace-package imports work once
-`core/` and `api/` are on `sys.path`.
-
-Bridge:
-
-1. Copy `core/isolated_pixel_cleanup.py` and `api/structured_logging.py` into
-   the Pyodide source tree.
-2. Write preview/mesh labels and recipes as raw bytes to MEMFS
-   (`/tmp/cleanup_preview_labels.u8`, `/tmp/cleanup_mesh_labels.u8`,
-   `/tmp/cleanup_recipes.i32`).
-3. Build the material matrix as `recipes[labels]` and pass a side RGB channel
-   carrying the target label, so target identity survives even when two
-   targets share a recipe.
-4. Return cleaned labels as raw bytes; JS continues the existing mesh flow.
-5. Stats: prefer adding an optional return value in the backend or derive
-   `replaced` by comparing labels; do not add a second JS isolated-pixel
-   detector.
-
-Validation: a fixed 11×13, 5-layer, 4-recipe fixture with a 1-pixel isolated
-point and tile boundaries; compare labels and `isolated/replaced` count.
-
-No hard blocker. This is the first bridge to implement.
+Verification: `localCleanup.test.ts` runs an 11×13, 5-layer, 4-recipe fixture
+with an interior isolate, border isolates, tile-edge isolates
+(`_CLEANUP_TILE_EDGE = 4`) and a shared-recipe target pair, and compares both
+labels and the count with `core.isolated_pixel_cleanup.py`. Browser runs at 4,
+6 and 8 materials produced `isolated == replaced` for cleanup-on and zero for
+cleanup-off.
 
 ## A3 — auto dynamic range
 
-Current local code:
+Status: Done on `ykai55/fix/local-pyodide-bridges`.
 
-- JS Cineon curve and 256-entry L table in `pipeline-worker.js` (about lines
-  218–325)
-- application in the Python pipeline (about 1200–1249)
-- tests in `localDynamicRange.test.ts` already use backend `_remap_l_channel`
-  SHA-256 values.
+The local JS Cineon table/curve block is deleted. The pipeline imports
+`apply_dynamic_range()` and `dynamic_range_target()` from
+`frontend/src/wasmLocal/python-bridge/local_algorithms.py`, which call the
+original `compute_target_l_range()` and `apply_auto_dynamic_range()` from
+`core/pipeline/processing_ops/dynamic_range_compressor.py`. The same sync
+script copies that module into `frontend/public/wasm-local/python/`.
 
-Reuse:
+Targets:
 
-- `core/pipeline/processing_ops/dynamic_range_compressor.py`
-  - `compute_target_l_range(lut_lab)`
-  - `apply_auto_dynamic_range(rgb, target_l_min, target_l_max)`
+- catalog/material path: the worker writes `catalog.arrays.lab` (true L*
+  0–100) to MEMFS; Python reads it and calls `compute_target_l_range()`;
+- LUT path: `dynamic_range_target(lut_rgb=...)` uses the shared
+  `rgb_to_true_lab()` float-RGB conversion, the same value now exported by
+  `load_lut()` as `lut_true_lab`.
 
-Dependencies: NumPy, OpenCV, stdlib logging. Both are already loaded in the
-local Pyodide worker. No new wheel.
+Backend fix: `core/pipeline/processing_ops/lut_loader.py` now returns
+`lut_true_lab`, computed by the shared `rgb_to_true_lab()` helper in
+`dynamic_range_compressor.py`, and `core/image_processing.py` passes it to
+`compute_target_l_range()` instead of the OpenCV 0–255 `lut_lab`. Previously
+the LUT target range was taken from the OpenCV encoding, so its span was
+2.55× the true L* span and could exceed the source span; in that case
+`apply_auto_dynamic_range()` returned `target_not_narrower` and skipped
+compression. The new behavior applies compression whenever the LUT's true L*
+range is narrower than the source. Material-archive and catalog paths already
+used true L* and are unchanged.
 
-Important correctness point: `load_lut()["lut_lab"]` is OpenCV Lab with L in
-0–255, while `compute_target_l_range()` expects true L* 0–100. The backend
-legacy LUT path currently passes the wrong scale. The local LUT path uses a
-float RGB→Lab conversion and therefore gets true L*. The bridge should:
+The `dynamicRange` payload keeps `applied`, `reason`, `src_l_range`,
+`tgt_l_range` and the `enabled` flag; skipped compression returns the input
+image unchanged.
 
-- catalog/material path: pass `catalog.arrays.lab`, which is true L*;
-- LUT path: add a `lut_true_lab` (float RGB→Lab) in the backend or normalize
-  `lut_lab[:,0]` before calling `compute_target_l_range`;
-- then remove the JS table and call the Python module directly.
-
-Validation: the existing three table SHA-256 values, plus full-image hashes
-for 16×256 gradients at three target ranges, plus a LUT-path regression that
-proves compression is not skipped by the 0–255/0–100 mix-up.
-
-No hard blocker; do A2 and A3 together if the worker edits are kept small.
+Verification: `localDynamicRange.test.ts` runs the Python
+`_remap_l_channel`/`apply_auto_dynamic_range`, keeps the three existing
+256-entry SHA-256 table goldens, compares 16×256 gradient output hashes at
+three target ranges, and loads a real two-color LUT through `load_lut()` to
+prove the fixed true-L* target applies while the legacy 0–255 target is
+`target_not_narrower`. Backend regression coverage is in
+`tests/test_lut_loader_unit.py` and `tests/test_image_processing_unit.py`.
 
 ## A4 — LUT parsing/apply
 
@@ -242,8 +239,8 @@ Split the overrides:
   - non-4-material catalog failure should not fall back to the saved 4-color
     catalog
 - Remove after A2/A3/A4 bridges:
-  - local cleanup block
-  - local dynamic-range block
+  - local cleanup block (done)
+  - local dynamic-range block (done)
   - local LUT matching and parsing blocks
 - Restore diagnostics: mesh `handle()` currently reports `build_ms: 0` and
   `validate_ms: 0`; do not keep zeroed timings.
@@ -265,13 +262,13 @@ Governance:
 
 ## Recommended order
 
-1. A2 isolated cleanup (no new dependencies).
-2. A3 auto dynamic range (no new dependencies; fix the LUT Lab scale).
-3. A5 converter payload reuse and A6 BatchResultSummary (frontend-only).
-4. A4 shared LUT recipe refactor; vendor `msgpack`; bridge 8c, then 4c/6c;
+1. ~~A2 isolated cleanup~~ and ~~A3 auto dynamic range~~ — done; LUT Lab scale
+   fixed in shared code.
+2. A5 converter payload reuse and A6 BatchResultSummary (frontend-only).
+3. A4 shared LUT recipe refactor; vendor `msgpack`; bridge 8c, then 4c/6c;
    vendor `scipy`/`openblas` last for exact matching.
-5. A8 shrink overrides and record the kernel baseline.
-6. Resume P1-9 five-color/merge/compare only after A2–A5 are stable.
+4. A8 shrink overrides and record the kernel baseline.
+5. Resume P1-9 five-color/merge/compare only after A2–A5 are stable.
 
 ## Files that can be deleted after the corresponding bridge
 
@@ -281,7 +278,8 @@ After A4: `localLutParser.ts`, `localLutApply.ts`,
 `localLutApply.test.ts`.
 
 After A2/A3: the cleanup and dynamic-range blocks in the worker override and
-their source-slice tests.
+their source-slice tests are deleted (done on
+`ykai55/fix/local-pyodide-bridges`).
 
 After A8 upstreaming: `runtime-overrides/pipeline-worker.js`,
 `runtime-overrides/mesh-worker.js`, and the whole-file `OVERRIDES` logic in

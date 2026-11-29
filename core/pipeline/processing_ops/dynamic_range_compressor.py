@@ -54,6 +54,22 @@ _MIN_SOURCE_SPAN = 1.0
 _MIN_COMPRESSION_DELTA = 1.0
 
 
+def rgb_to_true_lab(rgb: np.ndarray) -> np.ndarray:
+    r"""Convert uint8 RGB samples to CIELAB with true L\* in [0, 100].
+
+    OpenCV's uint8 Lab encoding stores L\* as 0–255, so palette-derived
+    targets must go through the float RGB path before
+    :func:`compute_target_l_range` and :func:`apply_auto_dynamic_range`.
+    Accepts ``(N, 3)`` or ``(H, W, 3)`` and returns ``(N, 3)`` float64.
+    """
+    arr = np.asarray(rgb)
+    if arr.size == 0:
+        return np.zeros((0, 3), dtype=np.float64)
+    flat = np.ascontiguousarray(arr.reshape(-1, 3), dtype=np.float32) / 255.0
+    lab = cv2.cvtColor(flat.reshape(-1, 1, 3), cv2.COLOR_RGB2LAB)
+    return lab.reshape(-1, 3).astype(np.float64)
+
+
 def compute_target_l_range(lut_lab: np.ndarray) -> tuple[float, float] | None:
     r"""Compute L* min/max from a LUT/material palette in CIELAB.
     从 LUT 或耗材调色板的 CIELAB 数组中取 L\* 的最小/最大值。

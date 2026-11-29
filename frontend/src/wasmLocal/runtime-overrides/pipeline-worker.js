@@ -70,6 +70,7 @@ const state = {
   referenceSearchCache: new Map(),
   fatcatLoaded: false,
   fatcatModules: null,
+  pythonModules: false,
   runSerial: 0,
 };
 
@@ -85,245 +86,6 @@ function intOr(value, fallback) {
   const n = Number(value);
   return Number.isFinite(n) ? Math.trunc(n) : fallback;
 }
-
-/*
- * Strict isolated-pixel cleanup for target-label grids.
- *
- * The backend cleans the (H, W, N) material matrix: a pixel is isolated when
- * its whole stack differs from every valid 8-neighbour stack, and it is
- * replaced by the neighbour stack that contributed the 8-neighbour mode.
- * The local pipeline resolves each target label to its recipe stack before
- * this runs, so `stackIds` makes the comparison use material-stack identity,
- * not merely target identity. Copies use the neighbour label that owns the
- * mode stack. Decisions and copies both read the original grid, so
- * replacements never cascade.
- *
- * Keep this function dependency-free: the unit test extracts this block from
- * the worker source and runs it directly.
- */
-// --- isolated label cleanup ---
-function cleanupIsolatedLabels(labels, width, height, stackIds) {
-  const w = Math.max(0, Math.trunc(Number(width)));
-  const h = Math.max(0, Math.trunc(Number(height)));
-  const isUint8 =
-    Object.prototype.toString.call(labels) === "[object Uint8Array]";
-  if (!isUint8 || labels.length !== w * h) {
-    throw new Error("isolated cleanup label grid size mismatch");
-  }
-  if (w === 0 || h === 0) {
-    return { labels: labels.slice(), isolated: 0, replaced: 0 };
-  }
-  const dirs = [
-    [-1, -1], [-1, 0], [-1, 1],
-    [0, -1], [0, 1],
-    [1, -1], [1, 0], [1, 1],
-  ];
-  const stackValues = new Int32Array(8);
-  const sourceLabels = new Uint8Array(8);
-  const counts = new Int32Array(8);
-  const out = labels.slice();
-  const hasStackIds = Boolean(stackIds && stackIds.length > 0);
-  let isolated = 0;
-  let replaced = 0;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const index = y * w + x;
-      const center = labels[index];
-      const centerStack = hasStackIds ? stackIds[center] : center;
-      let neighbourCount = 0;
-      let differsFromAll = true;
-      for (let d = 0; d < dirs.length; d++) {
-        const ny = y + dirs[d][0];
-        const nx = x + dirs[d][1];
-        if (ny < 0 || ny >= h || nx < 0 || nx >= w) continue;
-        const value = labels[ny * w + nx];
-        const stackValue = hasStackIds ? stackIds[value] : value;
-        if (stackValue === centerStack) differsFromAll = false;
-        let slot = -1;
-        for (let i = 0; i < neighbourCount; i++) {
-          if (stackValues[i] === stackValue) {
-            slot = i;
-            break;
-          }
-        }
-        if (slot < 0) {
-          stackValues[neighbourCount] = stackValue;
-          sourceLabels[neighbourCount] = value;
-          counts[neighbourCount] = 1;
-          neighbourCount += 1;
-        } else {
-          counts[slot] += 1;
-        }
-      }
-      if (!differsFromAll || neighbourCount === 0) continue;
-      // Ties go to the stack first seen in direction order, matching the
-      // backend Counter.most_common insertion order.
-      let best = 0;
-      for (let i = 1; i < neighbourCount; i++) {
-        if (counts[i] > counts[best]) best = i;
-      }
-      out[index] = sourceLabels[best];
-      isolated += 1;
-      replaced += 1;
-    }
-  }
-  return { labels: out, isolated, replaced };
-}
-
-function stackIdsForRecipes(recipes, targetCount, colorLayers) {
-  if (!recipes || recipes.length < targetCount * colorLayers) return null;
-  const ids = new Uint8Array(targetCount);
-  const seen = new Map();
-  let next = 0;
-  for (let target = 0; target < targetCount; target++) {
-    const offset = target * colorLayers;
-    let key = "";
-    for (let layer = 0; layer < colorLayers; layer++) {
-      key += `${recipes[offset + layer]},`;
-    }
-    let id = seen.get(key);
-    if (id === undefined) {
-      id = next;
-      next += 1;
-      seen.set(key, id);
-    }
-    ids[target] = id;
-  }
-  return ids;
-}
-// --- end isolated label cleanup ---
-
-// --- local dynamic range ---
-/*
- * L* dynamic-range compression for the browser pipeline.
- *
- * Port of core/pipeline/processing_ops/dynamic_range_compressor.py: map the
- * source image's L* into the range reachable by the selected print catalog
- * with the Cineon exponential three-segment curve. Under light compression
- * the middle keeps slope 1 (identity midtones) and two exponential toes
- * soften only the endpoints; under heavy compression the two exponentials
- * meet directly. The curve is C1 continuous and modifies L* only, so a*b*
- * and therefore hue/chroma stay intact.
- *
- * The Python stage applies the curve through a 256-entry uint8 L table:
- * OpenCV stores L* 0..100 as 0..255, so indexing by the stored L byte
- * reproduces the backend's float64 remap at the pipeline's input
- * resolution. Keeping the curve here gives the page, its preview and its
- * mesh one definition that the unit tests can run directly.
- *
- * Keep this block dependency-free apart from Math: the unit test extracts it
- * from the worker source and runs it directly.
- */
-// OpenCV Lab encodes L* [0, 100] as [0, 255] (matches _OPENCV_L_SCALE).
-const DYNAMIC_RANGE_L_SCALE = 255.0 / 100.0;
-// k·e^k = 2·(e^k − 1); the exponential toe/shoulder then has slope 1 at its
-// inner boundary, which keeps the curve C1 continuous (_CINEON_K).
-const DYNAMIC_RANGE_CINEON_K = 1.593624260040;
-const DYNAMIC_RANGE_CINEON_E = Math.exp(DYNAMIC_RANGE_CINEON_K) - 1;
-// Skip a near-constant source; skip a target that is not meaningfully
-// narrower (the backend's _MIN_SOURCE_SPAN / _MIN_COMPRESSION_DELTA).
-const DYNAMIC_RANGE_MIN_SOURCE_SPAN = 1.0;
-const DYNAMIC_RANGE_MIN_COMPRESSION_DELTA = 1.0;
-
-/*
- * Min/max L* of a catalog Lab array (true L*, one row per printable
- * candidate). Mirrors compute_target_l_range: non-finite samples are
- * ignored and an empty, constant or unusable set returns null.
- */
-function localDynamicRangeTarget(labValues) {
-  if (!labValues || labValues.length < 3) return null;
-  let low = Infinity;
-  let high = -Infinity;
-  for (let index = 0; index + 2 < labValues.length; index += 3) {
-    const value = Number(labValues[index]);
-    if (!Number.isFinite(value)) continue;
-    if (value < low) low = value;
-    if (value > high) high = value;
-  }
-  if (!Number.isFinite(low) || !Number.isFinite(high) || high <= low) return null;
-  return [low, high];
-}
-
-/*
- * Scalar form of the backend's _remap_l_channel, including its final
- * np.clip(out, tgt_lo, tgt_hi).
- */
-function localDynamicRangeLStar(lStar, srcLo, srcHi, tgtLo, tgtHi) {
-  const srcSpan = srcHi - srcLo;
-  const tgtSpan = tgtHi - tgtLo;
-  if (srcSpan <= 1e-6) return 0.5 * (tgtLo + tgtHi);
-
-  const shadowAmount = Math.max(0, tgtLo - srcLo);
-  const highlightAmount = Math.max(0, srcHi - tgtHi);
-  const toeWidth = 2 * shadowAmount;
-  const shoulderWidth = 2 * highlightAmount;
-  let value;
-
-  if (toeWidth + shoulderWidth <= srcSpan) {
-    if (toeWidth > 1e-9 && lStar <= srcLo + toeWidth) {
-      const u = (lStar - srcLo) / toeWidth;
-      value = tgtLo + shadowAmount * (Math.exp(DYNAMIC_RANGE_CINEON_K * u) - 1) / DYNAMIC_RANGE_CINEON_E;
-    } else if (shoulderWidth > 1e-9 && lStar >= srcHi - shoulderWidth) {
-      const u = (srcHi - lStar) / shoulderWidth;
-      value = tgtHi - highlightAmount * (Math.exp(DYNAMIC_RANGE_CINEON_K * u) - 1) / DYNAMIC_RANGE_CINEON_E;
-    } else {
-      value = lStar;
-    }
-  } else {
-    const totalAmount = shadowAmount + highlightAmount;
-    if (totalAmount <= 1e-6) return 0.5 * (tgtLo + tgtHi);
-    const shadowRatio = shadowAmount / totalAmount;
-    const highlightRatio = 1 - shadowRatio;
-    if (shadowRatio <= 1e-9) {
-      const u = (srcHi - lStar) / srcSpan;
-      value = tgtHi - tgtSpan * (Math.exp(DYNAMIC_RANGE_CINEON_K * u) - 1) / DYNAMIC_RANGE_CINEON_E;
-    } else if (highlightRatio <= 1e-9) {
-      const u = (lStar - srcLo) / srcSpan;
-      value = tgtLo + tgtSpan * (Math.exp(DYNAMIC_RANGE_CINEON_K * u) - 1) / DYNAMIC_RANGE_CINEON_E;
-    } else {
-      const meetingPoint = srcLo + srcSpan * shadowRatio;
-      if (lStar <= meetingPoint) {
-        const u = (lStar - srcLo) / (srcSpan * shadowRatio);
-        value = tgtLo + tgtSpan * shadowRatio * (Math.exp(DYNAMIC_RANGE_CINEON_K * u) - 1) / DYNAMIC_RANGE_CINEON_E;
-      } else {
-        const u = (srcHi - lStar) / (srcSpan * highlightRatio);
-        value = tgtHi - tgtSpan * highlightRatio * (Math.exp(DYNAMIC_RANGE_CINEON_K * u) - 1) / DYNAMIC_RANGE_CINEON_E;
-      }
-    }
-  }
-
-  return Math.min(tgtHi, Math.max(tgtLo, value));
-}
-
-/*
- * 256-entry uint8 L table for the OpenCV Lab round trip, or null when the
- * backend's apply_auto_dynamic_range would skip this image.
- */
-function localDynamicRangeTable(srcLo, srcHi, tgtLo, tgtHi) {
-  const values = [srcLo, srcHi, tgtLo, tgtHi];
-  if (!values.every((value) => Number.isFinite(value))) return null;
-  if (tgtHi <= tgtLo) return null;
-  const srcSpan = srcHi - srcLo;
-  const tgtSpan = tgtHi - tgtLo;
-  if (srcSpan < DYNAMIC_RANGE_MIN_SOURCE_SPAN) return null;
-  if (tgtSpan >= srcSpan - DYNAMIC_RANGE_MIN_COMPRESSION_DELTA) return null;
-  const table = new Uint8Array(256);
-  for (let level = 0; level < 256; level++) {
-    const remapped = localDynamicRangeLStar(
-      level / DYNAMIC_RANGE_L_SCALE,
-      srcLo,
-      srcHi,
-      tgtLo,
-      tgtHi,
-    );
-    table[level] = Math.max(
-      0,
-      Math.min(255, Math.trunc(remapped * DYNAMIC_RANGE_L_SCALE)),
-    );
-  }
-  return table;
-}
-// --- end local dynamic range ---
 
 function normalizeConfig(raw) {
   const input = raw || {};
@@ -408,6 +170,37 @@ async function ensurePyodide(run) {
   await pyodide.loadPackage(["numpy", "opencv-python", "pillow"]);
   run.package_load_ms = now() - packageStart;
   state.pyodide = pyodide;
+}
+
+const PYTHON_MODULES = [
+  ["python/api/structured_logging.py", "/tmp/python/api/structured_logging.py"],
+  ["python/core/isolated_pixel_cleanup.py", "/tmp/python/core/isolated_pixel_cleanup.py"],
+  ["python/core/pipeline/__init__.py", "/tmp/python/core/pipeline/__init__.py"],
+  ["python/core/pipeline/processing_ops/__init__.py", "/tmp/python/core/pipeline/processing_ops/__init__.py"],
+  ["python/core/pipeline/processing_ops/dynamic_range_compressor.py", "/tmp/python/core/pipeline/processing_ops/dynamic_range_compressor.py"],
+  ["python/local_algorithms.py", "/tmp/python/local_algorithms.py"],
+];
+
+// Shared Python modules stay source files in the repo; only their MEMFS
+// placement and sys.path entry are browser glue.
+async function ensurePythonModules() {
+  if (state.pythonModules) return;
+  const files = await Promise.all(
+    PYTHON_MODULES.map(async ([url, target]) => {
+      const response = await fetch(assetUrl(url));
+      if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+      return [target, await response.text()];
+    }),
+  );
+  for (const [target, text] of files) {
+    const directory = target.slice(0, target.lastIndexOf("/"));
+    state.pyodide.FS.mkdirTree(directory);
+    state.pyodide.FS.writeFile(target, text);
+  }
+  state.pyodide.runPython(
+    'import sys\nif "/tmp/python" not in sys.path: sys.path.insert(0, "/tmp/python")',
+  );
+  state.pythonModules = true;
 }
 
 async function fetchJson(url) {
@@ -1113,6 +906,7 @@ function resourceSummary() {
 const PYTHON_PIPELINE = `
 import cv2, numpy as np, json, time, io
 from PIL import Image
+from local_algorithms import apply_dynamic_range, dynamic_range_target
 
 cfg = json.loads(PIPELINE_CONFIG)
 raw = open("/tmp/bridge_input.png", "rb").read()
@@ -1200,9 +994,9 @@ decode_ms = (time.perf_counter() - t) * 1000.0
 # ---- Auto dynamic range: compress L* into the catalog's achievable range ----
 # Runs before the preview resize, K-Means and the mesh resize so every later
 # stage (palette, preview labels, mesh labels, recipe search) sees the same
-# compressed source. The curve lives in the worker JS block so the page and
-# its unit tests share one definition; Python only applies the uint8 L table,
-# which is the same Lab round trip the backend performs.
+# compressed source. The algorithm is the backend's
+# dynamic_range_compressor.py; targets use true L* 0-100 from the catalog Lab
+# rows or the LUT's float-RGB conversion (never OpenCV's 0-255 lut_lab).
 t = time.perf_counter()
 dynamic_range = {
     "enabled": bool(cfg["auto_dynamic_range"]),
@@ -1212,40 +1006,18 @@ dynamic_range = {
     "tgt_l_range": None,
 }
 if dynamic_range["enabled"]:
-    target = cfg.get("dynamic_range_target")
-    if not target and lut_rgb is not None:
-        lut_true_lab = cv2.cvtColor(
-            lut_rgb.astype(np.float32) / 255.0,
-            cv2.COLOR_RGB2LAB,
-        ).reshape(-1, 3)
-        target = [
-            float(np.min(lut_true_lab[:, 0])),
-            float(np.max(lut_true_lab[:, 0])),
-        ]
-    if not target:
-        dynamic_range["reason"] = "no_target_range"
-    else:
-        from js import localDynamicRangeTable as _worker_dynamic_range_table
-
-        target_lo = float(target[0])
-        target_hi = float(target[1])
-        lab_u8 = cv2.cvtColor(bgr, cv2.COLOR_BGR2Lab)
-        l_u8 = lab_u8[:, :, 0]
-        # OpenCV stores L* [0, 100] as [0, 255]; report true L* units.
-        src_lo = float(l_u8.min()) / 2.55
-        src_hi = float(l_u8.max()) / 2.55
-        dynamic_range["src_l_range"] = [src_lo, src_hi]
-        dynamic_range["tgt_l_range"] = [target_lo, target_hi]
-        table = _worker_dynamic_range_table(src_lo, src_hi, target_lo, target_hi)
-        if table is None:
-            dynamic_range["reason"] = "skipped"
-        else:
-            table_u8 = np.fromiter(table, dtype=np.uint8, count=256)
-            lab_u8[:, :, 0] = table_u8[l_u8]
-            bgr = cv2.cvtColor(lab_u8, cv2.COLOR_Lab2BGR)
-            dynamic_range["applied"] = True
-            dynamic_range["reason"] = "compressed"
-        del lab_u8, l_u8
+    catalog_lab = None
+    if lut_rgb is None:
+        target_lab_path = cfg.get("dynamic_range_target_lab")
+        if target_lab_path:
+            catalog_lab = np.fromfile(target_lab_path, dtype=np.float64)
+    target = dynamic_range_target(lut_rgb=lut_rgb, catalog_lab=catalog_lab)
+    rgb_source = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    rgb_compressed, info = apply_dynamic_range(rgb_source, target)
+    dynamic_range.update(info)
+    if info.get("applied"):
+        bgr = cv2.cvtColor(rgb_compressed, cv2.COLOR_RGB2BGR)
+    del rgb_source, rgb_compressed
 dynamic_range_ms = (time.perf_counter() - t) * 1000.0
 
 t = time.perf_counter()
@@ -1402,6 +1174,41 @@ json.dumps({
     "numpy_version": np.__version__,
     "pillow_version": Image.__version__,
     "rng_seeded": bool(rng_seeded),
+})
+`;
+
+const LOCAL_CLEANUP_PIPELINE = `
+import json, numpy as np
+from local_algorithms import cleanup_label_grid
+
+cfg = json.loads(CLEANUP_CONFIG)
+recipes = None
+if cfg.get("recipes"):
+    recipes = np.fromfile(cfg["recipes"], dtype=np.int32)
+
+preview_labels, preview_replaced = cleanup_label_grid(
+    np.fromfile(cfg["preview_labels"], dtype=np.uint8),
+    int(cfg["preview_width"]),
+    int(cfg["preview_height"]),
+    recipes,
+    int(cfg["color_layers"]),
+    int(cfg["target_count"]),
+)
+mesh_labels, mesh_replaced = cleanup_label_grid(
+    np.fromfile(cfg["mesh_labels"], dtype=np.uint8),
+    int(cfg["mesh_width"]),
+    int(cfg["mesh_height"]),
+    recipes,
+    int(cfg["color_layers"]),
+    int(cfg["target_count"]),
+)
+preview_labels.tofile(cfg["preview_output"])
+mesh_labels.tofile(cfg["mesh_output"])
+json.dumps({
+    "preview_isolated": int(preview_replaced),
+    "preview_replaced": int(preview_replaced),
+    "isolated": int(mesh_replaced),
+    "replaced": int(mesh_replaced),
 })
 `;
 
@@ -1700,6 +1507,53 @@ async function computeFullRes(message) {
   }, [labels.buffer]);
 }
 
+async function runLocalCleanup(labels, previewShape, meshLabels, meshShape, recipes, config) {
+  const pyodide = state.pyodide;
+  const started = now();
+  pyodide.FS.writeFile("/tmp/cleanup_preview_labels.u8", labels);
+  pyodide.FS.writeFile("/tmp/cleanup_mesh_labels.u8", meshLabels);
+  const hasRecipes =
+    recipes != null &&
+    Number.isFinite(Number(recipes.length)) &&
+    recipes.length >= config.quantizeColors * config.colorLayers;
+  if (hasRecipes) {
+    pyodide.FS.writeFile(
+      "/tmp/cleanup_recipes.i32",
+      new Uint8Array(Int32Array.from(recipes).buffer),
+    );
+  }
+  pyodide.globals.set("CLEANUP_CONFIG", JSON.stringify({
+    preview_labels: "/tmp/cleanup_preview_labels.u8",
+    mesh_labels: "/tmp/cleanup_mesh_labels.u8",
+    // No usable recipe table means each label is its own one-layer stack,
+    // matching the old stackIds=null fallback.
+    recipes: hasRecipes ? "/tmp/cleanup_recipes.i32" : null,
+    preview_width: previewShape.width,
+    preview_height: previewShape.height,
+    mesh_width: meshShape.width,
+    mesh_height: meshShape.height,
+    color_layers: config.colorLayers,
+    target_count: config.quantizeColors,
+    preview_output: "/tmp/cleanup_preview_labels_cleaned.u8",
+    mesh_output: "/tmp/cleanup_mesh_labels_cleaned.u8",
+  }));
+  const raw = await pyodide.runPythonAsync(LOCAL_CLEANUP_PIPELINE);
+  const stats = JSON.parse(raw);
+  const previewLabels = pyodide.FS.readFile("/tmp/cleanup_preview_labels_cleaned.u8").slice();
+  const cleanedMeshLabels = pyodide.FS.readFile("/tmp/cleanup_mesh_labels_cleaned.u8").slice();
+  if (previewLabels.length !== previewShape.width * previewShape.height) {
+    throw new Error("preview cleanup label length mismatch");
+  }
+  if (cleanedMeshLabels.length !== meshShape.width * meshShape.height) {
+    throw new Error("mesh cleanup label length mismatch");
+  }
+  return {
+    previewLabels,
+    meshLabels: cleanedMeshLabels,
+    stats: { ...stats, durationMs: now() - started },
+  };
+}
+
 async function runPipeline(runId, mode, rawConfig) {
   const run = {
     pyodide_init_ms: null,
@@ -1754,6 +1608,7 @@ async function runPipeline(runId, mode, rawConfig) {
     isLut ? Promise.resolve() : ensureAssets(run),
     ensureImage(config, run),
   ]);
+  await ensurePythonModules();
   if (!isLut) await ensureMaterials(config, run);
 
   progress(
@@ -1762,19 +1617,25 @@ async function runPipeline(runId, mode, rawConfig) {
       : "catalog: resolving project material descriptors…",
   );
   const catalog = isLut ? null : await selectCatalog(config, run);
-  // Auto dynamic range targets the L* range the catalog can actually print:
-  // the same role the backend material-archive branch gives the solver
-  // cache's achieved Lab centers. Local jobs build a catalog for exactly the
-  // selected palette and layer count, so these rows are the reachable set for
-  // this job rather than a persisted legacy cache.
-  const dynamicRangeTarget =
-    config.autoDynamicRange && catalog
-      ? localDynamicRangeTarget(catalog.arrays && catalog.arrays.lab)
-      : null;
 
   const pyodide = state.pyodide;
   const pyStart = now();
   pyodide.FS.writeFile("/tmp/bridge_input.png", state.imageBytes);
+  // Auto dynamic range targets the L* range the catalog can actually print:
+  // the same role the backend material-archive branch gives the solver
+  // cache's achieved Lab centers. Local jobs build a catalog for exactly the
+  // selected palette and layer count, so these rows are the reachable set for
+  // this job rather than a persisted legacy cache. The LUT path lets Python
+  // compute its target from the same float-RGB conversion as load_lut().
+  let dynamicRangeTargetLab = null;
+  if (config.autoDynamicRange && catalog && catalog.arrays && catalog.arrays.lab) {
+    const lab = catalog.arrays.lab;
+    pyodide.FS.writeFile(
+      "/tmp/dynamic_range_target_lab.f64",
+      new Uint8Array(lab.buffer, lab.byteOffset, lab.byteLength),
+    );
+    dynamicRangeTargetLab = "/tmp/dynamic_range_target_lab.f64";
+  }
   pyodide.globals.set("PIPELINE_CONFIG", JSON.stringify({
     preview_max_width: config.previewMaxWidth,
     preview_max_height: config.previewMaxHeight,
@@ -1790,7 +1651,7 @@ async function runPipeline(runId, mode, rawConfig) {
     kmeans_eps: config.kmeansEps,
     label_chunk: config.labelChunk,
     auto_dynamic_range: config.autoDynamicRange,
-    dynamic_range_target: dynamicRangeTarget,
+    dynamic_range_target_lab: dynamicRangeTargetLab,
     lut_layer_count: config.lutLayerCount,
   }));
   if (isLut) {
@@ -1872,8 +1733,8 @@ async function runPipeline(runId, mode, rawConfig) {
 
   // Cleanup runs after target mapping and recipe resolution, before the
   // preview/mesh consume the labels. Both grids use the same target->recipe
-  // stacks, so the backend's material-stack identity is preserved even when
-  // distinct targets resolve to the same recipe.
+  // stacks, so core.isolated_pixel_cleanup preserves material-stack identity
+  // even when distinct targets resolve to the same recipe.
   const cleanup = {
     enabled: config.enableCleanup,
     isolated: 0,
@@ -1883,31 +1744,21 @@ async function runPipeline(runId, mode, rawConfig) {
     durationMs: 0,
   };
   if (config.enableCleanup) {
-    const cleanupStart = now();
-    const stackIds = stackIdsForRecipes(
-      meshRecipes,
-      config.quantizeColors,
-      config.colorLayers,
-    );
-    const previewCleanup = cleanupIsolatedLabels(
+    const cleaned = await runLocalCleanup(
       labels,
-      result.shape[1],
-      result.shape[0],
-      stackIds,
-    );
-    const meshCleanup = cleanupIsolatedLabels(
+      { width: result.shape[1], height: result.shape[0] },
       meshLabels,
-      result.mesh_shape[1],
-      result.mesh_shape[0],
-      stackIds,
+      { width: result.mesh_shape[1], height: result.mesh_shape[0] },
+      meshRecipes,
+      config,
     );
-    labels = previewCleanup.labels;
-    meshLabels = meshCleanup.labels;
-    cleanup.previewIsolated = previewCleanup.isolated;
-    cleanup.previewReplaced = previewCleanup.replaced;
-    cleanup.isolated = meshCleanup.isolated;
-    cleanup.replaced = meshCleanup.replaced;
-    cleanup.durationMs = now() - cleanupStart;
+    labels = cleaned.previewLabels;
+    meshLabels = cleaned.meshLabels;
+    cleanup.previewIsolated = cleaned.stats.preview_isolated;
+    cleanup.previewReplaced = cleaned.stats.preview_replaced;
+    cleanup.isolated = cleaned.stats.isolated;
+    cleanup.replaced = cleaned.stats.replaced;
+    cleanup.durationMs = cleaned.stats.durationMs;
   }
 
   let verification = { available: false, reason: "saved numba outputs cover only 48 colours / 5–10 layers" };

@@ -87,8 +87,8 @@ Rules for every correction and every later feature:
 | ID | Current local implementation | Reuse target | Priority | Status |
 |---|---|---|---|---|
 | A1 3D preview | Mesh-worker `viewerMeshes` become a GLB Blob URL through Three's `GLTFExporter`, then render in `Scene3D` with a local-only mode; `local3mfPreview.ts` and `LocalWasm3DViewer.tsx` are removed | Reuse `Scene3D`/the existing viewer; bridge the local mesh or GLB into it; keep only a thin browser loader if required | P0 | Done |
-| A2 isolated cleanup | Local recipe-stack cleanup implemented in the pipeline worker | Call `core/isolated_pixel_cleanup.py` through Pyodide; keep only the worker adapter | P0 | Open |
-| A3 auto dynamic range | Local JS Cineon curve plus a Pyodide L table | Call `core/pipeline/processing_ops/dynamic_range_compressor.py` through Pyodide | P0 | Open |
+| A2 isolated cleanup | The pipeline worker calls `core/isolated_pixel_cleanup.py` through Pyodide; the old JS detector is deleted | Reuse the shared Python cleanup through a label-grid bridge | P0 | Done |
+| A3 auto dynamic range | The pipeline worker calls `core/pipeline/processing_ops/dynamic_range_compressor.py` through Pyodide; the local JS Cineon curve is deleted and LUT targets use true L* | Reuse the shared Python compressor and true-L* targets | P0 | Done |
 | A4 LUT parse/apply | New `localLutParser.ts` and `localLutApply.ts` reimplement LUT parsing, recipe reconstruction and nearest matching | Reuse `utils/lut_manager.py` and the existing LUT/stack assets in Pyodide; keep IndexedDB/file UI as browser glue | P1 | Open |
 | A5 `.lum` parser | `lumProject.ts` already reads archives through `frontend/src/project/archive.ts::parseProject`; what remains duplicated is the converter payload to settings mapping in `localProjectImport.ts` | Extract a backend-free `readConverterPayload` from `converterAdapter.payloadOf`; keep local-only subset checks and nested `materials.zip` extraction; do not use the less strict kernel `lum-project.js` | P1 | Open |
 | A6 batch UI/results | New local batch panel duplicates result presentation | Reuse existing batch stores/components for rows/results; keep only the browser queue/ZIP transport | P1 | Open |
@@ -133,7 +133,7 @@ resume P1-9. The file-level audit with dependencies and deletion lists is in
 | LUT / predictive LUT / native material source | Backend | Needs port | Python | None |
 | Quantize colors | Local K-Means palette takes 8–255 quantized colors (48 default); the 8192-color unlock stays visible but only the 255 cap applies locally | Local now | Pyodide/JS | None |
 | Hue protection, precise matching, auto color detection | UI is local but the settings are ignored or need the conversion backend | Local possible, not wired | Pyodide/JS + backend | None for local math; auto detection needs the backend |
-| Auto dynamic range | Local pipeline compresses the source L* range into the catalog's reachable L* range before quantization, using the same Cineon curve as the backend; preview and mesh share the compressed source | Local now | JS curve + Pyodide Lab table | None |
+| Auto dynamic range | Local pipeline compresses the source L* range into the catalog's reachable L* range before quantization, using the shared Cineon compressor in Pyodide; catalog and LUT targets both use true L* | Local now | Pyodide | None |
 
 ## 3. Layer structure, geometry and special processes
 

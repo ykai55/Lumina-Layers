@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND = path.resolve(HERE, "..");
+const REPO = path.resolve(FRONTEND, "..");
 const DEST = path.join(FRONTEND, "public", "wasm-local");
 const SOURCE = path.resolve(
   process.env.LUMINA_WASM_LOCAL_SOURCE ||
@@ -54,6 +55,17 @@ const DIRECTORIES = [
 const OVERRIDES = [
   ["src/wasmLocal/runtime-overrides/mesh-worker.js", "mesh-worker.js"],
   ["src/wasmLocal/runtime-overrides/pipeline-worker.js", "pipeline-worker.js"],
+];
+
+// Shared Python modules imported by the worker come from the app checkout,
+// never from the generated public tree.
+const PYTHON_FILES = [
+  [path.join(REPO, "api/structured_logging.py"), "python/api/structured_logging.py"],
+  [path.join(REPO, "core/isolated_pixel_cleanup.py"), "python/core/isolated_pixel_cleanup.py"],
+  [path.join(REPO, "core/pipeline/__init__.py"), "python/core/pipeline/__init__.py"],
+  [path.join(REPO, "core/pipeline/processing_ops/__init__.py"), "python/core/pipeline/processing_ops/__init__.py"],
+  [path.join(REPO, "core/pipeline/processing_ops/dynamic_range_compressor.py"), "python/core/pipeline/processing_ops/dynamic_range_compressor.py"],
+  [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_algorithms.py"), "python/local_algorithms.py"],
 ];
 
 async function fileSize(file) {
@@ -96,6 +108,15 @@ async function main() {
     const to = path.join(DEST, target);
     const size = await fileSize(from);
     if (!size) throw new Error(`missing runtime override: ${from}`);
+    await cp(from, to);
+    bytes += size;
+    count += 1;
+  }
+  for (const [from, target] of PYTHON_FILES) {
+    const to = path.join(DEST, target);
+    const size = await fileSize(from);
+    if (!size) throw new Error(`missing python bridge file: ${from}`);
+    await mkdir(path.dirname(to), { recursive: true });
     await cp(from, to);
     bytes += size;
     count += 1;
@@ -144,7 +165,7 @@ async function main() {
   );
   const mib = (tree.bytes / 1048576).toFixed(1);
   console.log(`wasm-local: ${tree.files} files, ${mib} MiB -> ${DEST}`);
-  console.log(`seed files copied: ${count} (${(bytes / 1048576).toFixed(1)} MiB)`);
+  console.log(`tracked files copied: ${count} (${(bytes / 1048576).toFixed(1)} MiB)`);
 }
 
 main().catch((error) => {

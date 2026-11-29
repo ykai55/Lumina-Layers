@@ -175,6 +175,7 @@ class LuminaImageProcessor:
     def _apply_lut_data(self, lut_data):
         self.lut_rgb = lut_data["lut_rgb"]
         self.lut_lab = lut_data["lut_lab"]
+        self.lut_true_lab = lut_data.get("lut_true_lab")
         self.ref_stacks = lut_data["ref_stacks"]
         self.kdtree = lut_data["kdtree"]
         self.layer_count = lut_data["layer_count"]
@@ -350,7 +351,7 @@ class LuminaImageProcessor:
         """
         if not self.auto_dynamic_range:
             return rgb_arr
-        target = compute_target_l_range(getattr(self, "lut_lab", None))
+        target = compute_target_l_range(getattr(self, "lut_true_lab", None))
         if target is None:
             log.debug(
                 "Auto dynamic range skipped: no target L* range available",
