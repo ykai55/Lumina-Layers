@@ -71,6 +71,8 @@ function converterPayload(
   quantizeColors = 48,
   backingInfillDensityPercent = 100,
   autoDynamicRange = false,
+  separateBacking = false,
+  backingOutput = "same_project",
 ): JsonObject {
   return {
     files: {
@@ -116,8 +118,8 @@ function converterPayload(
         spacer_thick: 1.2,
         backing_infill_density_percent: backingInfillDensityPercent,
         structure_mode: StructureMode.SINGLE_SIDED,
-        separate_backing: false,
-        backing_output: "same_project",
+        separate_backing: separateBacking,
+        backing_output: backingOutput,
         add_loop: false,
       },
       relief: { enable_relief: false },
@@ -154,6 +156,8 @@ async function embeddedProjectBytes(
   quantizeColors = 48,
   backingInfillDensityPercent = 100,
   autoDynamicRange = false,
+  separateBacking = false,
+  backingOutput = "same_project",
 ): Promise<Uint8Array> {
   const image = await createProjectAsset(
     "converter.image",
@@ -178,7 +182,15 @@ async function embeddedProjectBytes(
     documentId: "converter.main",
     kind: "converter",
     schemaVersion: 2,
-    payload: converterPayload(directories, layers, quantizeColors, backingInfillDensityPercent, autoDynamicRange),
+    payload: converterPayload(
+      directories,
+      layers,
+      quantizeColors,
+      backingInfillDensityPercent,
+      autoDynamicRange,
+      separateBacking,
+      backingOutput,
+    ),
     inputRevisionIds: [],
     resourceRefs: ["converter.image", "converter.original", "converter.materials"],
     requiredCapabilities: ["converter.recipe-v5"],
@@ -523,6 +535,45 @@ describe("buildLocalLumProject", () => {
       useSettingsStore.getState(),
     );
     expect(input.autoDynamicRange).toBe(true);
+  });
+
+  it("preserves separate backing and backing output through import, export and import", async () => {
+    const fixture = await readLumProject(
+      await embeddedProjectBytes(DIRECTORIES.slice(0, 4), 5, 48, 100, false, true, "separate_project"),
+    );
+    const inspected = inspectLocalLumProject(fixture);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan?.separateBacking).toBe(true);
+    expect(inspected.plan?.backingOutput).toBe("separate_project");
+    importLocalLumProject(fixture, inspected.plan!);
+    expect(useConverterStore.getState().separate_backing).toBe(true);
+    expect(useConverterStore.getState().backingOutput).toBe("separate_project");
+
+    const result = await buildLocalLumProject(
+      useConverterStore.getState(),
+      useSettingsStore.getState(),
+    );
+    const exported = await readLumProject(result.bytes);
+    expect(exported.settings.separateBacking).toBe(true);
+    expect(exported.settings.backingOutput).toBe("separate_project");
+
+    const reimported = inspectLocalLumProject(
+      exported,
+      TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
+    );
+    expect(reimported.issues).toEqual([]);
+    expect(reimported.plan?.separateBacking).toBe(true);
+    expect(reimported.plan?.backingOutput).toBe("separate_project");
+    importLocalLumProject(exported, reimported.plan!);
+    expect(useConverterStore.getState().separate_backing).toBe(true);
+    expect(useConverterStore.getState().backingOutput).toBe("separate_project");
+
+    const { input } = await buildLocalWasmInput(
+      useConverterStore.getState(),
+      useSettingsStore.getState(),
+    );
+    expect(input.separateBacking).toBe(true);
+    expect(input.backingOutput).toBe("separate_project");
   });
 
   it.each([

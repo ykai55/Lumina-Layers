@@ -18,6 +18,8 @@ import {
   localSupportsMaterialCount,
   localSupportsQuantizeColors,
   normalizeLocalBackingInfillDensityPercent,
+  normalizeLocalBackingOutput,
+  type LocalBackingOutput,
 } from "./localCapabilities";
 import { resolveLocalBambuDevice } from "./bambuDevices";
 import { buildSelectedMaterialArchive } from "./localMaterials";
@@ -51,6 +53,9 @@ export interface LocalWasmPlan {
   /** Compress the source L* range into the selected catalog's reachable range. */
   autoDynamicRange: boolean;
   backingInfillDensityPercent: number;
+  /** Print the backing as its own object instead of merging it with the first layer. */
+  separateBacking: boolean;
+  backingOutput: LocalBackingOutput;
   materialCount: number;
   colorMode: ColorMode | null;
   maxColorLayers: number;
@@ -127,6 +132,13 @@ export function inspectLocalWasm(
   const backingInfillDensityPercent = normalizeLocalBackingInfillDensityPercent(
     state.backing_infill_density_percent,
   );
+  // The backing is a print role, not a second material: a material can appear
+  // in both the colour stack and the backing. Both output modes keep the role
+  // split; `separate_project` also gives each role its own plate project.
+  const separateBacking = state.separate_backing === true;
+  const backingOutput = separateBacking
+    ? normalizeLocalBackingOutput(state.backingOutput)
+    : "same_project";
   const materialNames = materialDirectories.map(lastSegment);
   const backingName = state.materialBackingMaterialDirName
     ? lastSegment(state.materialBackingMaterialDirName)
@@ -179,9 +191,6 @@ export function inspectLocalWasm(
   }
   if (state.structure_mode !== StructureMode.SINGLE_SIDED) {
     issues.push({ key: "local_wasm_issue_structure" });
-  }
-  if (state.separate_backing || state.backingOutput === "separate_project") {
-    issues.push({ key: "local_wasm_issue_separate_backing" });
   }
   if (state.modelSurfaceEnabled) issues.push({ key: "local_wasm_issue_model_surface" });
   if (state.enable_relief || state.model_enable) issues.push({ key: "local_wasm_issue_relief" });
@@ -245,6 +254,8 @@ export function inspectLocalWasm(
     enableCleanup,
     autoDynamicRange,
     backingInfillDensityPercent,
+    separateBacking,
+    backingOutput,
     materialCount,
     colorMode: localColorModeForMaterialCount(materialCount),
     maxColorLayers,
@@ -333,6 +344,9 @@ export async function buildLocalWasmInput(
       enableCleanup: plan.enableCleanup,
       autoDynamicRange: plan.autoDynamicRange,
       backingInfillDensityPercent: plan.backingInfillDensityPercent,
+      separateBacking: plan.separateBacking,
+      backingOutput: plan.backingOutput,
+      nozzleSizeMm: Number(plan.nozzleSize) || 0.4,
       machineUid: plan.machineUid,
       nozzleUid: plan.nozzleUid,
       buildPlateUid: plan.buildPlateUid,

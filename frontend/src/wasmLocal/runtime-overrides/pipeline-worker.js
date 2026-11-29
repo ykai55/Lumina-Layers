@@ -1524,7 +1524,13 @@ async function computeFatCat(message) {
   const result = JSON.parse(raw);
   result.wall_ms = now() - started;
   result.load_ms = run.fatcat_load_ms ?? null;
-  self.postMessage({ type: "fatcat-result", runId: message.runId, result });
+  self.postMessage({
+    type: "fatcat-result",
+    runId: message.runId,
+    requestKey: message.requestKey || null,
+    projectRole: message.projectRole || null,
+    result,
+  });
 }
 
 async function computeFullRes(message) {
@@ -2007,6 +2013,8 @@ self.onmessage = (event) => {
         self.postMessage({
           type: "fatcat-error",
           runId: message.runId,
+          requestKey: message.requestKey || null,
+          projectRole: message.projectRole || null,
           error: String(error && error.message ? error.message : error),
           stack: error && error.stack ? String(error.stack) : null,
         });

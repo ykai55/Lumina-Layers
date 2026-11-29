@@ -20,7 +20,11 @@ import {
 import type { ConverterState } from "../stores/converter/types";
 import type { SettingsState } from "../stores/settingsStore";
 import { resolveSourceFile } from "../utils/sourceFileOrigins";
-import { localColorModeForMaterialCount, normalizeLocalBackingInfillDensityPercent } from "./localCapabilities";
+import {
+  localColorModeForMaterialCount,
+  normalizeLocalBackingInfillDensityPercent,
+  type LocalBackingOutput,
+} from "./localCapabilities";
 import { buildSelectedMaterialArchive } from "./localMaterials";
 import { inspectLocalWasm } from "./prepareLocalExport";
 
@@ -40,6 +44,8 @@ export interface LocalProjectExportPlan {
   quantizeColors: number;
   targetWidthMm: number;
   targetHeightMm: number;
+  separateBacking: boolean;
+  backingOutput: LocalBackingOutput;
   usesEmbeddedMaterials: boolean;
 }
 
@@ -118,6 +124,8 @@ export function inspectLocalProjectExport(
       quantizeColors: wasm.quantizeColors,
       targetWidthMm: wasm.targetWidthMm,
       targetHeightMm: wasm.targetHeightMm,
+      separateBacking: wasm.separateBacking,
+      backingOutput: wasm.backingOutput,
       usesEmbeddedMaterials: wasm.usesEmbeddedMaterials,
     },
     issues,
@@ -231,8 +239,8 @@ export async function buildLocalLumProject(
       state.backing_infill_density_percent,
     ),
     structure_mode: StructureMode.SINGLE_SIDED,
-    separate_backing: false,
-    backingOutput: "same_project",
+    separate_backing: plan.separateBacking,
+    backingOutput: plan.backingOutput,
     modelSurfaceEnabled: false,
     model_enable: false,
     model_only: false,

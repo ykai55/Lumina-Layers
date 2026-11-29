@@ -283,12 +283,37 @@ function materialColor(
   };
 }
 
+function isZipArchive(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+}
+
+/**
+ * A separate-backing result is a ZIP of plate projects. The colour/model
+ * project is the printable preview; the backing plate can remain a listed file
+ * without a 3D view.
+ */
+function extractModelProject3mf(bytes: Uint8Array): Uint8Array | null {
+  const entries = unzipSync(bytes, {
+    filter: (file) => /(^|\/)plate_1_model\.3mf$/i.test(file.name) ||
+      /\.3mf$/i.test(file.name),
+  });
+  const preferred = Object.entries(entries).find(([path]) =>
+    /plate_1_model\.3mf$/i.test(path));
+  if (preferred) return preferred[1];
+  const first = Object.entries(entries).find(([path]) => /\.3mf$/i.test(path));
+  return first ? first[1] : null;
+}
+
 /**
  * Parse a generated local 3MF into per-part typed arrays for Three.js. The
  * archive is filtered before extraction so plate thumbnails and other large
  * package entries are never inflated.
  */
 export function parseLocalPreview3mf(bytes: Uint8Array): LocalPreviewScene {
+  if (isZipArchive(bytes)) {
+    const modelBytes = extractModelProject3mf(bytes);
+    if (modelBytes) return parseLocalPreview3mf(modelBytes);
+  }
   const files = unzipSync(bytes, {
     filter: (file) => {
       const name = file.name.toLowerCase();

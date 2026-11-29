@@ -30,6 +30,8 @@ export function localWasmPlanKey(state: ConverterState, plan: LocalWasmPlan): st
     plan.enableCleanup,
     plan.autoDynamicRange,
     plan.backingInfillDensityPercent,
+    plan.separateBacking,
+    plan.backingOutput,
     plan.backingIndex,
     plan.materialDirectories,
     plan.printerModel,

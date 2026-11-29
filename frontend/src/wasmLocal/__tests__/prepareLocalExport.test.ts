@@ -159,6 +159,53 @@ describe("inspectLocalWasm", () => {
     expect(input.backingInfillDensityPercent).toBe(35);
   });
 
+  it.each(["same_project", "separate_project"] as const)(
+    "accepts separate backing with %s output and carries it into the worker input",
+    async (backingOutput) => {
+      const converter = state({ separate_backing: true, backingOutput: backingOutput });
+      converter.projectMaterialArchiveFile = new File(
+        [new Uint8Array([1, 2, 3])],
+        "materials.zip",
+        { type: "application/zip" },
+      );
+      converter.projectSourceKey = converterSourceKey(converter);
+      const { plan, input } = await buildLocalWasmInput(converter, settings());
+      expect(plan.available).toBe(true);
+      expect(plan.issues).toEqual([]);
+      expect(plan.separateBacking).toBe(true);
+      expect(plan.backingOutput).toBe(backingOutput);
+      expect(input.separateBacking).toBe(true);
+      expect(input.backingOutput).toBe(backingOutput);
+      expect(input.nozzleSizeMm).toBeCloseTo(0.4);
+    },
+  );
+
+  it("normalizes an unsupported backing output mode to same_project", async () => {
+    const converter = state({
+      separate_backing: true,
+      backingOutput: "two_files" as unknown as "separate_project",
+    });
+    converter.projectMaterialArchiveFile = new File(
+      [new Uint8Array([1, 2, 3])],
+      "materials.zip",
+      { type: "application/zip" },
+    );
+    converter.projectSourceKey = converterSourceKey(converter);
+    const { plan, input } = await buildLocalWasmInput(converter, settings());
+    expect(plan.backingOutput).toBe("same_project");
+    expect(input.backingOutput).toBe("same_project");
+  });
+
+  it("keeps the backing role split disabled when separate backing is off", () => {
+    const plan = inspectLocalWasm(
+      state({ separate_backing: false, backingOutput: "separate_project" }),
+      settings(),
+    );
+    expect(plan.available).toBe(true);
+    expect(plan.separateBacking).toBe(false);
+    expect(plan.backingOutput).toBe("same_project");
+  });
+
   it("normalizes a persisted out-of-range backing density", () => {
     expect(
       inspectLocalWasm(state({ backing_infill_density_percent: 0 }), settings())
@@ -184,6 +231,16 @@ describe("inspectLocalWasm", () => {
       localWasmPlanKey(state({ backing_infill_density_percent: 100 }), full),
     ).not.toBe(
       localWasmPlanKey(state({ backing_infill_density_percent: 20 }), sparse),
+    );
+  });
+
+  it("changes the plan key when the backing output mode changes", () => {
+    const combinedState = state({ separate_backing: true, backingOutput: "same_project" });
+    const separateState = state({ separate_backing: true, backingOutput: "separate_project" });
+    expect(
+      localWasmPlanKey(combinedState, inspectLocalWasm(combinedState, settings())),
+    ).not.toBe(
+      localWasmPlanKey(separateState, inspectLocalWasm(separateState, settings())),
     );
   });
 
@@ -414,6 +471,19 @@ describe("localConverterStatePatch", () => {
         state({ selectedMaterialDirNames: eightMaterials(), materialLayerCount: 6 }),
       ).materialLayerCount,
     ).toBeUndefined();
+  });
+
+  it("keeps separate backing and its output mode instead of resetting them", () => {
+    expect(
+      localConverterStatePatch(
+        state({ separate_backing: true, backingOutput: "separate_project" }),
+      ),
+    ).not.toHaveProperty("separate_backing");
+    expect(
+      localConverterStatePatch(
+        state({ separate_backing: true, backingOutput: "separate_project" }),
+      ),
+    ).not.toHaveProperty("backingOutput");
   });
 
   it("keeps an in-range quantize count and clamps a persisted one", () => {

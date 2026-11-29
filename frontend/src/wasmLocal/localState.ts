@@ -59,9 +59,8 @@ export function localConverterStatePatch(
   if (state.structure_mode !== StructureMode.SINGLE_SIDED) {
     patch.structure_mode = StructureMode.SINGLE_SIDED;
   }
-  if (state.separate_backing) patch.separate_backing = false;
-  if (state.backingOutput !== "same_project") patch.backingOutput = "same_project";
-
+  // Separate backing is a local print-role split now; keep the user's setting
+  // and both output modes instead of resetting them on mount.
   if (state.modelSurfaceEnabled) patch.modelSurfaceEnabled = false;
   if (state.model_enable) patch.model_enable = false;
   if (state.enable_relief) patch.enable_relief = false;

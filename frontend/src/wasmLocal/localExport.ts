@@ -8,7 +8,11 @@
  * to the conversion backend.
  */
 
-import { normalizeLocalBackingInfillDensityPercent } from "./localCapabilities";
+import {
+  localCoarseBackingLayerHeightMm,
+  normalizeLocalBackingInfillDensityPercent,
+  type LocalBackingOutput,
+} from "./localCapabilities";
 
 const PIPELINE_WORKER_URL = "/wasm-local/pipeline-worker.js";
 const MESH_WORKER_URL = "/wasm-local/mesh-worker.js";
@@ -40,6 +44,9 @@ export interface LocalWasmInput {
   /** Compress the source L* range into the selected catalog's reachable range. */
   autoDynamicRange: boolean;
   backingInfillDensityPercent: number;
+  separateBacking: boolean;
+  backingOutput: LocalBackingOutput;
+  nozzleSizeMm: number;
   machineUid: string;
   nozzleUid: string;
   buildPlateUid: string;
@@ -78,10 +85,30 @@ export interface LocalWasmCleanupStats {
   durationMs: number;
 }
 
+export type LocalProjectRole = "combined" | "model" | "backing";
+
+export interface LocalWasmProjectSummary {
+  role: LocalProjectRole;
+  filename: string;
+  bytes: number;
+  production: boolean;
+  writer: string;
+  writerError: string | null;
+  vertices: number;
+  triangles: number;
+  volume: number;
+  allWatertight: boolean;
+}
+
 export interface LocalWasmResult {
   bytes: Uint8Array;
   sha256: string;
   filename: string;
+  /** `zip` when separate backing produced two independent plate projects. */
+  package: "3mf" | "zip";
+  mimeType: string;
+  /** One 3MF for a same-project run, or model + backing for a ZIP. */
+  projects: LocalWasmProjectSummary[];
   /** Full-resolution top-layer material map, or null when it cannot be built. */
   preview: LocalWasmPreview | null;
   /** One compact map per colour layer, bottom to top. */
@@ -196,6 +223,8 @@ interface MeshStats {
   allWatertight: boolean;
   bbox: { min: [number, number, number]; max: [number, number, number] } | null;
   archiveBytes: number;
+  package?: "3mf" | "zip";
+  projects?: LocalWasmProjectSummary[];
 }
 
 interface MeshStage {
@@ -403,6 +432,17 @@ function succeed(run: GenerateRun, message: MeshResultMessage, sha256: string): 
     fail(run, new Error(fallbackError));
     return;
   }
+  // A core package has no filament slots, so a standalone backing project
+  // would not be a usable second plate. Fail closed instead of shipping it.
+  if (run.input.backingOutput === "separate_project" && !message.stats.production) {
+    fail(
+      run,
+      new Error(
+        "Separate backing projects require Production metadata for both plate projects.",
+      ),
+    );
+    return;
+  }
   run.settled = true;
   clearTimeout(run.timeout);
   active = null;
@@ -432,10 +472,29 @@ function succeed(run: GenerateRun, message: MeshResultMessage, sha256: string): 
         depthMm: fatcat.tower.tower.depth_mm,
       }
     : null;
+  const packageKind = stats.package === "zip" ? "zip" : "3mf";
+  const projects = stats.projects ?? [];
+  if (packageKind === "zip") {
+    for (const project of projects) {
+      if (!project.production) {
+        run.warnings.push(
+          `${project.filename} has no Production metadata; the independent plate projects should be sliced with a Production build.`,
+        );
+      }
+    }
+  }
   run.resolve({
     bytes: message.archive,
     sha256,
-    filename: `${stats.title || run.title}${stats.production ? "-production" : "-core"}.3mf`,
+    filename:
+      packageKind === "zip"
+        ? `${stats.title || run.title}-separate-backing${
+            stats.production ? "-production" : ""
+          }.zip`
+        : `${stats.title || run.title}${stats.production ? "-production" : "-core"}.3mf`,
+    package: packageKind,
+    mimeType: packageKind === "zip" ? "application/zip" : "model/3mf",
+    projects,
     preview: run.preview,
     layerPreviews: run.layerPreviews,
     warnings: run.warnings,
@@ -681,8 +740,12 @@ export function localPipelineSettings(input: LocalWasmInput): {
 export function buildLocalGenerationConfig(
   input: LocalWasmInput,
   quantizeColors = input.quantizeColors,
+  projectRole: LocalProjectRole = "combined",
 ): {
   schema: "lumina-local-generation-v1";
+  project_role: LocalProjectRole;
+  separate_backing: boolean;
+  backing_output: LocalBackingOutput;
   quantize_colors: number;
   enable_cleanup: boolean;
   auto_dynamic_range: boolean;
@@ -694,6 +757,9 @@ export function buildLocalGenerationConfig(
 } {
   return {
     schema: "lumina-local-generation-v1",
+    project_role: projectRole,
+    separate_backing: input.separateBacking,
+    backing_output: input.backingOutput,
     quantize_colors: quantizeColors,
     enable_cleanup: input.enableCleanup,
     auto_dynamic_range: input.autoDynamicRange,
@@ -725,14 +791,14 @@ type LayerRangeOptions = Omit<LayerRange, "min_z" | "max_z">;
  */
 function buildLocalLayerRanges(
   layerRanges: ProductionFacts["layer_ranges"],
-  input: LocalWasmInput,
+  colorHeightMm: number,
+  backingHeightMm: number,
   backingInfillDensityPercent: number,
 ): ProductionFacts["layer_ranges"] {
   if (backingInfillDensityPercent >= 100) return layerRanges;
 
-  const colorHeightMm = input.colorLayers * input.layerHeightMm;
-  const backingHeightMm = input.backingLayers * input.layerHeightMm;
   const protectedDepthMm = Math.min(backingHeightMm, VIEWING_SURFACE_SOLID_DEPTH_MM);
+  if (protectedDepthMm <= 0) return layerRanges;
   const overrides: Array<{
     min_z: number;
     max_z: number;
@@ -794,7 +860,63 @@ function buildLocalLayerRanges(
   };
 }
 
-export function buildProductionRequest(facts: ProductionFacts, input: LocalWasmInput): {
+function buildProjectLayerRanges(
+  facts: ProductionFacts,
+  input: LocalWasmInput,
+  projectRole: LocalProjectRole,
+  backingInfillDensityPercent: number,
+): ProductionFacts["layer_ranges"] {
+  const modelIndex = facts.layer_ranges.model_index;
+  if (projectRole === "combined") {
+    return buildLocalLayerRanges(
+      facts.layer_ranges,
+      input.colorLayers * input.layerHeightMm,
+      input.backingLayers * input.layerHeightMm,
+      backingInfillDensityPercent,
+    );
+  }
+  if (projectRole === "model") {
+    // A standalone model project has no backing range. Pin the 0.08 mm colour
+    // band explicitly, but never force the default extruder: every colour
+    // layer must keep its own material.
+    return {
+      model_index: modelIndex,
+      ranges: [{
+        min_z: 0,
+        max_z: input.colorLayers * input.layerHeightMm,
+        layer_height_mm: input.layerHeightMm,
+      }],
+    };
+  }
+  const backingHeightMm = input.backingLayers * input.layerHeightMm;
+  const coarseLayerHeightMm = localCoarseBackingLayerHeightMm(
+    backingHeightMm,
+    input.layerHeightMm,
+    input.nozzleSizeMm,
+  );
+  const ranges: ProductionFacts["layer_ranges"]["ranges"] = coarseLayerHeightMm
+    ? [{
+        min_z: 0,
+        max_z: backingHeightMm,
+        use_default_extruder: true,
+        layer_height_mm: coarseLayerHeightMm,
+      }]
+    : [];
+  // A standalone backing starts at the build plate, so the protected solid
+  // range covers its whole height while the global density keeps the request.
+  return buildLocalLayerRanges(
+    { model_index: modelIndex, ranges },
+    0,
+    backingHeightMm,
+    backingInfillDensityPercent,
+  );
+}
+
+export function buildProductionRequest(
+  facts: ProductionFacts,
+  input: LocalWasmInput,
+  projectRole: LocalProjectRole = "combined",
+): {
   project: Record<string, unknown>;
   model: Record<string, unknown>;
   layer_ranges: ProductionFacts["layer_ranges"];
@@ -806,6 +928,12 @@ export function buildProductionRequest(facts: ProductionFacts, input: LocalWasmI
   const backingInfillDensityPercent = normalizeLocalBackingInfillDensityPercent(
     input.backingInfillDensityPercent,
   );
+  // The model project has no backing, so its thin colour stack is solid. The
+  // combined and backing projects record the requested backing density; the
+  // 1.2 mm backing then adds a protected 100-percent range over its full
+  // height, matching the existing local backing-infill behaviour.
+  const projectDensityPercent =
+    projectRole === "model" ? 100 : backingInfillDensityPercent;
   // The color band is five 0.08 mm layers. A palette can use a material only
   // in the bottom-most color layer; the profile's 0.2 mm first layer would
   // merge that layer into the one above it and BambuStudio drops the material
@@ -814,16 +942,17 @@ export function buildProductionRequest(facts: ProductionFacts, input: LocalWasmI
   const processSettings = {
     initial_layer_height: String(input.layerHeightMm),
     initial_layer_print_height: String(input.layerHeightMm),
-    sparse_infill_density: `${backingInfillDensityPercent}%`,
+    sparse_infill_density: `${projectDensityPercent}%`,
     // BambuStudio rejects the template's default grid pattern at 100 percent;
     // the backend's solid-backing export uses zig-zag for the same reason.
-    ...(backingInfillDensityPercent >= 100
+    ...(projectDensityPercent >= 100
       ? { sparse_infill_pattern: "zig-zag" }
       : {}),
   };
-  const layerRanges = buildLocalLayerRanges(
-    facts.layer_ranges,
+  const layerRanges = buildProjectLayerRanges(
+    facts,
     input,
+    projectRole,
     backingInfillDensityPercent,
   );
   const project = {
@@ -1001,6 +1130,8 @@ function onPipelineMessage(event: MessageEvent): void {
           colorLayers: run.input.colorLayers,
           backingLayers: run.input.backingLayers,
           backingMaterial,
+          separateBacking: run.input.separateBacking,
+          backingOutput: run.input.backingOutput,
           pixelScaleMm: run.input.pixelScaleMm,
           layerHeightMm: run.input.layerHeightMm,
           writerMode: "auto",
@@ -1016,7 +1147,9 @@ function onPipelineMessage(event: MessageEvent): void {
   if (type === "fatcat-result") {
     if (run.mode !== "generate") return;
     const result = message.result as FatCatResult;
-    run.fatcat = result;
+    const requestKey = String(message.requestKey || run.runId);
+    const projectRole = (message.projectRole || "combined") as LocalProjectRole;
+    if (projectRole === "combined") run.fatcat = result;
     const parts = result.model_metadata?.parts || result.parts || [];
     const rootModel = result.model_metadata?.root_model || result.root_model || {};
     const encoder = new TextEncoder();
@@ -1032,6 +1165,7 @@ function onPipelineMessage(event: MessageEvent): void {
     const generationConfig = buildLocalGenerationConfig(
       run.input,
       run.pipeline?.settings.quantizeColors ?? run.input.quantizeColors,
+      projectRole,
     );
     customParts.push({
       path: "Metadata/lumina_local_generation.json",
@@ -1044,6 +1178,8 @@ function onPipelineMessage(event: MessageEvent): void {
       {
         type: "production-parts",
         runId: run.runId,
+        requestKey,
+        projectRole,
         customParts,
         rootModel,
         fatcat: {
@@ -1057,6 +1193,7 @@ function onPipelineMessage(event: MessageEvent): void {
   }
   if (type === "fatcat-error") {
     if (run.mode !== "generate") return;
+    const requestKey = String(message.requestKey || run.runId);
     run.fatcatError = String(message.error || "FatCat metadata failed");
     run.warnings.push(`Production metadata failed: ${run.fatcatError}`);
     sendProgress(
@@ -1066,7 +1203,12 @@ function onPipelineMessage(event: MessageEvent): void {
         : "metadata: FatCat failed; writing core 3MF fallback…",
       "metadata",
     );
-    meshWorker?.postMessage({ type: "production-skip", runId: run.runId, error: run.fatcatError });
+    meshWorker?.postMessage({
+      type: "production-skip",
+      runId: run.runId,
+      requestKey,
+      error: run.fatcatError,
+    });
   }
 }
 
@@ -1087,10 +1229,18 @@ function onMeshMessage(event: MessageEvent): void {
   }
   if (type === "production-request") {
     const facts = message.facts as ProductionFacts;
-    sendProgress(run, "metadata: composing BambuStudio Production data…", "metadata");
+    const requestKey = String(message.requestKey || run.runId);
+    const projectRole = (message.projectRole || "combined") as LocalProjectRole;
+    sendProgress(
+      run,
+      projectRole === "combined"
+        ? "metadata: composing BambuStudio Production data…"
+        : `metadata: composing ${projectRole} plate Production data…`,
+      "metadata",
+    );
     let request: ReturnType<typeof buildProductionRequest>;
     try {
-      request = buildProductionRequest(facts, run.input);
+      request = buildProductionRequest(facts, run.input, projectRole);
     } catch (error) {
       fail(run, error);
       return;
@@ -1098,6 +1248,8 @@ function onMeshMessage(event: MessageEvent): void {
     pipelineWorker?.postMessage({
       type: "fatcat",
       runId: run.runId,
+      requestKey,
+      projectRole,
       request,
       facts,
     });

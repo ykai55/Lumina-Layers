@@ -36,6 +36,61 @@ export const LOCAL_BACKING_INFILL_MIN_PERCENT = 5;
 export const LOCAL_BACKING_INFILL_MAX_PERCENT = 100;
 export const LOCAL_BACKING_INFILL_DEFAULT_PERCENT = 100;
 
+/** Backing output modes implemented by the browser-local export. */
+export type LocalBackingOutput = "same_project" | "separate_project";
+
+export function normalizeLocalBackingOutput(value: unknown): LocalBackingOutput {
+  return value === "separate_project" ? "separate_project" : "same_project";
+}
+
+/**
+ * Pick a coarse backing layer height that ends exactly at the backing/colour
+ * boundary, mirroring the backend's `_resolve_compatible_base_layer_height_mm`.
+ * A standalone backing project starts at the build plate, so its first 0.08 mm
+ * layer is fixed and the remaining height must divide into equal layers.
+ */
+const LAYER_HEIGHT_GRID_MM = 0.02;
+const MAX_LAYER_HEIGHT_NOZZLE_RATIO = 0.7;
+
+export function localCoarseBackingLayerHeightMm(
+  backingHeightMm: number,
+  firstLayerHeightMm: number,
+  nozzleMm: number,
+): number | null {
+  const base = Number(backingHeightMm);
+  const first = Number(firstLayerHeightMm);
+  const nozzle = Number(nozzleMm);
+  if (![base, first, nozzle].every(Number.isFinite) || base <= 0 || nozzle <= 0) {
+    return null;
+  }
+  if (first < 0 || first >= base) return null;
+  const baseTicks = Math.round(base / LAYER_HEIGHT_GRID_MM);
+  const firstTicks = Math.round(first / LAYER_HEIGHT_GRID_MM);
+  if (Math.abs(base - baseTicks * LAYER_HEIGHT_GRID_MM) > 1e-9) return null;
+  if (Math.abs(first - firstTicks * LAYER_HEIGHT_GRID_MM) > 1e-9) return null;
+  const adjustableTicks = baseTicks - firstTicks;
+  const minimumLayers = firstTicks > 0 ? 1 : 2;
+  const upperBound = nozzle * MAX_LAYER_HEIGHT_NOZZLE_RATIO;
+  if (upperBound <= first) return null;
+  const nominalTicks = (nozzle * 0.5) / LAYER_HEIGHT_GRID_MM;
+  let selected: number | null = null;
+  for (let candidateTicks = 1; candidateTicks <= adjustableTicks; candidateTicks += 1) {
+    if (adjustableTicks % candidateTicks !== 0) continue;
+    if (adjustableTicks / candidateTicks < minimumLayers) continue;
+    const candidate = candidateTicks * LAYER_HEIGHT_GRID_MM;
+    if (candidate <= first + 1e-9 || candidate > upperBound + 1e-9) continue;
+    if (
+      selected === null ||
+      Math.abs(candidateTicks - nominalTicks) < Math.abs(selected - nominalTicks) ||
+      (Math.abs(candidateTicks - nominalTicks) === Math.abs(selected - nominalTicks) &&
+        candidateTicks < selected)
+    ) {
+      selected = candidateTicks;
+    }
+  }
+  return selected === null ? null : selected * LAYER_HEIGHT_GRID_MM;
+}
+
 export function localSupportsMaterialCount(count: number): boolean {
   return (LOCAL_MATERIAL_COUNTS as readonly number[]).includes(count);
 }

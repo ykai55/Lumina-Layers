@@ -6971,6 +6971,18 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "自动推断",
     en: "Inferred",
   },
+  local_wasm_backing_output: {
+    zh: "背板输出",
+    en: "Backing output",
+  },
+  local_wasm_backing_output_same: {
+    zh: "同一工程（单个 3MF）",
+    en: "Same project (one 3MF)",
+  },
+  local_wasm_backing_output_separate: {
+    zh: "独立模型 + 背板工程（ZIP）",
+    en: "Model + backing projects (ZIP)",
+  },
   local_wasm_device: {
     zh: "目标机型",
     en: "Target device",
@@ -7002,6 +7014,14 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   local_wasm_download: {
     zh: "下载 3MF",
     en: "Download 3MF",
+  },
+  local_wasm_download_zip: {
+    zh: "下载 ZIP",
+    en: "Download ZIP",
+  },
+  local_wasm_result_projects: {
+    zh: "工程文件",
+    en: "Plate projects",
   },
   local_wasm_generate_again: {
     zh: "再生成一次",
@@ -13112,8 +13132,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "The project structure is {detail}; the local path supports single-sided only.",
   },
   local_project_issue_separate_backing: {
-    zh: "项目使用独立背板输出（{detail}），本地不支持。",
-    en: "The project uses separate backing output ({detail}), which the local path does not support.",
+    zh: "项目的背板输出模式无法识别：{detail}。",
+    en: "The project's backing output mode is not recognized: {detail}.",
   },
   local_project_issue_unsupported: {
     zh: "项目包含本地无法复现的功能：{detail}。",

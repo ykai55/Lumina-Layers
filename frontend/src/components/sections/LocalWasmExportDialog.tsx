@@ -95,7 +95,7 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
       result.bytes.byteOffset,
       result.bytes.byteOffset + result.bytes.byteLength,
     ) as ArrayBuffer;
-    const url = URL.createObjectURL(new Blob([copy], { type: "model/3mf" }));
+    const url = URL.createObjectURL(new Blob([copy], { type: result.mimeType }));
     setDownloadUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [open, result]);
@@ -247,6 +247,12 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
             </dd>
             <dt className="text-slate-500 dark:text-slate-400">{t("local_wasm_backing")}</dt>
             <dd className="font-medium">{plan.backingName || t("local_wasm_backing_inferred")}</dd>
+            <dt className="text-slate-500 dark:text-slate-400">{t("local_wasm_backing_output")}</dt>
+            <dd className="font-medium">
+              {plan.separateBacking && plan.backingOutput === "separate_project"
+                ? t("local_wasm_backing_output_separate")
+                : t("local_wasm_backing_output_same")}
+            </dd>
             <dt className="text-slate-500 dark:text-slate-400">{t("local_wasm_device")}</dt>
             <dd className="font-medium">
               {bambuMachineLabel(plan.printerModel)} · {plan.nozzleSize} mm ·{" "}
@@ -335,6 +341,19 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
                 <dl className="grid min-w-0 flex-1 grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[11px]">
                   <dt className="text-emerald-800/70 dark:text-emerald-300/70">{t("local_wasm_result_file")}</dt>
                   <dd className="font-mono break-all">{result.filename}</dd>
+                  {result.package === "zip" && (
+                    <>
+                      <dt className="text-emerald-800/70 dark:text-emerald-300/70">{t("local_wasm_result_projects")}</dt>
+                      <dd className="space-y-0.5">
+                        {result.projects.map((project) => (
+                          <div key={`${project.role}:${project.filename}`} className="font-mono break-all">
+                            {project.filename} · {formatBytes(project.bytes)} ·{" "}
+                            {project.production ? "Production" : "Core"}
+                          </div>
+                        ))}
+                      </dd>
+                    </>
+                  )}
                   <dt className="text-emerald-800/70 dark:text-emerald-300/70">SHA-256</dt>
                   <dd className="font-mono break-all" title={result.sha256}>{result.sha256.slice(0, 24)}…</dd>
                   <dt className="text-emerald-800/70 dark:text-emerald-300/70">{t("local_wasm_result_mesh")}</dt>
@@ -371,7 +390,7 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
               )}
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button
-                  label={t("local_wasm_download")}
+                  label={result.package === "zip" ? t("local_wasm_download_zip") : t("local_wasm_download")}
                   variant="primary"
                   onClick={download}
                   disabled={!downloadUrl}

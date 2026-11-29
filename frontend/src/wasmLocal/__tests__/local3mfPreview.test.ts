@@ -178,6 +178,36 @@ describe("parseLocalPreview3mf", () => {
     expect(scene.parts[1].color).toBe("#F87171");
   });
 
+  it("previews the colour project inside a separate-backing ZIP", () => {
+    const modelProject = zipSync(productionFiles());
+    const backingProject = zipSync({
+      "3D/3dmodel.model": encoder.encode(`<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <resources>
+    <object id="1" type="model" name="Backing">
+      <mesh>
+        <vertices>
+          <vertex x="0" y="0" z="0" />
+          <vertex x="2" y="0" z="0" />
+          <vertex x="0" y="1" z="0" />
+        </vertices>
+        <triangles><triangle v1="0" v2="1" v3="2" /></triangles>
+      </mesh>
+    </object>
+  </resources>
+  <build><item objectid="1" printable="1" /></build>
+</model>`),
+    });
+    const scene = parseLocalPreview3mf(zipSync({
+      "plate_1_model.3mf": modelProject,
+      "plate_2_backing.3mf": backingProject,
+    }));
+
+    expect(scene.parts).toHaveLength(2);
+    expect(scene.parts[0].name).toBe("Red source");
+    expect(scene.triangleCount).toBe(2);
+  });
+
   it("rejects packages without a printable model", () => {
     expect(() => parseLocalPreview3mf(zipSync({
       "readme.txt": encoder.encode("not a 3mf"),

@@ -42,7 +42,7 @@ session does not infer status from the old "current state" wording.
 | P0-1 offline shell/material cache | Done |
 | P0-2 local 2D preview and layer thumbnails | Done: uploaded-image, pre-generation color/layer and generated-result 2D previews, the generated-result layer strip, and the local 3D viewer |
 | P0-3 local device picker | Done |
-| P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors, backing infill and auto dynamic range done; separate backing, precise matching, hue, high-precision preview and 30-layer unlock open |
+| P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors, backing infill, auto dynamic range and separate backing done; precise matching, hue, high-precision preview and 30-layer unlock open |
 | P0-5 local 3D preview | Done |
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
@@ -100,7 +100,7 @@ P1-10 Orca and custom templates, then P2 geometry/vector/calibration/editing.
 |---|---|---|---|---|
 | 5–10 layers, 0.08 mm, 1.2 mm backing | Works in the local page (4-color 5–10, 6-color 5–7, 8-color 5–6) | Local now | Pyodide/JS | None |
 | Dynamic layer count, 30-layer unlock | Backend; worker accepts min/max but the local app hardcodes the range | Local possible, not wired | Pyodide/JS | None |
-| Single-sided / double-sided structure, separate backing | Local is fixed single-sided; backend supports more | Needs port | Python/Pyodide | None |
+| Single-sided / double-sided structure, separate backing | Local is fixed single-sided. Separate backing splits the colour and backing print roles and supports both outputs: one 3MF with a distinct `Backing` object, or a ZIP with `plate_1_model.3mf` + `plate_2_backing.3mf` | Local now | JS mesher + Rust/WASM + FatCat | None |
 | Backing infill density | Local writes `sparse_infill_density` and a 100% protected layer range; 100% default; 4/6/8 verified | Local now | JS/FatCat 3MF | None |
 | Relief / height map | Backend `core/vector_engine` | Needs port | Python + shapely/trimesh/cv2 | None |
 | Outline, cloisonné, coating, keychain loop, fridge magnets | Backend geometry | Needs port | Python + shapely/trimesh/native | None |
@@ -233,9 +233,18 @@ optional enhancements, not prerequisites.
      backend implementation table-for-table; the target range comes from the
      job catalog instead of the backend's persisted solver cache, so it is not
      claimed as pixel-identical backend parity.
-   - Colour matching, hue protection and separate backing should be wired or
-     return an explicit unsupported state; hiding is a later polish decision,
-     not part of this migration.
+   - Separate backing is wired for the fixed single-sided local structure. The
+     local mesher splits geometry by print role before it groups by material,
+     so a material used in both the colour stack and the backing yields one
+     colour object and a distinct `Backing` object. `same_project` keeps one
+     3MF; `separate_project` writes `plate_1_model.3mf` and
+     `plate_2_backing.3mf` into a ZIP. Both projects keep per-material colours,
+     first-layer 0.08 mm, quantize/cleanup provenance and Production metadata;
+     the model project drives the 2D/3D preview. `.lum` import/export preserves
+     `separate_backing` and `backing_output`.
+   - Colour matching and hue protection should be wired or return an explicit
+     unsupported state; hiding is a later polish decision, not part of this
+     migration.
 5. **Local 3D preview**
    - Done for the generated local result: the center panel switches between the
      2D top-layer map and a Three.js view that parses the in-memory 3MF with

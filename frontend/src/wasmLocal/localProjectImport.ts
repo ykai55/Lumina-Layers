@@ -34,6 +34,7 @@ import {
   localSupportsMaterialCount,
   localSupportsQuantizeColors,
   normalizeLocalBackingInfillDensityPercent,
+  type LocalBackingOutput,
 } from "./localCapabilities";
 import { applyLocalBambuDevice } from "./localDeviceSettings";
 import {
@@ -90,6 +91,8 @@ export interface LocalLumProjectPlan {
   cleanupEnabled: boolean;
   autoDynamicRange: boolean;
   backingInfillDensityPercent: number;
+  separateBacking: boolean;
+  backingOutput: LocalBackingOutput;
   materialDirectories: string[];
   backingMaterialDirectoryName: string;
   device: ResolvedLocalBambuDevice;
@@ -462,17 +465,20 @@ export function inspectLocalLumProject(
       ),
     );
   }
+  const separateBacking = settings.separateBacking === true;
+  const requestedBackingOutput = settings.backingOutput ?? "same_project";
   if (
-    settings.separateBacking ||
-    (settings.backingOutput !== null && settings.backingOutput !== "same_project")
+    requestedBackingOutput !== "same_project" &&
+    requestedBackingOutput !== "separate_project"
   ) {
     issues.push(
-      issue(
-        "local_project_issue_separate_backing",
-        settings.backingOutput ?? "separate_backing",
-      ),
+      issue("local_project_issue_separate_backing", requestedBackingOutput),
     );
   }
+  const backingOutput: LocalBackingOutput =
+    separateBacking && requestedBackingOutput === "separate_project"
+      ? "separate_project"
+      : "same_project";
 
   let backingMaterialDirectoryName = settings.backingMaterialDirectoryName;
   if (
@@ -610,6 +616,8 @@ export function inspectLocalLumProject(
       cleanupEnabled: settings.cleanupEnabled ?? true,
       autoDynamicRange: settings.autoDynamicRange ?? false,
       backingInfillDensityPercent,
+      separateBacking,
+      backingOutput,
       materialDirectories: directories,
       backingMaterialDirectoryName,
       device,
@@ -633,8 +641,8 @@ function buildLocalProjectStatePatch(
     base_spacer_thick: SUPPORTED_BACKING_MM,
     backing_infill_density_percent: plan.backingInfillDensityPercent,
     structure_mode: StructureMode.SINGLE_SIDED,
-    separate_backing: false,
-    backingOutput: "same_project",
+    separate_backing: plan.separateBacking,
+    backingOutput: plan.backingOutput,
     quantize_colors: plan.quantizeColors,
     quantize_colors_unlocked: false,
     enable_cleanup: plan.cleanupEnabled,

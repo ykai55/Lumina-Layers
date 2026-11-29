@@ -10,6 +10,7 @@ import {
   type MaterialPreviewPayload,
   type ProductionFacts,
 } from "../localExport";
+import { localCoarseBackingLayerHeightMm } from "../localCapabilities";
 
 const MATERIALS = [
   { id: 0, name: "Bambu PLA Basic 白色", color: "#FFFFFF" },
@@ -93,6 +94,9 @@ function input(overrides: Partial<LocalWasmInput> = {}): LocalWasmInput {
     enableCleanup: true,
     autoDynamicRange: false,
     backingInfillDensityPercent: 100,
+    separateBacking: false,
+    backingOutput: "same_project",
+    nozzleSizeMm: 0.4,
     machineUid: "bambu-lab:x2d",
     nozzleUid: "nozzle:0.4mm",
     buildPlateUid: "plate:textured-pei",
@@ -304,6 +308,85 @@ describe("buildProductionRequest", () => {
 
     expect(built.layer_ranges).toEqual(layerRanges);
   });
+
+  it("builds a standalone model project with no backing range", () => {
+    const built = buildProductionRequest(
+      facts({ layer_ranges: { model_index: 1, ranges: [] } }),
+      input({ separateBacking: true, backingOutput: "separate_project" }),
+      "model",
+    );
+    const project = built.project as unknown as RequestProject;
+
+    expect(built.layer_ranges).toEqual({
+      model_index: 1,
+      ranges: [{ min_z: 0, max_z: 0.4, layer_height_mm: 0.08 }],
+    });
+    expect(project.process_settings).toEqual({
+      initial_layer_height: "0.08",
+      initial_layer_print_height: "0.08",
+      sparse_infill_density: "100%",
+      sparse_infill_pattern: "zig-zag",
+    });
+  });
+
+  it("builds a standalone backing project with a coarse layer range", () => {
+    const built = buildProductionRequest(
+      facts({ layer_ranges: { model_index: 1, ranges: [] } }),
+      input({ separateBacking: true, backingOutput: "separate_project" }),
+      "backing",
+    );
+    const project = built.project as unknown as RequestProject;
+
+    // 1.2 mm = 0.08 first layer + 7 × 0.16 mm coarse layers.
+    expect(built.layer_ranges).toEqual({
+      model_index: 1,
+      ranges: [{
+        min_z: 0,
+        max_z: 1.2,
+        use_default_extruder: true,
+        layer_height_mm: 0.16,
+      }],
+    });
+    expect(project.process_settings?.sparse_infill_density).toBe("100%");
+  });
+
+  it("keeps the requested backing density and protects the full standalone backing", () => {
+    const built = buildProductionRequest(
+      facts({ layer_ranges: { model_index: 1, ranges: [] } }),
+      input({
+        separateBacking: true,
+        backingOutput: "separate_project",
+        backingInfillDensityPercent: 20,
+      }),
+      "backing",
+    );
+    const project = built.project as unknown as RequestProject;
+
+    expect(project.process_settings?.sparse_infill_density).toBe("20%");
+    expect(project.process_settings?.sparse_infill_pattern).toBeUndefined();
+    expect(built.layer_ranges.ranges).toEqual([{
+      min_z: 0,
+      max_z: 1.2,
+      use_default_extruder: true,
+      layer_height_mm: 0.16,
+      infill_density_percent: 100,
+    }]);
+  });
+});
+
+describe("localCoarseBackingLayerHeightMm", () => {
+  it("ends exactly at the 1.2 mm backing boundary for common nozzles", () => {
+    expect(localCoarseBackingLayerHeightMm(1.2, 0.08, 0.4)).toBeCloseTo(0.16);
+    expect(localCoarseBackingLayerHeightMm(1.2, 0.08, 0.2)).toBeCloseTo(0.14);
+    expect(
+      localCoarseBackingLayerHeightMm(1.2, 0.08, 0.4)! * 7 + 0.08,
+    ).toBeCloseTo(1.2);
+  });
+
+  it("returns null for a backing the first layer already fills", () => {
+    expect(localCoarseBackingLayerHeightMm(0.08, 0.08, 0.4)).toBeNull();
+    expect(localCoarseBackingLayerHeightMm(0, 0.08, 0.4)).toBeNull();
+  });
 });
 
 describe("localPipelineSettings", () => {
@@ -331,6 +414,9 @@ describe("buildLocalGenerationConfig", () => {
   it("records the effective quantize count and layers for the 3MF provenance", () => {
     expect(buildLocalGenerationConfig(input({ quantizeColors: 128 }))).toEqual({
       schema: "lumina-local-generation-v1",
+      project_role: "combined",
+      separate_backing: false,
+      backing_output: "same_project",
       quantize_colors: 128,
       enable_cleanup: true,
       auto_dynamic_range: false,
@@ -346,6 +432,17 @@ describe("buildLocalGenerationConfig", () => {
     expect(
       buildLocalGenerationConfig(input({ quantizeColors: 128 }), 127).quantize_colors,
     ).toBe(127);
+  });
+
+  it("records the project role and separate backing mode", () => {
+    const config = buildLocalGenerationConfig(
+      input({ separateBacking: true, backingOutput: "separate_project" }),
+      48,
+      "backing",
+    );
+    expect(config.separate_backing).toBe(true);
+    expect(config.backing_output).toBe("separate_project");
+    expect(config.project_role).toBe("backing");
   });
 });
 
