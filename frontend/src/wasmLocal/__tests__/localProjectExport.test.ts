@@ -1,0 +1,507 @@
+import { unzipSync, zipSync } from "fflate";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ColorMode, ModelingMode, StructureMode } from "../../api/types";
+import type { GradientCardMaterialLibraryResponse } from "../../api/types";
+import { createProjectAsset, createProjectSnapshot } from "../../project/identity";
+import { serializeProject } from "../../project/archive";
+import type { JsonObject, WorkflowDocument } from "../../project/types";
+import { useConverterStore } from "../../stores/converter";
+import { converterSourceKey } from "../../stores/converter/project";
+import type { ConverterState } from "../../stores/converter/types";
+import { useSettingsStore } from "../../stores/settingsStore";
+import { buildLocalWasmInput } from "../prepareLocalExport";
+import { localColorModeForMaterialCount } from "../localCapabilities";
+import {
+  importLocalLumProject,
+  inspectLocalLumProject,
+} from "../localProjectImport";
+import {
+  buildLocalLumProject,
+  inspectLocalProjectExport,
+  LumProjectExportError,
+} from "../localProjectExport";
+import { readLumProject } from "../lumProject";
+
+vi.mock("../../api/extractor", () => ({
+  listGradientCardMaterials: vi.fn(),
+}));
+
+import { listGradientCardMaterials } from "../../api/extractor";
+
+const DIRECTORIES = [
+  "brand/dark",
+  "brand/yellow",
+  "brand/red",
+  "brand/white",
+  "brand/blue",
+  "brand/green",
+  "brand/black",
+  "brand/cyan",
+];
+const TARGET_WIDTH_MM = 48;
+const TARGET_HEIGHT_MM = 60;
+
+const PNG_BYTES = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMwCq34DwADuwH/hxaC9AAAAABJRU5ErkJggg==",
+  ),
+  (character) => character.charCodeAt(0),
+);
+const ORIGINAL_BYTES = new Uint8Array([...PNG_BYTES, 0]);
+
+function materialArchive(directories: string[]): Uint8Array {
+  const entries: Record<string, Uint8Array> = {};
+  const encoder = new TextEncoder();
+  for (const directory of directories) {
+    entries[`materials/${directory}/material.json`] = encoder.encode(
+      JSON.stringify({ material_type: "PLA", directory }),
+    );
+    entries[`materials/${directory}/stage_A_parameters.json`] = encoder.encode(
+      JSON.stringify({ directory, params: {} }),
+    );
+  }
+  entries["lumina_material_export.json"] = encoder.encode("{}");
+  return zipSync(entries);
+}
+
+function converterPayload(
+  directories: string[],
+  layers = 5,
+): JsonObject {
+  return {
+    files: {
+      primary: "converter.image",
+      original: "converter.original",
+      materials: "converter.materials",
+      lut: null,
+      editor: null,
+      template: null,
+      batch: [],
+    },
+    recipe: {
+      base: {
+        color_mode: "4-Color (RYBW)",
+        modeling_mode: "high-fidelity",
+        target_width_mm: TARGET_WIDTH_MM,
+        target_height_mm: TARGET_HEIGHT_MM,
+        quantize_colors: 48,
+      },
+      source: {
+        source_version: "material",
+        selected_material_dir_names: directories,
+        color_layers: layers,
+        material_layer_count: layers,
+        material_min_layer_count: layers,
+        material_max_layer_count: layers,
+        material_dynamic_layer_count_enabled: false,
+        material_layer_height_mm: 0.08,
+        material_backing_material_dir_name: directories[3] ?? directories[0],
+        model_enable: false,
+        model_only: false,
+      },
+      device: {
+        printer_id: "bambu-lab-x2d",
+        slicer: "BambuStudio",
+        nozzle_size: "0.4",
+        build_plate_id: "textured-pei-plate",
+        device_profile_id: "BambuStudio:bbl:bambu-lab-x2d:0.4",
+      },
+      geometry: {
+        spacer_thick: 1.2,
+        structure_mode: StructureMode.SINGLE_SIDED,
+        separate_backing: false,
+        backing_output: "same_project",
+        add_loop: false,
+      },
+      relief: { enable_relief: false },
+      outline: { enable_outline: false },
+      cloisonne: { enable_cloisonne: false },
+      coating: { enable_coating: false },
+      color_ops: {
+        replacement_regions: [],
+        recipe_overrides: [],
+        free_color_set: [],
+      },
+      fridge_magnet: { enable_fridge_magnet: false, fridge_magnets: [] },
+      puzzle: { puzzle_enabled: false },
+      large_format: { large_format_enabled: false },
+    },
+    settings: {
+      printerModel: "bambu-lab-x2d",
+      slicerSoftware: "BambuStudio",
+      nozzleSize: "0.4",
+      buildPlateId: "textured-pei-plate",
+      deviceProfileId: "BambuStudio:bbl:bambu-lab-x2d:0.4",
+      custom3mfTemplateId: null,
+    },
+    editor: { batchMode: false },
+    model: { enabled: false },
+    workshopSource: null,
+    nativeBrand: null,
+  };
+}
+
+async function embeddedProjectBytes(
+  directories = DIRECTORIES.slice(0, 4),
+  layers = 5,
+): Promise<Uint8Array> {
+  const image = await createProjectAsset(
+    "converter.image",
+    PNG_BYTES,
+    "image/png",
+    "art.png",
+  );
+  const original = await createProjectAsset(
+    "converter.original",
+    ORIGINAL_BYTES,
+    "image/png",
+    "art-original.png",
+  );
+  const materials = await createProjectAsset(
+    "converter.materials",
+    materialArchive(directories),
+    "application/zip",
+    "materials.zip",
+    "resource",
+  );
+  const document: WorkflowDocument = {
+    documentId: "converter.main",
+    kind: "converter",
+    schemaVersion: 2,
+    payload: converterPayload(directories, layers),
+    inputRevisionIds: [],
+    resourceRefs: ["converter.image", "converter.original", "converter.materials"],
+    requiredCapabilities: ["converter.recipe-v5"],
+  };
+  const snapshot = createProjectSnapshot({
+    name: "Embedded local project",
+    workflowKinds: ["converter"],
+    documents: [document],
+    assets: [image, original, materials],
+  });
+  return serializeProject(snapshot);
+}
+
+function localState(
+  directories: string[],
+  options: { embeddedArchive?: Uint8Array; layers?: number } = {},
+): ConverterState {
+  const layers = options.layers ?? 5;
+  const state = {
+    ...useConverterStore.getState(),
+    imageFile: new File([PNG_BYTES], "art.png", { type: "image/png" }),
+    imagePreviewUrl: null,
+    source_version: "material",
+    color_mode: localColorModeForMaterialCount(directories.length) ?? ColorMode.FOUR_COLOR_RYBW,
+    modeling_mode: ModelingMode.HIGH_FIDELITY,
+    selectedMaterialDirNames: directories,
+    target_width_mm: TARGET_WIDTH_MM,
+    target_height_mm: TARGET_HEIGHT_MM,
+    aspectRatio: TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
+    spacer_thick: 1.2,
+    base_spacer_thick: 1.2,
+    structure_mode: StructureMode.SINGLE_SIDED,
+    separate_backing: false,
+    backingOutput: "same_project",
+    quantize_colors: 48,
+    materialLayerCount: layers,
+    materialLayerHeightMm: 0.08,
+    materialDynamicLayerCountEnabled: false,
+    materialMinLayerCount: layers,
+    materialMaxLayerCount: layers,
+    materialBackingMaterialDirName: directories[3] ?? directories[0],
+    projectSettings: null,
+    projectLutFile: null,
+    projectMaterialArchiveFile: options.embeddedArchive
+      ? new File([options.embeddedArchive], "materials.zip", { type: "application/zip" })
+      : null,
+    projectSourceKey: null,
+    projectResourceSessionIds: [],
+    modelSurfaceEnabled: false,
+    enable_relief: false,
+    model_enable: false,
+    model_only: false,
+    enable_outline: false,
+    enable_cloisonne: false,
+    enable_coating: false,
+    add_loop: false,
+    enable_fridge_magnet: false,
+    fridge_magnets: [],
+    puzzleEnabled: false,
+    largeFormatEnabled: false,
+    batchMode: false,
+    batchFiles: [],
+    replacement_regions: [],
+    recipe_overrides: [],
+    free_color_set: new Set<string>(),
+    colorRemapMap: {},
+  } as ConverterState;
+  state.projectSourceKey = options.embeddedArchive
+    ? converterSourceKey(state)
+    : null;
+  return state;
+}
+
+function configureStores(): void {
+  useSettingsStore.setState({
+    ...useSettingsStore.getState(),
+    printerModel: "bambu-lab-x2d",
+    slicerSoftware: "BambuStudio",
+    nozzleSize: "0.4",
+    buildPlateId: "textured-pei-plate",
+    deviceProfileId: "BambuStudio:bbl:bambu-lab-x2d:0.4",
+    buildPlateSelections: {},
+    custom3mfTemplateId: null,
+  });
+}
+
+function catalogResponse(directories: string[]): GradientCardMaterialLibraryResponse {
+  return {
+    status: "ok",
+    message: "",
+    materials: directories.map((directory) => ({
+      directory_name: directory,
+      material_type: "PLA",
+      material_file_url: `/offline-materials/${encodeURIComponent(directory)}/material.json`,
+      stage_a_params_url: `/offline-materials/${encodeURIComponent(directory)}/stage_A_parameters.json`,
+    })),
+  } as unknown as GradientCardMaterialLibraryResponse;
+}
+
+describe("buildLocalLumProject", () => {
+  beforeEach(() => {
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:local-project");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    // JSDOM has no canvas implementation; the writer omits the best-effort
+    // thumbnail rather than failing the save.
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    vi.mocked(listGradientCardMaterials).mockReset();
+    configureStores();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("reuses an imported project's embedded material archive without fetching", async () => {
+    const fixtureBytes = await embeddedProjectBytes();
+    const fixture = await readLumProject(fixtureBytes);
+    const inspected = inspectLocalLumProject(fixture);
+    expect(inspected.plan).not.toBeNull();
+    importLocalLumProject(fixture, inspected.plan!);
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const result = await buildLocalLumProject(
+      useConverterStore.getState(),
+      useSettingsStore.getState(),
+    );
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(result.usesEmbeddedMaterials).toBe(true);
+    expect(result.materialCount).toBe(4);
+    expect(result.colorLayers).toBe(5);
+    expect(fixture.materials).not.toBeNull();
+
+    const entries = unzipSync(result.bytes);
+    expect(Object.keys(entries).sort()).toEqual(
+      expect.arrayContaining([
+        "manifest.json",
+        "project.json",
+        "documents/converter.main.json",
+      ]),
+    );
+    const manifest = JSON.parse(new TextDecoder().decode(entries["manifest.json"])) as {
+      format: string;
+      resources: Array<{ assetId: string; role: string }>;
+    };
+    expect(manifest.format).toBe("lumina-project");
+    expect(manifest.resources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ assetId: "converter.image", role: "asset" }),
+        expect.objectContaining({ assetId: "converter.original", role: "asset" }),
+        expect.objectContaining({ assetId: "converter.materials", role: "resource" }),
+      ]),
+    );
+
+    const exported = await readLumProject(result.bytes);
+    expect(exported.original?.filename).toBe("art-original.png");
+    expect(exported.original?.bytes).toEqual(ORIGINAL_BYTES);
+    expect(exported.settings.selectedMaterialDirectories).toEqual(DIRECTORIES.slice(0, 4));
+    expect(exported.settings.layerCount).toBe(5);
+    expect(exported.settings.layerHeightMm).toBe(0.08);
+    expect(exported.settings.quantizeColors).toBe(48);
+    expect(exported.settings.spacerThick).toBe(1.2);
+    expect(exported.settings.targetWidthMm).toBe(TARGET_WIDTH_MM);
+    expect(exported.settings.targetHeightMm).toBe(TARGET_HEIGHT_MM);
+    expect(exported.settings.device.printerModel).toBe("bambu-lab-x2d");
+    expect(exported.settings.device.nozzleSize).toBe("0.4");
+    expect(exported.settings.device.buildPlateId).toBe("textured-pei-plate");
+    expect(exported.materials?.bytes).toEqual(fixture.materials!.bytes);
+  });
+
+  it("round-trips the supported state through a fresh local import", async () => {
+    const fixtureBytes = await embeddedProjectBytes();
+    const fixture = await readLumProject(fixtureBytes);
+    importLocalLumProject(fixture, inspectLocalLumProject(fixture).plan!);
+    const result = await buildLocalLumProject(
+      useConverterStore.getState(),
+      useSettingsStore.getState(),
+    );
+
+    // Clear the local state before re-importing the exported file.
+    useConverterStore.setState({
+      ...useConverterStore.getState(),
+      imageFile: null,
+      imagePreviewUrl: null,
+      selectedMaterialDirNames: [],
+      projectMaterialArchiveFile: null,
+      projectSourceKey: null,
+      projectResourceSessionIds: [],
+      target_width_mm: 60,
+      target_height_mm: 60,
+      materialLayerCount: 5,
+    });
+    configureStores();
+
+    const exported = await readLumProject(result.bytes);
+    const inspected = inspectLocalLumProject(
+      exported,
+      TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
+    );
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan).not.toBeNull();
+    const summary = importLocalLumProject(exported, inspected.plan!);
+
+    const state = useConverterStore.getState();
+    expect(summary.materialCount).toBe(4);
+    expect(summary.colorLayers).toBe(5);
+    expect(state.imageFile?.name).toBe("art.png");
+    expect(state.source_version).toBe("material");
+    expect(state.color_mode).toBe(ColorMode.FOUR_COLOR_RYBW);
+    expect(state.target_width_mm).toBe(TARGET_WIDTH_MM);
+    expect(state.target_height_mm).toBe(TARGET_HEIGHT_MM);
+    expect(state.materialLayerCount).toBe(5);
+    expect(state.materialLayerHeightMm).toBe(0.08);
+    expect(state.quantize_colors).toBe(48);
+    expect(state.spacer_thick).toBe(1.2);
+    expect(state.structure_mode).toBe(StructureMode.SINGLE_SIDED);
+    expect(state.selectedMaterialDirNames).toEqual(DIRECTORIES.slice(0, 4));
+    expect(state.materialBackingMaterialDirName).toBe("brand/white");
+    expect(state.projectMaterialArchiveFile?.name).toBe("materials.zip");
+    expect(state.projectSourceKey).toBe(converterSourceKey(state));
+    expect(useSettingsStore.getState().printerModel).toBe("bambu-lab-x2d");
+    expect(useSettingsStore.getState().nozzleSize).toBe("0.4");
+    expect(useSettingsStore.getState().buildPlateId).toBe("textured-pei-plate");
+
+    const { input } = await buildLocalWasmInput(
+      state,
+      useSettingsStore.getState(),
+    );
+    expect(input.materialsFilename).toBe("materials.zip");
+    expect(input.materialsBytes).toEqual(exported.materials!.bytes);
+    expect(input.colorMode).toBe(ColorMode.FOUR_COLOR_RYBW);
+    expect(input.colorLayers).toBe(5);
+  });
+
+  it.each([
+    [4, ColorMode.FOUR_COLOR_RYBW],
+    [6, ColorMode.SIX_COLOR],
+    [8, ColorMode.EIGHT_COLOR],
+  ])(
+    "builds a %i-material project from the offline catalog when no archive is embedded",
+    async (count, expectedMode) => {
+      const directories = DIRECTORIES.slice(0, count);
+      vi.mocked(listGradientCardMaterials).mockResolvedValue(
+        catalogResponse(directories),
+      );
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+        async (input) => {
+          const url = String(input);
+          return new Response(JSON.stringify({ url }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        },
+      );
+
+      const state = localState(directories);
+      const inspected = inspectLocalProjectExport(
+        state,
+        useSettingsStore.getState(),
+      );
+      expect(inspected.issues).toEqual([]);
+      expect(inspected.plan?.usesEmbeddedMaterials).toBe(false);
+
+      const result = await buildLocalLumProject(
+        state,
+        useSettingsStore.getState(),
+      );
+      expect(result.usesEmbeddedMaterials).toBe(false);
+      expect(result.materialCount).toBe(count);
+      const requested = fetchSpy.mock.calls.map(([input]) => String(input));
+      expect(requested).toHaveLength(count * 2);
+      expect(requested.every((url) => url.startsWith("/offline-materials/"))).toBe(
+        true,
+      );
+      expect(requested.some((url) => url.includes("/api/"))).toBe(false);
+
+      const exported = await readLumProject(result.bytes);
+      const local = inspectLocalLumProject(
+        exported,
+        TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
+      );
+      expect(local.issues).toEqual([]);
+      expect(local.plan?.colorMode).toBe(expectedMode);
+      expect(local.plan?.materialDirectories).toEqual(directories);
+      expect(local.plan?.colorLayers).toBe(5);
+      expect(local.plan?.targetWidthMm).toBe(TARGET_WIDTH_MM);
+      expect(local.plan?.targetHeightMm).toBe(TARGET_HEIGHT_MM);
+      expect(local.plan?.device.printerModel).toBe("bambu-lab-x2d");
+      expect(local.plan?.device.buildPlateId).toBe("textured-pei-plate");
+
+      const materialEntries = unzipSync(exported.materials!.bytes);
+      for (const directory of directories) {
+        expect(materialEntries[`materials/${directory}/material.json`]).toBeDefined();
+        expect(
+          materialEntries[`materials/${directory}/stage_A_parameters.json`],
+        ).toBeDefined();
+      }
+    },
+  );
+
+  it("fails closed when the image is missing", async () => {
+    const state = { ...localState(DIRECTORIES.slice(0, 4)), imageFile: null };
+    const inspected = inspectLocalProjectExport(
+      state,
+      useSettingsStore.getState(),
+    );
+    expect(inspected.plan).toBeNull();
+    expect(inspected.issues.map((item) => item.key)).toContain(
+      "local_wasm_issue_image",
+    );
+    await expect(
+      buildLocalLumProject(state, useSettingsStore.getState()),
+    ).rejects.toBeInstanceOf(LumProjectExportError);
+  });
+
+  it("fails closed for a material count the local importer does not support", async () => {
+    const state = localState(DIRECTORIES.slice(0, 5));
+    await expect(
+      buildLocalLumProject(state, useSettingsStore.getState()),
+    ).rejects.toBeInstanceOf(LumProjectExportError);
+  });
+
+  it("requires Web Crypto so content-addressed paths stay verifiable", async () => {
+    const state = localState(DIRECTORIES.slice(0, 4));
+    vi.stubGlobal("crypto", {
+      randomUUID: () => "local-test-id",
+    });
+    await expect(
+      buildLocalLumProject(state, useSettingsStore.getState()),
+    ).rejects.toMatchObject({
+      issues: [{ key: "local_project_issue_export_secure_context" }],
+    });
+  });
+});

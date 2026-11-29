@@ -43,7 +43,7 @@ vectorizer are still backend Python/native code.
 | Multiple images / batch | Backend batch; local runs one image | Local possible, not wired | JS queue + Pyodide/WASM | None |
 | Width, height, aspect, pixel density | Works in the local page | Local now | JS + Pyodide | None |
 | `.lum` project import | Browser parser and LOCAL_ONLY import of the primary image, embedded materials, dimensions, colour layers and Bambu device; parser lives in `frontend/src/wasmLocal` | Local now | JS + fflate | None |
-| `.lum` project export/save | Backend `/projects` and desktop project save; no local export | Backend / needs port | JS + backend project storage | Local project storage |
+| `.lum` project export/save | LOCAL_ONLY writes the supported converter subset as a content-addressed `.lum` ZIP, reusing an imported material archive or building one from the offline catalog; revision history and the project workspace remain backend `/projects` | Local now (export only) | JS + fflate + Web Crypto | Local backend for revisions |
 | Production 3MF export | Works for the local four-, six-, and eight-material paths | Local now | Rust/WASM `neroued-3mf` + Pyodide FatCat + JS mesher | None |
 | Custom 3MF template / project embed | Backend FatCat/3MF writer | Needs port | Python | None |
 | Slicer detection, open, GUI slicing | Backend/Electron and external applications | External only | BambuStudio / OrcaSlicer | External application |
@@ -103,10 +103,10 @@ vectorizer are still backend Python/native code.
 | Printer, nozzle and build-plate selection | Compact BambuStudio picker in the local action bar; the hybrid app still uses `/api/system` | Local now | Bundled static subset of `machine_registry/registry.json` | None |
 | Batch / multiple images | Backend | Local possible, not wired | Sequential JS queue + workers | None |
 | Project import | LOCAL_ONLY accepts a `.lum` file in the existing uploader, parses it with fflate and maps the supported converter subset | Local now (import) | JS + fflate | None |
-| Project save/load/revisions | Save, revisions and the full project workspace remain backend `/projects`; `.lum` export is not local | Backend / needs port | JS + backend project storage | Local backend |
+| Project save/load/revisions | LOCAL_ONLY exports the supported converter subset as `.lum`; save targets, revision history and the full project workspace remain backend `/projects` | Local now (export) / backend for revisions | JS + backend project storage | Local backend |
 | Project sharing / contribution | Community/contribution service | External only | HTTP | Contribution service |
 | Custom 3MF template | Backend | Needs port | Python/FatCat | None |
-| Embedded project materials | Imported `.lum` projects bind the embedded `materials.zip` as the generation resource; imported directories do not need an offline catalog entry | Local now (import) | JS zip + Pyodide | None |
+| Embedded project materials | Imported `.lum` projects bind the embedded `materials.zip` as the generation resource; local export reuses it instead of rebuilding from the catalog | Local now (import/export) | JS zip + Pyodide | None |
 
 ## 6. Pages, cloud and platform
 
@@ -211,7 +211,14 @@ optional enhancements, not prerequisites.
      project ZIP, loads the primary image and embedded `materials.zip`, maps
      dimensions, colour layers and the Bambu device, and rejects unsupported
      projects without changing state.
-   - Project save/revisions and `.lum` export remain backend/hybrid work.
+   - `.lum` export is local for the same subset: the page writes `manifest.json`,
+     `project.json`, the converter document, the primary image, the optional
+     original image, `materials.zip` and a best-effort thumbnail. Export reuses
+     an imported material archive, otherwise it builds the ZIP from the offline
+     material catalog. It uses SHA-256 content-addressed resources and makes no
+     backend request.
+   - Revision history, save targets, cloud project storage and the full project
+     workspace remain backend/hybrid work.
    - Local project persistence and a local project workspace are still open.
 8. **Batch and multi-image queue**
    - Sequential runs with one worker pair.
@@ -255,7 +262,7 @@ optional enhancements, not prerequisites.
 | `local-device` | P0-3 static device profiles and picker | P0 | None |
 | `local-fixes` | P0-4 wire backing infill and advanced local controls; keep controls visible during migration | P0 | None |
 | `local-colors` | P1-6 6/8 correctness with limited layers | P1 | Local preview/validation harness |
-| `local-project` | P1-7 project import/export: `.lum` import landed; save/export open | P1 | `.lum` parser + local persistence |
+| `local-project` | P1-7 project import/export: `.lum` import and local export landed; revisions and the project workspace open | P1 | `.lum` parser + local persistence |
 | `local-lut` | P1-9 LUT management + five-color | P1 | LUT bundle/local storage |
 | `local-geometry` | P2-11 geometry ports | P2 | Preview/3MF validation |
 | `local-vector` | P2-12/14 vector input and vectorizer | P2 | Native/WASM build work |

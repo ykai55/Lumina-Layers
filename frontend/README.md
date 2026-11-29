@@ -75,8 +75,20 @@ need to exist in `/offline-materials`. Projects outside the local subset
 (dynamic layers, non-48 colours, non-0.08 mm layers, non-1.2 mm backing,
 double-sided or separate backing, non-Bambu devices, unsupported features or a
 missing material file) are rejected with a field list and leave the current
-project unchanged. `.lum` export/save remains a backend/hybrid project feature
-and is not available in the local page.
+project unchanged.
+
+The same upload area exports the current state as a `.lum` project. The writer
+emits `manifest.json`, `project.json`, `documents/converter.main.json`, the
+current primary image, the original image when it is still available,
+`materials.zip` and a best-effort thumbnail. An imported project's embedded
+material archive is reused; otherwise the ZIP is built from the same offline
+catalog the material picker uses. Resources are content-addressed with SHA-256,
+so export needs Web Crypto (HTTPS or localhost) and fails with a clear message
+on an insecure origin. Export rejects the same unsupported states as import,
+plus a missing image or material palette, instead of writing a partial project.
+It runs entirely in the page and makes no backend request. Revision history,
+save targets, cloud project storage and the full project workspace remain
+backend/hybrid features.
 
 The generated 3MF is available for download and is also previewed in the main
 center panel. The panel keeps the 2D top-layer material map as the default and

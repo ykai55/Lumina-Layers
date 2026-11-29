@@ -17,6 +17,7 @@ import {
 } from "../stores/converter";
 import { converterSourceKey } from "../stores/converter/project";
 import type { NozzleSize } from "../stores/settingsStore";
+import { rememberDerivedImageSource } from "../utils/sourceFileOrigins";
 import {
   BAMBU_STUDIO_ID,
   bambuBuildPlateUid,
@@ -675,6 +676,17 @@ export function importLocalLumProject(
     type: project.image.mimeType,
     lastModified: Date.now(),
   });
+  if (project.original) {
+    // Keep the uncropped source for a later local export without adding a
+    // second visible image to the converter session.
+    rememberDerivedImageSource(
+      imageFile,
+      new File([project.original.bytes], project.original.filename, {
+        type: project.original.mimeType,
+        lastModified: Date.now(),
+      }),
+    );
+  }
   const materialsFile = new File([materials.bytes], materials.filename, {
     type: "application/zip",
     lastModified: Date.now(),

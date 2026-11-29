@@ -1,0 +1,315 @@
+/*
+ * Browser-side `.lum` project writer for the local-only page.
+ *
+ * The container is the tracked `lumina-project` ZIP format. Building the
+ * converter document through the same recipe exporter as hybrid saves keeps
+ * the local file readable by both the local importer and the project workspace.
+ */
+
+import { ModelingMode, StructureMode } from "../api/types";
+import { serializeProject } from "../project/archive";
+import { createProjectAsset, createProjectSnapshot } from "../project/identity";
+import { attachProjectThumbnail } from "../project/thumbnail";
+import type { JsonObject, ProjectAsset, WorkflowDocument } from "../project/types";
+import { exportConverterRecipe } from "../recipe/exportRecipe";
+import { inferDefaultMaterialBackingDirName } from "../stores/converter";
+import {
+  boundProjectResources,
+  captureProjectSettings,
+} from "../stores/converter/project";
+import type { ConverterState } from "../stores/converter/types";
+import type { SettingsState } from "../stores/settingsStore";
+import { resolveSourceFile } from "../utils/sourceFileOrigins";
+import { localColorModeForMaterialCount } from "./localCapabilities";
+import { buildSelectedMaterialArchive } from "./localMaterials";
+import { inspectLocalWasm } from "./prepareLocalExport";
+
+const DOCUMENT_ID = "converter.main";
+const DOCUMENT_SCHEMA = 2;
+
+export interface LocalProjectExportIssue {
+  key: string;
+  detail?: string;
+}
+
+export interface LocalProjectExportPlan {
+  name: string;
+  filename: string;
+  materialDirectories: string[];
+  colorLayers: number;
+  targetWidthMm: number;
+  targetHeightMm: number;
+  usesEmbeddedMaterials: boolean;
+}
+
+export interface LocalProjectExportResult {
+  bytes: Uint8Array;
+  filename: string;
+  name: string;
+  projectId: string;
+  revisionId: string;
+  materialCount: number;
+  colorLayers: number;
+  targetWidthMm: number;
+  targetHeightMm: number;
+  usesEmbeddedMaterials: boolean;
+  hasThumbnail: boolean;
+}
+
+export class LumProjectExportError extends Error {
+  readonly issues: LocalProjectExportIssue[];
+
+  constructor(issues: LocalProjectExportIssue[]) {
+    super(
+      issues
+        .map((issue) => `${issue.key}${issue.detail ? `: ${issue.detail}` : ""}`)
+        .join("; "),
+    );
+    this.name = "LumProjectExportError";
+    this.issues = issues;
+  }
+}
+
+function issue(key: string, detail?: string): LocalProjectExportIssue {
+  return detail === undefined ? { key } : { key, detail };
+}
+
+function imageMimeType(file: File): string {
+  if (file.type) return file.type;
+  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+  if (extension === "jpg" || extension === "jpeg") return "image/jpeg";
+  if (extension === "gif") return "image/gif";
+  if (extension === "bmp") return "image/bmp";
+  if (extension === "webp") return "image/webp";
+  return "image/png";
+}
+
+function plainFilename(name: string, fallback: string): string {
+  const cleaned = name.replace(/[\\/\0]/g, "-").trim();
+  return cleaned || fallback;
+}
+
+/**
+ * Check whether the current converter state can be written as a local `.lum`
+ * project without dropping a setting the local importer supports.
+ */
+export function inspectLocalProjectExport(
+  state: ConverterState,
+  settings: SettingsState,
+): { plan: LocalProjectExportPlan | null; issues: LocalProjectExportIssue[] } {
+  const wasm = inspectLocalWasm(state, settings);
+  const issues: LocalProjectExportIssue[] = wasm.issues.map((item) => ({
+    key: item.key,
+    detail: item.detail,
+  }));
+  if (state.modeling_mode === ModelingMode.VECTOR) {
+    issues.push(issue("local_project_issue_unsupported", "vector modelling"));
+  }
+  if (!wasm.available || issues.length > 0 || !state.imageFile) {
+    return { plan: null, issues };
+  }
+  return {
+    plan: {
+      name: wasm.title,
+      filename: `${wasm.title}.lum`,
+      materialDirectories: wasm.materialDirectories,
+      colorLayers: wasm.colorLayers,
+      targetWidthMm: wasm.targetWidthMm,
+      targetHeightMm: wasm.targetHeightMm,
+      usesEmbeddedMaterials: wasm.usesEmbeddedMaterials,
+    },
+    issues,
+  };
+}
+
+/**
+ * Build a `.lum` archive in memory. The caller is responsible for saving the
+ * returned bytes; this function never calls the backend and never downloads.
+ */
+export async function buildLocalLumProject(
+  state: ConverterState,
+  settings: SettingsState,
+): Promise<LocalProjectExportResult> {
+  const inspected = inspectLocalProjectExport(state, settings);
+  const imageFile = state.imageFile;
+  if (!inspected.plan || inspected.issues.length > 0 || !imageFile) {
+    throw new LumProjectExportError(
+      inspected.issues.length > 0
+        ? inspected.issues
+        : [issue("local_project_issue_invalid", "incomplete local project")],
+    );
+  }
+  const plan = inspected.plan;
+
+  if (!globalThis.crypto?.subtle) {
+    throw new LumProjectExportError([
+      issue("local_project_issue_export_secure_context"),
+    ]);
+  }
+
+  const assets: ProjectAsset[] = [];
+  const primary = await createProjectAsset(
+    "converter.image",
+    new Uint8Array(await imageFile.arrayBuffer()),
+    imageMimeType(imageFile),
+    plainFilename(imageFile.name, "image.png"),
+  );
+  assets.push(primary);
+
+  const originalFile = resolveSourceFile(imageFile);
+  let original: ProjectAsset | null = null;
+  if (originalFile && originalFile !== imageFile) {
+    original = await createProjectAsset(
+      "converter.original",
+      new Uint8Array(await originalFile.arrayBuffer()),
+      imageMimeType(originalFile),
+      plainFilename(originalFile.name, "original.png"),
+    );
+    assets.push(original);
+  }
+
+  let materialsBytes: Uint8Array;
+  let materialsFilename: string;
+  const embedded = boundProjectResources(state).materials;
+  if (embedded) {
+    materialsBytes = new Uint8Array(await embedded.arrayBuffer());
+    materialsFilename = plainFilename(embedded.name, "materials.zip");
+  } else {
+    try {
+      const archive = await buildSelectedMaterialArchive(state);
+      materialsBytes = archive.bytes;
+      materialsFilename = archive.filename;
+    } catch (error) {
+      throw new LumProjectExportError([
+        issue(
+          "local_project_issue_material_archive",
+          error instanceof Error ? error.message : String(error),
+        ),
+      ]);
+    }
+  }
+  const materials = await createProjectAsset(
+    "converter.materials",
+    materialsBytes,
+    "application/zip",
+    materialsFilename,
+    "resource",
+  );
+  assets.push(materials);
+
+  const directories = plan.materialDirectories;
+  const backingMaterialDirectoryName =
+    state.materialBackingMaterialDirName &&
+    directories.includes(state.materialBackingMaterialDirName)
+      ? state.materialBackingMaterialDirName
+      : inferDefaultMaterialBackingDirName(directories);
+  const colorMode =
+    localColorModeForMaterialCount(directories.length) ?? state.color_mode;
+  const exportState: ConverterState = {
+    ...state,
+    source_version: "material",
+    color_mode: colorMode,
+    modeling_mode: ModelingMode.HIGH_FIDELITY,
+    color_layers: plan.colorLayers,
+    layer_height_mm: 0.08,
+    materialLayerCount: plan.colorLayers,
+    materialLayerHeightMm: 0.08,
+    materialDynamicLayerCountEnabled: false,
+    materialMinLayerCount: plan.colorLayers,
+    materialMaxLayerCount: plan.colorLayers,
+    materialLayersUnlocked: false,
+    selectedMaterialDirNames: directories,
+    materialBackingMaterialDirName: backingMaterialDirectoryName,
+    quantize_colors: 48,
+    spacer_thick: 1.2,
+    structure_mode: StructureMode.SINGLE_SIDED,
+    separate_backing: false,
+    backingOutput: "same_project",
+    modelSurfaceEnabled: false,
+    model_enable: false,
+    model_only: false,
+    enable_relief: false,
+    enable_outline: false,
+    enable_cloisonne: false,
+    enable_coating: false,
+    add_loop: false,
+    enable_fridge_magnet: false,
+    fridge_magnets: [],
+    puzzleEnabled: false,
+    largeFormatEnabled: false,
+    batchMode: false,
+    batchFiles: [],
+    replacement_regions: [],
+    recipe_overrides: [],
+    free_color_set: new Set<string>(),
+    colorRemapMap: {},
+  };
+  const exportSettings: SettingsState = { ...settings, custom3mfTemplateId: null };
+  const recipe = exportConverterRecipe(exportState, exportSettings);
+  const files = {
+    primary: primary.assetId,
+    original: original?.assetId ?? null,
+    heightmap: null,
+    editor: null,
+    lut: null,
+    materials: materials.assetId,
+    model: null,
+    template: null,
+    batch: [] as string[],
+  };
+  const payload: JsonObject = {
+    files,
+    recipe: recipe as unknown as JsonObject,
+    settings: {
+      ...captureProjectSettings(exportSettings),
+      custom3mfTemplateId: null,
+    },
+    model: {
+      enabled: false,
+      faceIndex: null,
+      rotation: { ...state.modelSurfaceModelRotation },
+      placement: { ...state.modelSurfacePlacement },
+    },
+    nativeBrand: null,
+    editor: {
+      hadPreview: false,
+      batchMode: false,
+      enableCrop: state.enableCrop,
+      brushSizePx: state.brushSizePx,
+      colorRangeTolerance: state.colorRangeTolerance,
+      preferredSizeAxis: state.preferredSizeAxis,
+      selectionTool: state.selectionTool,
+    },
+    workshopSource: null,
+  };
+  const document: WorkflowDocument = {
+    documentId: DOCUMENT_ID,
+    kind: "converter",
+    schemaVersion: DOCUMENT_SCHEMA,
+    payload,
+    inputRevisionIds: [],
+    resourceRefs: assets.map((asset) => asset.assetId),
+    requiredCapabilities: ["converter.recipe-v5"],
+  };
+  const snapshot = createProjectSnapshot({
+    name: plan.name,
+    workflowKinds: ["converter"],
+    documents: [document],
+    assets,
+  });
+  await attachProjectThumbnail(snapshot, "converter", null);
+  const bytes = await serializeProject(snapshot);
+  return {
+    bytes,
+    filename: plan.filename,
+    name: snapshot.manifest.name,
+    projectId: snapshot.manifest.projectId,
+    revisionId: snapshot.manifest.revisionId,
+    materialCount: directories.length,
+    colorLayers: plan.colorLayers,
+    targetWidthMm: plan.targetWidthMm,
+    targetHeightMm: plan.targetHeightMm,
+    usesEmbeddedMaterials: Boolean(embedded),
+    hasThumbnail: snapshot.thumbnail !== null,
+  };
+}

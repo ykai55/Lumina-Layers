@@ -21,6 +21,13 @@ import {
   type LumProjectIssue,
 } from "../../wasmLocal/localProjectImport";
 import {
+  buildLocalLumProject,
+  LumProjectExportError,
+  type LocalProjectExportIssue,
+  type LocalProjectExportResult,
+} from "../../wasmLocal/localProjectExport";
+import { saveGeneratedFile } from "../../utils/saveGeneratedFile";
+import {
   localColorModeForMaterialCount,
   localMaxColorLayers,
 } from "../../wasmLocal/localCapabilities";
@@ -136,7 +143,7 @@ function isLocalProjectFile(file: File): boolean {
 }
 
 function localProjectIssueText(
-  issue: LumProjectIssue,
+  issue: { key: string; detail?: string },
   t: (key: string) => string,
 ): string {
   const text = t(issue.key);
@@ -480,6 +487,11 @@ export default function BasicSettings() {
     useState<LocalLumProjectSummary | null>(null);
   const [localProjectIssues, setLocalProjectIssues] =
     useState<LumProjectIssue[] | null>(null);
+  const [localProjectExporting, setLocalProjectExporting] = useState(false);
+  const [localProjectExportIssues, setLocalProjectExportIssues] =
+    useState<LocalProjectExportIssue[] | null>(null);
+  const [localProjectExportResult, setLocalProjectExportResult] =
+    useState<LocalProjectExportResult | null>(null);
   const imageThumbnailUrl = useImageThumbnail(imagePreviewUrl);
   const startupRetryMountedRef = useRef(false);
   const legacyCatalogRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -605,6 +617,8 @@ export default function BasicSettings() {
   }, [setSourceVersion]);
 
   const handleLocalProjectFile = useCallback(async (file: File) => {
+    setLocalProjectExportIssues(null);
+    setLocalProjectExportResult(null);
     try {
       const summary = await importLocalLumProjectFile(file);
       setLocalProjectSummary(summary);
@@ -622,6 +636,36 @@ export default function BasicSettings() {
       );
     }
   }, []);
+
+  const handleLocalProjectExport = useCallback(async () => {
+    if (localProjectExporting) return;
+    setLocalProjectExporting(true);
+    setLocalProjectExportIssues(null);
+    setLocalProjectExportResult(null);
+    try {
+      const result = await buildLocalLumProject(
+        useConverterStore.getState(),
+        useSettingsStore.getState(),
+      );
+      const outcome = await saveGeneratedFile(
+        new Blob([result.bytes], { type: "application/zip" }),
+        result.filename,
+        "project",
+      );
+      if (outcome !== "canceled") setLocalProjectExportResult(result);
+    } catch (error) {
+      setLocalProjectExportIssues(
+        error instanceof LumProjectExportError
+          ? error.issues
+          : [{
+              key: "local_project_issue_export_failed",
+              detail: error instanceof Error ? error.message : String(error),
+            }],
+      );
+    } finally {
+      setLocalProjectExporting(false);
+    }
+  }, [localProjectExporting]);
 
   const handleFilesSelectForShell = useCallback(
     (files: File[]) => {
@@ -644,6 +688,8 @@ export default function BasicSettings() {
       }
       setLocalProjectSummary(null);
       setLocalProjectIssues(null);
+      setLocalProjectExportIssues(null);
+      setLocalProjectExportResult(null);
       // RAW decoding is a backend service; the local shell only accepts
       // formats the browser can decode itself.
       const browserFiles = files.filter((file) => !isRawConverterFile(file));
@@ -662,6 +708,8 @@ export default function BasicSettings() {
       if (LOCAL_ONLY && isRawConverterFile(file)) return;
       setLocalProjectSummary(null);
       setLocalProjectIssues(null);
+      setLocalProjectExportIssues(null);
+      setLocalProjectExportResult(null);
       setImageFile(file);
     },
     [handleLocalProjectFile, setImageFile],
@@ -1422,6 +1470,38 @@ export default function BasicSettings() {
             </p>
           </StatusBanner>
         )}
+        {LOCAL_ONLY && localProjectExportIssues && localProjectExportIssues.length > 0 && (
+          <StatusBanner
+            tone="warning"
+            title={t("local_project_export_failed")}
+          >
+            <ul className="list-disc space-y-1 pl-4">
+              {localProjectExportIssues.map((issue, index) => (
+                <li key={`${issue.key}-${index}`}>
+                  {localProjectIssueText(issue, t)}
+                </li>
+              ))}
+            </ul>
+          </StatusBanner>
+        )}
+        {LOCAL_ONLY && localProjectExportResult && !localProjectExportIssues && (
+          <StatusBanner tone="info" title={t("local_project_exported")}>
+            <p>
+              {t("local_project_export_summary")
+                .replace("{name}", localProjectExportResult.name)
+                .replace("{materials}", String(localProjectExportResult.materialCount))
+                .replace("{layers}", String(localProjectExportResult.colorLayers))
+                .replace(
+                  "{size}",
+                  `${localProjectExportResult.targetWidthMm} × ${localProjectExportResult.targetHeightMm} mm`,
+                )
+                .replace("{file}", localProjectExportResult.filename)}
+            </p>
+            <p className="mt-1 text-xs">
+              {t("local_project_export_note")}
+            </p>
+          </StatusBanner>
+        )}
 
         {workshopSource ? (
           <WorkshopSourceBanner
@@ -1444,6 +1524,27 @@ export default function BasicSettings() {
                 onClick={() => setCropModalOpen(true)}
                 disabled={!imagePreviewUrl || isLoading || isCropping}
               />
+            )}
+            {LOCAL_ONLY && imageFile !== null && (
+              <div className="flex flex-col gap-1.5">
+                <Button
+                  label={t("local_project_export")}
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void handleLocalProjectExport()}
+                  disabled={
+                    isLoading ||
+                    isCropping ||
+                    localProjectExporting ||
+                    selectedMaterialDirNames.length === 0
+                  }
+                  loading={localProjectExporting}
+                  data-testid="local-project-export"
+                />
+                <p className="text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+                  {t("local_project_export_hint")}
+                </p>
+              </div>
             )}
             <Checkbox
               label={t("basic_crop_after_upload")}

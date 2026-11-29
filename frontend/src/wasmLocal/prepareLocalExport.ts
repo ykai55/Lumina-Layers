@@ -4,10 +4,9 @@
  * PLA stack and refuses modes whose geometry/metadata it does not reproduce.
  */
 
-import { unzipSync, zipSync } from "fflate";
+import { unzipSync } from "fflate";
 import { StructureMode } from "../api/types";
 import type { ColorMode } from "../api/types";
-import { listGradientCardMaterials } from "../api/extractor";
 import type { SettingsState } from "../stores/settingsStore";
 import type { ConverterState } from "../stores/converter/types";
 import { boundProjectResources, resolveConverterSettings } from "../stores/converter/project";
@@ -18,6 +17,7 @@ import {
   localSupportsMaterialCount,
 } from "./localCapabilities";
 import { resolveLocalBambuDevice } from "./bambuDevices";
+import { buildSelectedMaterialArchive } from "./localMaterials";
 
 const SUPPORTED_LAYER_HEIGHT_MM = 0.08;
 const SUPPORTED_BACKING_LAYERS = 15;
@@ -241,64 +241,6 @@ export function inspectLocalWasm(
   };
 }
 
-async function buildSelectedMaterials(state: ConverterState): Promise<{
-  bytes: Uint8Array;
-  filename: string;
-  materialTypes: string[];
-}> {
-  // Read the same saved-material JSON files the material picker already
-  // exposes. This keeps the browser-local path independent of the
-  // local-only library export endpoint (which rejects public origins).
-  const response = await listGradientCardMaterials({ includeFileUrls: true });
-  const byDirectory = new Map(
-    (response.materials ?? []).map((item) => [item.directory_name, item]),
-  );
-  const directories = [...state.selectedMaterialDirNames];
-  const materialTypes: string[] = new Array(directories.length).fill("");
-  const entries: Record<string, Uint8Array> = {};
-  await Promise.all(directories.map(async (directory, index) => {
-    const item = byDirectory.get(directory);
-    if (!item?.material_file_url || !item.stage_a_params_url) {
-      throw new Error("local_wasm_issue_material_missing");
-    }
-    materialTypes[index] = item.material_type || "";
-    const [materialResponse, stageResponse] = await Promise.all([
-      fetch(item.material_file_url),
-      fetch(item.stage_a_params_url),
-    ]);
-    if (!materialResponse.ok || !stageResponse.ok) {
-      throw new Error("local_wasm_issue_material_fetch_failed");
-    }
-    entries[`materials/${directory}/material.json`] = new Uint8Array(
-      await materialResponse.arrayBuffer(),
-    );
-    entries[`materials/${directory}/stage_A_parameters.json`] = new Uint8Array(
-      await stageResponse.arrayBuffer(),
-    );
-  }));
-  const exportedAt = new Date().toISOString();
-  const encoder = new TextEncoder();
-  entries["lumina_material_export.json"] = encoder.encode(JSON.stringify({
-    schema_version: "1.0",
-    kind: "lumina_material_export",
-    exported_at: exportedAt,
-    directory_names: directories,
-    material_count: directories.length,
-  }, null, 2));
-  entries["lumina_material_bundle.json"] = encoder.encode(JSON.stringify({
-    schema_version: "1.0",
-    kind: "lumina_material_bundle",
-    exported_at: exportedAt,
-    material_count: directories.length,
-    packages: [],
-  }, null, 2));
-  return {
-    bytes: zipSync(entries, { level: 6 }),
-    filename: `lumina_materials_${directories.length}.zip`,
-    materialTypes,
-  };
-}
-
 export async function buildLocalWasmInput(
   state: ConverterState,
   settings: SettingsState,
@@ -342,7 +284,7 @@ export async function buildLocalWasmInput(
       materialTypes = [];
     }
   } else {
-    const exported = await buildSelectedMaterials(state);
+    const exported = await buildSelectedMaterialArchive(state);
     materialsBytes = exported.bytes;
     materialsFilename = exported.filename;
     materialTypes = exported.materialTypes;

@@ -12983,6 +12983,38 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "一次只能导入一个 .lum 项目文件。",
     en: "Import one .lum project file at a time.",
   },
+  local_project_export: {
+    zh: "导出 .lum 项目",
+    en: "Export .lum project",
+  },
+  local_project_export_hint: {
+    zh: "保存当前图片、耗材包和设备设置；浏览器直接生成文件，不请求后端。",
+    en: "Saves the current image, material archive and device settings; the browser builds the file without a backend request.",
+  },
+  local_project_exported: {
+    zh: "已导出 .lum 项目",
+    en: "Exported .lum project",
+  },
+  local_project_export_summary: {
+    zh: "{name}：{materials} 种耗材，{layers} 个色层，{size}；文件 {file}。",
+    en: "{name}: {materials} materials, {layers} color layers, {size}; file {file}.",
+  },
+  local_project_export_note: {
+    zh: "项目由浏览器直接写入下载目录；可在本页重新导入继续编辑或生成。",
+    en: "The browser wrote the project straight to your downloads; re-import it on this page to continue or generate.",
+  },
+  local_project_export_failed: {
+    zh: "无法导出 .lum 项目",
+    en: "Could not export .lum project",
+  },
+  local_project_issue_export_failed: {
+    zh: "项目写入失败：{detail}",
+    en: "The project could not be written: {detail}",
+  },
+  local_project_issue_export_secure_context: {
+    zh: "当前页面不是安全上下文（HTTPS 或 localhost），无法计算项目校验和。请通过 HTTPS 或 localhost 打开后重试。",
+    en: "This page is not a secure context (HTTPS or localhost), so project checksums cannot be computed. Open it over HTTPS or localhost and retry.",
+  },
   local_project_issue_invalid: {
     zh: "项目文件无法读取：{detail}",
     en: "The project file could not be read: {detail}",
