@@ -7,6 +7,7 @@ import type { SettingsState } from "../../stores/settingsStore";
 import { localMaxColorLayers } from "../localCapabilities";
 import { localConverterStatePatch } from "../localState";
 import { buildLocalWasmInput, inspectLocalWasm } from "../prepareLocalExport";
+import { localWasmPlanKey } from "../useLocalWasmPlan";
 
 const MATERIALS = [
   "brand/dark",
@@ -42,6 +43,7 @@ function state(overrides: Partial<Record<string, unknown>> = {}): ConverterState
     materialLayerHeightMm: 0.08,
     quantize_colors: 48,
     enable_cleanup: true,
+    backing_infill_density_percent: 100,
     selectedMaterialDirNames: MATERIALS.slice(0, 4),
     materialBackingMaterialDirName: "brand/white",
     projectSettings: null,
@@ -140,6 +142,49 @@ describe("inspectLocalWasm", () => {
     const { plan, input } = await buildLocalWasmInput(converter, settings());
     expect(plan.enableCleanup).toBe(false);
     expect(input.enableCleanup).toBe(false);
+  });
+
+  it("carries the backing infill density into the worker input", async () => {
+    expect(inspectLocalWasm(state(), settings()).backingInfillDensityPercent).toBe(100);
+
+    const converter = state({ backing_infill_density_percent: 35 });
+    converter.projectMaterialArchiveFile = new File(
+      [new Uint8Array([1, 2, 3])],
+      "materials.zip",
+      { type: "application/zip" },
+    );
+    converter.projectSourceKey = converterSourceKey(converter);
+    const { plan, input } = await buildLocalWasmInput(converter, settings());
+    expect(plan.backingInfillDensityPercent).toBe(35);
+    expect(input.backingInfillDensityPercent).toBe(35);
+  });
+
+  it("normalizes a persisted out-of-range backing density", () => {
+    expect(
+      inspectLocalWasm(state({ backing_infill_density_percent: 0 }), settings())
+        .backingInfillDensityPercent,
+    ).toBe(5);
+    expect(
+      inspectLocalWasm(state({ backing_infill_density_percent: 140 }), settings())
+        .backingInfillDensityPercent,
+    ).toBe(100);
+    expect(
+      inspectLocalWasm(state({ backing_infill_density_percent: 42.6 }), settings())
+        .backingInfillDensityPercent,
+    ).toBe(43);
+  });
+
+  it("changes the plan key when only the backing density changes", () => {
+    const full = inspectLocalWasm(state(), settings());
+    const sparse = inspectLocalWasm(
+      state({ backing_infill_density_percent: 20 }),
+      settings(),
+    );
+    expect(
+      localWasmPlanKey(state({ backing_infill_density_percent: 100 }), full),
+    ).not.toBe(
+      localWasmPlanKey(state({ backing_infill_density_percent: 20 }), sparse),
+    );
   });
 
   it("accepts six materials at five layers and derives the six-color mode", () => {

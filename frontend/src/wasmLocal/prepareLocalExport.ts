@@ -17,6 +17,7 @@ import {
   localMaxColorLayers,
   localSupportsMaterialCount,
   localSupportsQuantizeColors,
+  normalizeLocalBackingInfillDensityPercent,
 } from "./localCapabilities";
 import { resolveLocalBambuDevice } from "./bambuDevices";
 import { buildSelectedMaterialArchive } from "./localMaterials";
@@ -47,6 +48,7 @@ export interface LocalWasmPlan {
   backingMm: number;
   quantizeColors: number;
   enableCleanup: boolean;
+  backingInfillDensityPercent: number;
   materialCount: number;
   colorMode: ColorMode | null;
   maxColorLayers: number;
@@ -119,6 +121,9 @@ export function inspectLocalWasm(
     ? requestedQuantizeColors
     : clampLocalQuantizeColors(requestedQuantizeColors);
   const enableCleanup = state.enable_cleanup !== false;
+  const backingInfillDensityPercent = normalizeLocalBackingInfillDensityPercent(
+    state.backing_infill_density_percent,
+  );
   const materialNames = materialDirectories.map(lastSegment);
   const backingName = state.materialBackingMaterialDirName
     ? lastSegment(state.materialBackingMaterialDirName)
@@ -235,6 +240,7 @@ export function inspectLocalWasm(
     backingMm,
     quantizeColors,
     enableCleanup,
+    backingInfillDensityPercent,
     materialCount,
     colorMode: localColorModeForMaterialCount(materialCount),
     maxColorLayers,
@@ -321,6 +327,7 @@ export async function buildLocalWasmInput(
       colorMode,
       quantizeColors: plan.quantizeColors,
       enableCleanup: plan.enableCleanup,
+      backingInfillDensityPercent: plan.backingInfillDensityPercent,
       machineUid: plan.machineUid,
       nozzleUid: plan.nozzleUid,
       buildPlateUid: plan.buildPlateUid,

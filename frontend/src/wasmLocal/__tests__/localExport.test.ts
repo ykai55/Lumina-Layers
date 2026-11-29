@@ -89,6 +89,7 @@ function input(overrides: Partial<LocalWasmInput> = {}): LocalWasmInput {
     colorMode: "6-Color (CMYWGK 1296)",
     quantizeColors: 48,
     enableCleanup: true,
+    backingInfillDensityPercent: 100,
     machineUid: "bambu-lab:x2d",
     nozzleUid: "nozzle:0.4mm",
     buildPlateUid: "plate:textured-pei",
@@ -101,6 +102,8 @@ interface RequestProject {
   process_settings?: {
     initial_layer_height?: string;
     initial_layer_print_height?: string;
+    sparse_infill_density?: string;
+    sparse_infill_pattern?: string;
   };
 }
 
@@ -108,6 +111,9 @@ interface RequestModel {
   assembly_id: number;
   face_count: number;
   part_face_counts: Record<string, number>;
+  component_inputs?: {
+    layer_config_ranges?: ProductionFacts["layer_ranges"];
+  };
   parts: Array<{
     part_id: number;
     material_index: number;
@@ -176,6 +182,8 @@ describe("buildProductionRequest", () => {
     expect(project.process_settings).toEqual({
       initial_layer_height: "0.08",
       initial_layer_print_height: "0.08",
+      sparse_infill_density: "100%",
+      sparse_infill_pattern: "zig-zag",
     });
   });
 
@@ -204,6 +212,8 @@ describe("buildProductionRequest", () => {
     expect(project.process_settings).toEqual({
       initial_layer_height: "0.08",
       initial_layer_print_height: "0.08",
+      sparse_infill_density: "100%",
+      sparse_infill_pattern: "zig-zag",
     });
   });
 
@@ -226,7 +236,70 @@ describe("buildProductionRequest", () => {
     expect((built.project as unknown as RequestProject).process_settings).toEqual({
       initial_layer_height: "0.08",
       initial_layer_print_height: "0.08",
+      sparse_infill_density: "100%",
+      sparse_infill_pattern: "zig-zag",
     });
+  });
+
+  it("writes the requested backing density and keeps the viewing side solid", () => {
+    const built = buildProductionRequest(
+      facts(),
+      input({ backingInfillDensityPercent: 20 }),
+    );
+    const project = built.project as unknown as RequestProject;
+    const model = built.model as unknown as RequestModel;
+
+    expect(project.process_settings?.sparse_infill_density).toBe("20%");
+    expect(project.process_settings?.sparse_infill_pattern).toBeUndefined();
+    expect(built.layer_ranges).toEqual({
+      model_index: 1,
+      ranges: [
+        { min_z: 0, max_z: 0.4, infill_density_percent: 100 },
+        {
+          min_z: 0.4,
+          max_z: 1.6,
+          use_default_extruder: true,
+          layer_height_mm: 0.2,
+          infill_density_percent: 100,
+        },
+      ],
+    });
+    expect(model.component_inputs?.layer_config_ranges).toEqual(built.layer_ranges);
+  });
+
+  it("keeps the protected range aligned for a ten-layer colour stack", () => {
+    const built = buildProductionRequest(
+      facts({
+        layer_ranges: {
+          model_index: 1,
+          ranges: [{
+            min_z: 0.8,
+            max_z: 2,
+            use_default_extruder: true,
+            layer_height_mm: 0.2,
+          }],
+        },
+      }),
+      input({ colorLayers: 10, backingInfillDensityPercent: 20 }),
+    );
+
+    expect(built.layer_ranges.ranges).toEqual([
+      { min_z: 0, max_z: 0.8, infill_density_percent: 100 },
+      {
+        min_z: 0.8,
+        max_z: 2,
+        use_default_extruder: true,
+        layer_height_mm: 0.2,
+        infill_density_percent: 100,
+      },
+    ]);
+  });
+
+  it("leaves the layer ranges untouched at the default 100 percent", () => {
+    const layerRanges = facts().layer_ranges;
+    const built = buildProductionRequest(facts(), input());
+
+    expect(built.layer_ranges).toEqual(layerRanges);
   });
 });
 
@@ -257,6 +330,7 @@ describe("buildLocalGenerationConfig", () => {
       enable_cleanup: true,
       color_layers: 5,
       backing_layers: 15,
+      backing_infill_density_percent: 100,
       layer_height_mm: 0.08,
       material_count: 6,
     });

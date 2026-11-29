@@ -8,6 +8,8 @@
  * to the conversion backend.
  */
 
+import { normalizeLocalBackingInfillDensityPercent } from "./localCapabilities";
+
 const PIPELINE_WORKER_URL = "/wasm-local/pipeline-worker.js";
 const MESH_WORKER_URL = "/wasm-local/mesh-worker.js";
 const MESH_PIXEL_MM = 0.4;
@@ -35,6 +37,7 @@ export interface LocalWasmInput {
   colorMode: string;
   quantizeColors: number;
   enableCleanup: boolean;
+  backingInfillDensityPercent: number;
   machineUid: string;
   nozzleUid: string;
   buildPlateUid: string;
@@ -210,8 +213,9 @@ export interface ProductionFacts {
     ranges: Array<{
       min_z: number;
       max_z: number;
-      use_default_extruder: boolean;
-      layer_height_mm: number;
+      use_default_extruder?: boolean;
+      layer_height_mm?: number;
+      infill_density_percent?: number;
     }>;
   };
 }
@@ -559,6 +563,7 @@ export function buildLocalGenerationConfig(
   enable_cleanup: boolean;
   color_layers: number;
   backing_layers: number;
+  backing_infill_density_percent: number;
   layer_height_mm: number;
   material_count: number;
 } {
@@ -568,8 +573,98 @@ export function buildLocalGenerationConfig(
     enable_cleanup: input.enableCleanup,
     color_layers: input.colorLayers,
     backing_layers: input.backingLayers,
+    backing_infill_density_percent: normalizeLocalBackingInfillDensityPercent(
+      input.backingInfillDensityPercent,
+    ),
     layer_height_mm: input.layerHeightMm,
     material_count: input.materialDirectories.length,
+  };
+}
+
+/**
+ * Mirrors `PrinterConfig.VIEWING_SURFACE_SOLID_DEPTH_MM`. The local mesh prints
+ * the colour stack on the build plate with the backing above it, so every
+ * local object exposes its viewing surface as the slicer's "down" face.
+ */
+const VIEWING_SURFACE_SOLID_DEPTH_MM = 3.0;
+
+type LayerRange = ProductionFacts["layer_ranges"]["ranges"][number];
+type LayerRangeOptions = Omit<LayerRange, "min_z" | "max_z">;
+
+/**
+ * Keep the viewing side solid while the global sparse-infill density still
+ * records the requested value. The backend adds the same 100-percent ranges
+ * next to each viewing surface; for the 1.2 mm local backing the protected
+ * range covers the whole object, so the sliced result stays solid.
+ */
+function buildLocalLayerRanges(
+  layerRanges: ProductionFacts["layer_ranges"],
+  input: LocalWasmInput,
+  backingInfillDensityPercent: number,
+): ProductionFacts["layer_ranges"] {
+  if (backingInfillDensityPercent >= 100) return layerRanges;
+
+  const colorHeightMm = input.colorLayers * input.layerHeightMm;
+  const backingHeightMm = input.backingLayers * input.layerHeightMm;
+  const protectedDepthMm = Math.min(backingHeightMm, VIEWING_SURFACE_SOLID_DEPTH_MM);
+  const overrides: Array<{
+    min_z: number;
+    max_z: number;
+    options: LayerRangeOptions;
+  }> = layerRanges.ranges.map((range) => ({
+    min_z: range.min_z,
+    max_z: range.max_z,
+    options: {
+      ...(range.use_default_extruder === undefined
+        ? {}
+        : { use_default_extruder: range.use_default_extruder }),
+      ...(range.layer_height_mm === undefined
+        ? {}
+        : { layer_height_mm: range.layer_height_mm }),
+      ...(range.infill_density_percent === undefined
+        ? {}
+        : { infill_density_percent: range.infill_density_percent }),
+    },
+  }));
+  overrides.push({
+    min_z: 0,
+    max_z: colorHeightMm + protectedDepthMm,
+    options: { infill_density_percent: 100 },
+  });
+
+  const boundaries = [
+    ...new Set(
+      overrides.flatMap((override) => [override.min_z, override.max_z]),
+    ),
+  ].sort((a, b) => a - b);
+  const merged: LayerRange[] = [];
+  for (let index = 0; index < boundaries.length - 1; index += 1) {
+    const minZ = boundaries[index];
+    const maxZ = boundaries[index + 1];
+    if (maxZ <= minZ + 1e-9) continue;
+    const options: LayerRangeOptions = {};
+    for (const override of overrides) {
+      if (minZ >= override.min_z - 1e-9 && maxZ <= override.max_z + 1e-9) {
+        Object.assign(options, override.options);
+      }
+    }
+    if (Object.keys(options).length === 0) continue;
+    const previous = merged[merged.length - 1];
+    if (
+      previous &&
+      Math.abs(previous.max_z - minZ) <= 1e-9 &&
+      previous.use_default_extruder === options.use_default_extruder &&
+      previous.layer_height_mm === options.layer_height_mm &&
+      previous.infill_density_percent === options.infill_density_percent
+    ) {
+      previous.max_z = maxZ;
+      continue;
+    }
+    merged.push({ min_z: minZ, max_z: maxZ, ...options });
+  }
+  return {
+    model_index: layerRanges.model_index,
+    ranges: merged,
   };
 }
 
@@ -582,6 +677,9 @@ export function buildProductionRequest(facts: ProductionFacts, input: LocalWasmI
     throw new Error("Production facts did not include the selected material palette");
   }
   const sourceNames = uniqueSourceMaterialNames(facts.materials);
+  const backingInfillDensityPercent = normalizeLocalBackingInfillDensityPercent(
+    input.backingInfillDensityPercent,
+  );
   // The color band is five 0.08 mm layers. A palette can use a material only
   // in the bottom-most color layer; the profile's 0.2 mm first layer would
   // merge that layer into the one above it and BambuStudio drops the material
@@ -590,7 +688,18 @@ export function buildProductionRequest(facts: ProductionFacts, input: LocalWasmI
   const processSettings = {
     initial_layer_height: String(input.layerHeightMm),
     initial_layer_print_height: String(input.layerHeightMm),
+    sparse_infill_density: `${backingInfillDensityPercent}%`,
+    // BambuStudio rejects the template's default grid pattern at 100 percent;
+    // the backend's solid-backing export uses zig-zag for the same reason.
+    ...(backingInfillDensityPercent >= 100
+      ? { sparse_infill_pattern: "zig-zag" }
+      : {}),
   };
+  const layerRanges = buildLocalLayerRanges(
+    facts.layer_ranges,
+    input,
+    backingInfillDensityPercent,
+  );
   const project = {
     project_source: "fatcat_native",
     slicer_id: "BambuStudio",
@@ -644,11 +753,11 @@ export function buildProductionRequest(facts: ProductionFacts, input: LocalWasmI
         bbox_all: [facts.bbox_min[0], facts.bbox_min[1], facts.bbox_max[0], facts.bbox_max[1]],
         name: input.title,
       },
-      layer_config_ranges: facts.layer_ranges,
+      layer_config_ranges: layerRanges,
     },
     resource_roles: [],
   };
-  return { project, model, layer_ranges: facts.layer_ranges };
+  return { project, model, layer_ranges: layerRanges };
 }
 
 function onPipelineMessage(event: MessageEvent): void {

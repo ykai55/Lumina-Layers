@@ -498,6 +498,25 @@ model-object indexes while preserving source local height ranges.
 批量和拼图导出统一透传密度与几何上下文，共用合并 writer 重映射从 1 开始的
 模型对象序号并保留源对象局部高度区间。
 
+### Browser-local backing infill / 浏览器本地底板填充率
+
+The browser-local Production request writes the requested percentage to
+`Metadata/project_settings.config` as `sparse_infill_density` and adds the same
+`100%` layer-config ranges next to the viewing surface. The local path fixes the
+backing at `1.2 mm` and prints the colour stack on the build plate, so its
+protected range covers the whole object: a non-100 request stays solid in the
+sliced result. The backend additionally promotes the global value to `100%`
+when the complete backing fits inside the protected depth; the local file
+keeps the requested global value while the layer range enforces the same solid
+result.
+
+浏览器本地 Production 请求把用户选择的百分比写入
+`Metadata/project_settings.config` 的 `sparse_infill_density`，并在观赏面附近
+添加相同的 `100%` 层配置区间。本地路径固定 `1.2 mm` 底板，并把彩色层打印在
+热床上，因此保护区覆盖整个对象：非 100% 的请求在切片结果中仍保持实心。当
+整块底板位于保护深度内时，后端还会把全局值提升为 `100%`；本地文件保留用户
+请求的全局值，由层区间保证相同的实心结果。
+
 ### Turning it Off / 关闭方式
 
 - UI: **Settings → Slicer Settings → Base-plate layer-height modifier**（仅当

@@ -33,6 +33,7 @@ import {
   localMaxColorLayers,
   localSupportsMaterialCount,
   localSupportsQuantizeColors,
+  normalizeLocalBackingInfillDensityPercent,
 } from "./localCapabilities";
 import { applyLocalBambuDevice } from "./localDeviceSettings";
 import {
@@ -87,6 +88,7 @@ export interface LocalLumProjectPlan {
   layerHeightMm: number;
   quantizeColors: number;
   cleanupEnabled: boolean;
+  backingInfillDensityPercent: number;
   materialDirectories: string[];
   backingMaterialDirectoryName: string;
   device: ResolvedLocalBambuDevice;
@@ -575,6 +577,9 @@ export function inspectLocalLumProject(
     return { plan: null, issues };
   }
   const colorMode = localColorModeForMaterialCount(materialCount);
+  const backingInfillDensityPercent = normalizeLocalBackingInfillDensityPercent(
+    settings.backingInfillDensityPercent ?? 100,
+  );
   if (
     !colorMode ||
     colorLayers === null ||
@@ -602,6 +607,7 @@ export function inspectLocalLumProject(
       layerHeightMm: settings.layerHeightMm ?? SUPPORTED_LAYER_HEIGHT_MM,
       quantizeColors: settings.quantizeColors,
       cleanupEnabled: settings.cleanupEnabled ?? true,
+      backingInfillDensityPercent,
       materialDirectories: directories,
       backingMaterialDirectoryName,
       device,
@@ -623,6 +629,7 @@ function buildLocalProjectStatePatch(
     aspectRatio: plan.targetWidthMm / plan.targetHeightMm,
     spacer_thick: SUPPORTED_BACKING_MM,
     base_spacer_thick: SUPPORTED_BACKING_MM,
+    backing_infill_density_percent: plan.backingInfillDensityPercent,
     structure_mode: StructureMode.SINGLE_SIDED,
     separate_backing: false,
     backingOutput: "same_project",

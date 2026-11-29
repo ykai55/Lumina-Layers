@@ -20,7 +20,7 @@ import {
 import type { ConverterState } from "../stores/converter/types";
 import type { SettingsState } from "../stores/settingsStore";
 import { resolveSourceFile } from "../utils/sourceFileOrigins";
-import { localColorModeForMaterialCount } from "./localCapabilities";
+import { localColorModeForMaterialCount, normalizeLocalBackingInfillDensityPercent } from "./localCapabilities";
 import { buildSelectedMaterialArchive } from "./localMaterials";
 import { inspectLocalWasm } from "./prepareLocalExport";
 
@@ -226,6 +226,9 @@ export async function buildLocalLumProject(
     quantize_colors_unlocked: false,
     enable_cleanup: state.enable_cleanup !== false,
     spacer_thick: 1.2,
+    backing_infill_density_percent: normalizeLocalBackingInfillDensityPercent(
+      state.backing_infill_density_percent,
+    ),
     structure_mode: StructureMode.SINGLE_SIDED,
     separate_backing: false,
     backingOutput: "same_project",

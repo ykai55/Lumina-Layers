@@ -69,6 +69,7 @@ function converterPayload(
   directories: string[],
   layers = 5,
   quantizeColors = 48,
+  backingInfillDensityPercent = 100,
 ): JsonObject {
   return {
     files: {
@@ -111,6 +112,7 @@ function converterPayload(
       },
       geometry: {
         spacer_thick: 1.2,
+        backing_infill_density_percent: backingInfillDensityPercent,
         structure_mode: StructureMode.SINGLE_SIDED,
         separate_backing: false,
         backing_output: "same_project",
@@ -148,6 +150,7 @@ async function embeddedProjectBytes(
   directories = DIRECTORIES.slice(0, 4),
   layers = 5,
   quantizeColors = 48,
+  backingInfillDensityPercent = 100,
 ): Promise<Uint8Array> {
   const image = await createProjectAsset(
     "converter.image",
@@ -172,7 +175,7 @@ async function embeddedProjectBytes(
     documentId: "converter.main",
     kind: "converter",
     schemaVersion: 2,
-    payload: converterPayload(directories, layers, quantizeColors),
+    payload: converterPayload(directories, layers, quantizeColors, backingInfillDensityPercent),
     inputRevisionIds: [],
     resourceRefs: ["converter.image", "converter.original", "converter.materials"],
     requiredCapabilities: ["converter.recipe-v5"],
@@ -192,6 +195,7 @@ function localState(
     embeddedArchive?: Uint8Array;
     layers?: number;
     quantizeColors?: number;
+    backingInfillDensityPercent?: number;
   } = {},
 ): ConverterState {
   const layers = options.layers ?? 5;
@@ -208,6 +212,7 @@ function localState(
     aspectRatio: TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
     spacer_thick: 1.2,
     base_spacer_thick: 1.2,
+    backing_infill_density_percent: options.backingInfillDensityPercent ?? 100,
     structure_mode: StructureMode.SINGLE_SIDED,
     separate_backing: false,
     backingOutput: "same_project",
@@ -341,6 +346,7 @@ describe("buildLocalLumProject", () => {
     expect(exported.settings.quantizeColors).toBe(48);
     expect(exported.settings.cleanupEnabled).toBe(false);
     expect(exported.settings.spacerThick).toBe(1.2);
+    expect(exported.settings.backingInfillDensityPercent).toBe(100);
     expect(exported.settings.targetWidthMm).toBe(TARGET_WIDTH_MM);
     expect(exported.settings.targetHeightMm).toBe(TARGET_HEIGHT_MM);
     expect(exported.settings.device.printerModel).toBe("bambu-lab-x2d");
@@ -450,9 +456,41 @@ describe("buildLocalLumProject", () => {
     expect(input.quantizeColors).toBe(64);
   });
 
+  it("preserves a non-default backing infill density through import, export and import", async () => {
+    const fixture = await readLumProject(
+      await embeddedProjectBytes(DIRECTORIES.slice(0, 4), 5, 48, 35),
+    );
+    const inspected = inspectLocalLumProject(fixture);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan?.backingInfillDensityPercent).toBe(35);
+    importLocalLumProject(fixture, inspected.plan!);
+    expect(useConverterStore.getState().backing_infill_density_percent).toBe(35);
+
+    const result = await buildLocalLumProject(
+      useConverterStore.getState(),
+      useSettingsStore.getState(),
+    );
+    const exported = await readLumProject(result.bytes);
+    expect(exported.settings.backingInfillDensityPercent).toBe(35);
+
+    const reimported = inspectLocalLumProject(
+      exported,
+      TARGET_WIDTH_MM / TARGET_HEIGHT_MM,
+    );
+    expect(reimported.issues).toEqual([]);
+    expect(reimported.plan?.backingInfillDensityPercent).toBe(35);
+    importLocalLumProject(exported, reimported.plan!);
+    expect(useConverterStore.getState().backing_infill_density_percent).toBe(35);
+
+    const { input } = await buildLocalWasmInput(
+      useConverterStore.getState(),
+      useSettingsStore.getState(),
+    );
+    expect(input.backingInfillDensityPercent).toBe(35);
+  });
+
   it.each([
-    [4, ColorMode.FOUR_COLOR_RYBW],
-    [6, ColorMode.SIX_COLOR],
+    [4, ColorMode.FOUR_COLOR_RYBW],    [6, ColorMode.SIX_COLOR],
     [8, ColorMode.EIGHT_COLOR],
   ])(
     "builds a %i-material project from the offline catalog when no archive is embedded",

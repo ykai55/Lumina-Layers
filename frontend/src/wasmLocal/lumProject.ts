@@ -49,6 +49,7 @@ export interface LumProjectSettings {
   dynamicLayerCount: boolean | null;
   layerHeightMm: number | null;
   spacerThick: number | null;
+  backingInfillDensityPercent: number | null;
   structureMode: string | null;
   separateBacking: boolean | null;
   backingOutput: string | null;
@@ -465,6 +466,10 @@ export async function readLumProject(
       spacerThick: finiteNumber(
         geometry?.spacer_thick,
         "converter.payload.recipe.geometry.spacer_thick",
+      ),
+      backingInfillDensityPercent: finiteNumber(
+        geometry?.backing_infill_density_percent,
+        "converter.payload.recipe.geometry.backing_infill_density_percent",
       ),
       structureMode: optionalText(
         geometry?.structure_mode,

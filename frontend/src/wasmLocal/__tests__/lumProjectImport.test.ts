@@ -61,6 +61,7 @@ function converterPayload(options: {
   cleanup?: boolean;
   layerHeight?: number;
   spacerThick?: number;
+  backingInfillDensityPercent?: number;
   structureMode?: string;
   slicer?: string;
   printer?: string;
@@ -110,6 +111,8 @@ function converterPayload(options: {
       },
       geometry: {
         spacer_thick: options.spacerThick ?? 1.2,
+        backing_infill_density_percent:
+          options.backingInfillDensityPercent ?? 100,
         structure_mode: options.structureMode ?? StructureMode.SINGLE_SIDED,
         separate_backing: false,
         backing_output: "same_project",
@@ -203,6 +206,7 @@ describe("readLumProject", () => {
     expect(project.settings.targetHeightMm).toBe(60);
     expect(project.settings.layerCount).toBe(5);
     expect(project.settings.layerHeightMm).toBe(0.08);
+    expect(project.settings.backingInfillDensityPercent).toBe(100);
     expect(project.settings.cleanupEnabled).toBe(true);
     expect(project.settings.device.printerModel).toBe("bambu-lab-x2d");
   });
@@ -372,6 +376,20 @@ describe("importLocalLumProject", () => {
     const state = useConverterStore.getState();
     expect(state.quantize_colors).toBe(64);
     expect(localConverterStatePatch(state).quantize_colors).toBeUndefined();
+  });
+
+  it("maps a non-default backing infill density into the converter state", async () => {
+    const project = await readFixture({ backingInfillDensityPercent: 25 });
+    const inspected = inspectLocalLumProject(project);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan?.backingInfillDensityPercent).toBe(25);
+    importLocalLumProject(project, inspected.plan!);
+
+    const state = useConverterStore.getState();
+    expect(state.backing_infill_density_percent).toBe(25);
+
+    const { input } = await buildLocalWasmInput(state, useSettingsStore.getState());
+    expect(input.backingInfillDensityPercent).toBe(25);
   });
 
   it("preserves a disabled isolated-pixel cleanup toggle", async () => {

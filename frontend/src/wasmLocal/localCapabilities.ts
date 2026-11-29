@@ -31,6 +31,11 @@ export const LOCAL_QUANTIZE_MIN = 8;
 export const LOCAL_QUANTIZE_MAX = 255;
 export const LOCAL_DEFAULT_QUANTIZE_COLORS = 48;
 
+/** Mirrors the converter's backing-infill slider and store clamp. */
+export const LOCAL_BACKING_INFILL_MIN_PERCENT = 5;
+export const LOCAL_BACKING_INFILL_MAX_PERCENT = 100;
+export const LOCAL_BACKING_INFILL_DEFAULT_PERCENT = 100;
+
 export function localSupportsMaterialCount(count: number): boolean {
   return (LOCAL_MATERIAL_COUNTS as readonly number[]).includes(count);
 }
@@ -47,6 +52,20 @@ export function clampLocalQuantizeColors(count: number): number {
 
 export function localMaxColorLayers(count: number): number | null {
   return localSupportsMaterialCount(count) ? LOCAL_MAX_COLOR_LAYERS[count] ?? null : null;
+}
+
+/**
+ * Normalize a requested backing-infill percentage to the converter's safe
+ * integer range. The store and recipe importer already clamp, so this mainly
+ * protects direct worker input and older project files.
+ */
+export function normalizeLocalBackingInfillDensityPercent(value: unknown): number {
+  const numeric = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(numeric)) return LOCAL_BACKING_INFILL_DEFAULT_PERCENT;
+  return Math.min(
+    LOCAL_BACKING_INFILL_MAX_PERCENT,
+    Math.max(LOCAL_BACKING_INFILL_MIN_PERCENT, Math.round(numeric)),
+  );
 }
 
 /**
