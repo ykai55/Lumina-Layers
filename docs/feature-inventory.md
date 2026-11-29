@@ -56,8 +56,10 @@ session does not infer status from the old "current state" wording.
 | P2-15 local editing | Open |
 | P3 cloud/workshop/external | Open |
 
-Next queue: the remaining P0-4 controls, then P1-8 batch, P1-9 LUT/five-color,
-P1-10 Orca and custom templates, then P2 geometry/vector/calibration/editing.
+Next queue: P1-8 batch/multi-image, then P1-9 LUT/five-color (which unlocks the
+remaining precision/Hue controls), P1-10 Orca and custom templates, then P2
+geometry/vector/calibration/editing. The 30-layer and 6x8/8x7 questions remain
+in P1-6 as exact-vs-sampled catalog decisions.
 
 ## 1. Input and conversion core
 
@@ -332,7 +334,7 @@ optional enhancements, not prerequisites.
 | `offline-web` | P0-1 offline shell/material cache + offline reload test | P0 | None |
 | `local-preview` | P0-2 and P0-5: pre-generation color/layer preview, generated-result layer thumbnails, local 3MF 3D viewer | P0 | None for preview, layer thumbnails and 3D |
 | `local-device` | P0-3 static device profiles and picker | P0 | None |
-| `local-fixes` | P0-4 finish colour matching/hue/separate-backing while keeping controls visible; backing infill, cleanup and quantize are done | P0 | None |
+| `local-fixes` | P0-4 material-source controls are wired; LUT-only precision/Hue wait for P1-9; 30-layer exact/sampling remains P1-6 | P0 | P1-9 for LUT-specific controls |
 | `local-colors` | P1-6 6/8 correctness with limited layers | P1 | Local preview/validation harness |
 | `local-project` | P1-7 project import/export: `.lum` import and local export landed; revisions and the project workspace open | P1 | `.lum` parser + local persistence |
 | `local-lut` | P1-9 LUT management + five-color | P1 | LUT bundle/local storage |
