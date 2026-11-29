@@ -247,10 +247,12 @@ The local raster path now follows the backend high-fidelity order exactly:
 5. `quantize_high_fidelity_raster()` from
    `core/pipeline/processing_ops/raster_quantize.py` runs bilateral sigma 10,
    median kernel 0 and the shared K-Means quantizer;
-6. `count_visible_rgb()` over the full quantized grid supplies the
-   lexicographically sorted palette, the same colour set as
+6. `palette_scope="all"` (LUT) counts every quantized colour through
+   `count_visible_rgb()` on the full grid, the same colour set as
    `_unique_rgb_rows_fast` (including colours that survive only in
-   transparent regions);
+   transparent regions); material-archive runs use
+   `palette_scope="visible"` and `count_visible_rgb(quantized, mask_solid)`,
+   the same palette rule as `_run_material_archive_branch`;
 7. `match_centers()` resolves LUT indices and recipes;
 8. shared isolated-pixel cleanup runs on palette labels, then
    `mask_solid` (`alpha >= MIN_PRINTABLE_ALPHA`) writes `-1` air labels,
@@ -268,7 +270,11 @@ matrix and matched RGB with `LuminaImageProcessor.process_image()` on the same
 target width. A 200×150 transparent fixture repeats that comparison for
 `mask_solid`, palette/indices/recipes, the cleaned `material_matrix` including
 `-1` air cells, and matched RGB on non-air cells; it also asserts every air
-label is `-1`. The backend test `tests/test_raster_quantize_unit.py` pins the
+label is `-1`. The same fixture with `palette_scope="visible"` is compared with
+the shared `count_visible_rgb(quantized, mask_solid)` used by the
+material-archive branch: transparent-only quantized colours are absent, and
+opaque images keep identical all/visible palettes and labels. The backend test
+`tests/test_raster_quantize_unit.py` pins the
 extracted quantizer to the previous inline bilateral → median → K-Means
 sequence and pins `_calc_dimensions` to the shared scale. A second browser test
 patches the shared quantizer, asserts it is called once, and compares the

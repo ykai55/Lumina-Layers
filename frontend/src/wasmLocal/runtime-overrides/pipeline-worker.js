@@ -1069,6 +1069,7 @@ else:
         catalog_lab=catalog_lab,
         preview_max_width=preview_w,
         preview_max_height=preview_h,
+        palette_scope="all" if cfg.get("catalog_source") == "lut" else "visible",
     )
     rgb = analyzed["rgb"]
     th, tw = rgb.shape[:2]

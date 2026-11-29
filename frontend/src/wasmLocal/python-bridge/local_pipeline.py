@@ -142,20 +142,29 @@ def quantize_high_fidelity_palette(
     rgb: np.ndarray,
     mask_solid: np.ndarray,
     quantize_colors: int,
+    palette_scope: str = "visible",
 ) -> dict:
-    """Run the shared quantizer and derive the sorted quantized palette.
+    """Run the shared quantizer and derive the sorted palette for one scope.
 
-    The backend high-fidelity LUT branch matches every unique colour returned
-    by the quantizer, including colours that only survive in transparent
-    regions; those cells become ``-1`` air after cleanup. Keep the same full
-    palette here so LUT indices and recipes match ``process_image``.
+    ``palette_scope="all"`` matches every unique quantized colour, including
+    colours that only survive in transparent regions; this is the backend
+    high-fidelity LUT branch (``LuminaImageProcessor.process_image``) and those
+    cells become ``-1`` air after cleanup.
+
+    ``palette_scope="visible"`` uses ``count_visible_rgb(quantized,
+    mask_solid)``, the backend material-archive branch's palette rule.
     """
+    if palette_scope == "all":
+        palette_mask = np.ones(mask_solid.shape, dtype=bool)
+    elif palette_scope == "visible":
+        palette_mask = mask_solid
+    else:
+        raise ValueError(f"unknown palette scope: {palette_scope}")
     started = time.perf_counter()
     quantized = quantize_high_fidelity_raster(rgb, int(quantize_colors))
     quantize_ms = (time.perf_counter() - started) * 1000.0
     palette_started = time.perf_counter()
-    all_pixels = np.ones(mask_solid.shape, dtype=bool)
-    palette, counts = count_visible_rgb(quantized, all_pixels)
+    palette, counts = count_visible_rgb(quantized, palette_mask)
     labels = labels_for_palette(quantized, palette)
     palette_ms = (time.perf_counter() - palette_started) * 1000.0
     return {
@@ -180,8 +189,14 @@ def run_browser_high_fidelity_raster(
     catalog_lab: np.ndarray | None = None,
     preview_max_width: int = 300,
     preview_max_height: int = 375,
+    palette_scope: str = "visible",
 ) -> dict:
-    """Run decode, target resize, dynamic range, quantize and palette order."""
+    """Run decode, target resize, dynamic range, quantize and palette order.
+
+    ``palette_scope`` selects the backend branch being mirrored: ``"all"`` for
+    the high-fidelity LUT processor, ``"visible"`` for the material-archive
+    branch.
+    """
     prepared = load_high_fidelity_raster(
         image_bytes,
         target_width_mm=target_width_mm,
@@ -193,6 +208,7 @@ def run_browser_high_fidelity_raster(
         prepared["rgb"],
         prepared["mask_solid"],
         quantize_colors,
+        palette_scope=palette_scope,
     )
     preview_started = time.perf_counter()
     preview_labels = downsample_grid(

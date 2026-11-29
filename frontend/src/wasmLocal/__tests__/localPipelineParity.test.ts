@@ -65,6 +65,7 @@ local = run_browser_high_fidelity_raster(
     lut_rgb=loaded["_rgb"],
     preview_max_width=300,
     preview_max_height=375,
+    palette_scope="all",
 )
 palette = local["palette"]
 indices = match_centers(loaded["handle"], palette)
@@ -160,6 +161,7 @@ local = run_browser_high_fidelity_raster(
     lut_rgb=loaded["_rgb"],
     preview_max_width=300,
     preview_max_height=375,
+    palette_scope="all",
 )
 palette = local["palette"]
 indices = match_centers(loaded["handle"], palette)
@@ -233,6 +235,89 @@ print(json.dumps({
     )));
     expect(parity.pixelsPerMm).toBe(LOCAL_HIGH_FIDELITY_PIXELS_PER_MM);
     expect(parity.pixelScaleMm).toBeCloseTo(LOCAL_HIGH_FIDELITY_PIXEL_MM);
+  });
+
+  it("uses the visible palette for material-source runs", () => {
+    const scope = runPythonBridgeTest(`
+import json
+import numpy as np
+
+from core.pipeline.processing_ops.color_histogram import count_visible_rgb
+from local_pipeline import run_browser_high_fidelity_raster
+
+transparent_path = ${JSON.stringify(TRANSPARENT_IMAGE)}
+opaque_path = ${JSON.stringify(IMAGE)}
+transparent_raw = open(transparent_path, "rb").read()
+opaque_raw = open(opaque_path, "rb").read()
+
+material = run_browser_high_fidelity_raster(
+    transparent_raw,
+    target_width_mm=20.0,
+    quantize_colors=8,
+    auto_dynamic_range=False,
+    palette_scope="visible",
+)
+# The material-archive branch resolves its palette with this same shared
+# helper and mask; do not reimplement the rule in the test.
+visible, _counts = count_visible_rgb(material["quantized"], material["mask_solid"])
+all_palette, _all_counts = count_visible_rgb(
+    material["quantized"],
+    np.ones_like(material["mask_solid"], dtype=bool),
+)
+visible_rows = {tuple(row) for row in visible.tolist()}
+all_rows = {tuple(row) for row in all_palette.tolist()}
+transparent_only = sorted(all_rows - visible_rows)
+labels = material["labels"]
+
+opaque_all = run_browser_high_fidelity_raster(
+    opaque_raw,
+    target_width_mm=20.0,
+    quantize_colors=8,
+    auto_dynamic_range=False,
+    palette_scope="all",
+)
+opaque_visible = run_browser_high_fidelity_raster(
+    opaque_raw,
+    target_width_mm=20.0,
+    quantize_colors=8,
+    auto_dynamic_range=False,
+    palette_scope="visible",
+)
+
+print(json.dumps({
+    "paletteMatch": bool(np.array_equal(material["palette"], visible)),
+    "transparentOnlyCount": len(transparent_only),
+    "transparentOnlyAbsent": all(
+        tuple(row) not in visible_rows for row in transparent_only
+    ),
+    "labelRangeOk": bool(labels.size == 0 or int(labels.max()) < visible.shape[0]),
+    "opaquePaletteMatch": bool(
+        np.array_equal(opaque_all["palette"], opaque_visible["palette"])
+    ),
+    "opaqueLabelsMatch": bool(
+        np.array_equal(opaque_all["labels"], opaque_visible["labels"])
+    ),
+    "visiblePaletteSize": int(visible.shape[0]),
+    "allPaletteSize": int(all_palette.shape[0]),
+}))
+`) as {
+      paletteMatch: boolean;
+      transparentOnlyCount: number;
+      transparentOnlyAbsent: boolean;
+      labelRangeOk: boolean;
+      opaquePaletteMatch: boolean;
+      opaqueLabelsMatch: boolean;
+      visiblePaletteSize: number;
+      allPaletteSize: number;
+    };
+
+    expect(scope.paletteMatch).toBe(true);
+    expect(scope.transparentOnlyCount).toBeGreaterThan(0);
+    expect(scope.transparentOnlyAbsent).toBe(true);
+    expect(scope.labelRangeOk).toBe(true);
+    expect(scope.opaquePaletteMatch).toBe(true);
+    expect(scope.opaqueLabelsMatch).toBe(true);
+    expect(scope.allPaletteSize).toBeGreaterThan(scope.visiblePaletteSize);
   });
 
   it("uses the shared quantizer, nearest-neighbour resize and sorted palette", () => {

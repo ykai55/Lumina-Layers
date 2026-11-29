@@ -49,7 +49,7 @@
   },
   "overrides": {
     "src/wasmLocal/runtime-overrides/mesh-worker.js": "a1311a0cc2aee85e60662f6ebd1907d5a1e66db5524340900981ca6d03a6210b",
-    "src/wasmLocal/runtime-overrides/pipeline-worker.js": "81f2fe5ed81037ef6cb03ac18fcf7f4ed54ce4422286a8888c948c2c3c221d89"
+    "src/wasmLocal/runtime-overrides/pipeline-worker.js": "2f6f05b1436af9fb181fc88f7a836594ec74b0c0de1f64fef5705d1a7f2b18f6"
   },
   "generated": {
     "catalog_builder.py": "7b53e6c705f0d39f1dbbc53e40ffd58fd26b56475607044cc149c1a83155b9e5",
@@ -78,7 +78,7 @@
     "offline-runtime/vendor/pyodide/v0.28.0/pyodide.mjs": "e056e624b55134dd4723130594c4cb0f6cb7ed8d331a5653929a00fe0784469c",
     "offline-runtime/vendor/pyodide/v0.28.0/python_stdlib.zip": "1cc90fccf52e5145bd1bd3ef3540f5e1dd8bf17c5fc66c3e037802ef06ea62af",
     "offline-runtime/vendor/pyodide/v0.28.0/scipy-1.14.1-cp313-cp313-pyodide_2025_0_wasm32.whl": "4e1b9bf1d135ab3f81e65653988cdfe6fb05a703938b35d1397ab7b327dc2251",
-    "pipeline-worker.js": "81f2fe5ed81037ef6cb03ac18fcf7f4ed54ce4422286a8888c948c2c3c221d89",
+    "pipeline-worker.js": "2f6f05b1436af9fb181fc88f7a836594ec74b0c0de1f64fef5705d1a7f2b18f6",
     "results/expected_fixed.f64": "bc2ec67f4e25b99d63fad5d6e8ccfe31c2a7120ce90a8ec59c94c05aca0e5f02",
     "results/expected_indices.i64": "5ba79a69becea694954e0d18e2a2786f1cf9645984d9097b8c1ffdc149cf48ea",
     "results/expected_values.f64": "487ba33384c930717aa1d01d6dbc609cf55dbd22c1d83b120dfa2092b5fbcc04",
