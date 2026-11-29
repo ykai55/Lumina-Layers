@@ -47,7 +47,7 @@ session does not infer status from the old "current state" wording.
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
-| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete (JSON/NPY/NPZ, IndexedDB) and 4/6/8-color LUT apply in the local generation path are done; five-color query/apply and merge/compare remain open |
+| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete (JSON/NPY/NPZ, IndexedDB) and 4/6/8-color LUT apply in the local generation path are done; five-color query/apply and merge/compare remain open. Paused until the reuse corrections below land. |
 | P1-10 Orca/other targets + custom templates | Open |
 | P2-11 geometry ports | Open |
 | P2-12 vector input | Open |
@@ -61,6 +61,43 @@ five-color query/apply and merge/compare remain, which unlock the remaining
 precision/Hue controls), P1-10 Orca and custom templates, then P2
 geometry/vector/calibration/editing. The 30-layer and 6x8/8x7 questions remain
 in P1-6 as exact-vs-sampled catalog decisions.
+
+## Architecture reuse correction queue
+
+The local path is meant to be a browser bridge that reuses the existing
+implementation first. The first parallel implementation drifted: some browser
+modules reimplemented algorithms or readers that already exist in `core/`,
+`utils/` or the integration app. Do not continue P1-9 feature work until the
+high-priority corrections below are resolved.
+
+Rules for every correction and every later feature:
+
+1. Reuse existing React components, stores and hooks before adding a local
+   replacement.
+2. Pure Python/NumPy algorithms run in Pyodide with the original `core`/`utils`
+   modules; do not rewrite them in TypeScript unless Pyodide cannot run them.
+3. Rust/C++ code stays WASM/native; do not reimplement it in JS.
+4. Only browser-specific capabilities (IndexedDB, Service Worker, file/ZIP
+   download, browser-only viewer chrome) may be new code.
+5. A new module must name the existing code it replaces or explain why none can
+   be reused; add a fixture/hash/slice check against the existing implementation.
+6. After a bridge works, delete or demote the parallel implementation; do not
+   leave two active code paths for the same feature.
+
+| ID | Current local implementation | Reuse target | Priority | Status |
+|---|---|---|---|---|
+| A1 3D preview | New `local3mfPreview.ts` and `LocalWasm3DViewer.tsx` parse 3MF and render a separate Three.js viewer | Reuse `Scene3D`/the existing viewer; bridge the local mesh or GLB into it; keep only a thin browser loader if required | P0 | In progress |
+| A2 isolated cleanup | Local recipe-stack cleanup implemented in the pipeline worker | Call `core/isolated_pixel_cleanup.py` through Pyodide; keep only the worker adapter | P0 | Open |
+| A3 auto dynamic range | Local JS Cineon curve plus a Pyodide L table | Call `core/pipeline/processing_ops/dynamic_range_compressor.py` through Pyodide | P0 | Open |
+| A4 LUT parse/apply | New `localLutParser.ts` and `localLutApply.ts` reimplement LUT parsing, recipe reconstruction and nearest matching | Reuse `utils/lut_manager.py` and the existing LUT/stack assets in Pyodide; keep IndexedDB/file UI as browser glue | P1 | Open |
+| A5 `.lum` parser | New `lumProject.ts` duplicates the integration-app `.lum` reader | Reuse/share the integration-app `lum-project.js` reader; keep only import/export mapping glue | P1 | Open |
+| A6 batch UI/results | New local batch panel duplicates result presentation | Reuse existing batch stores/components for rows/results; keep only the browser queue/ZIP transport | P1 | Open |
+| A7 browser-only infra | Service Worker, IndexedDB LUT storage, ZIP download, static device table, preview panel chrome | Keep: no equivalent backend module; document the boundary | Keep | Accepted |
+| A8 worker overrides | `pipeline-worker.js`/`mesh-worker.js` are tracked copies with local patches | Audit against the kernel source; keep only patches that cannot live in shared modules | P1 | Open |
+
+P1-9 five-color/merge/compare remains paused until A1–A3 are complete and A4/A5
+have a concrete bridge plan. The next queue is A1, A2/A3, then A4/A5, then
+resume P1-9.
 
 ## 1. Input and conversion core
 
