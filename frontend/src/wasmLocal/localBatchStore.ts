@@ -1,0 +1,245 @@
+import { create } from "zustand";
+import { useConverterStore } from "../stores/converter";
+import { useSettingsStore } from "../stores/settingsStore";
+import {
+  cancelLocalWasm,
+  generateLocalProduction3mf,
+  isLocalWasmRunning,
+} from "./localExport";
+import {
+  buildLocalBatchArchive,
+  localBatchPlanSignature,
+  planLocalBatch,
+  runLocalBatchPlan,
+  type LocalBatchArchive,
+  type LocalBatchFilePlan,
+  type LocalBatchOutcome,
+} from "./localBatch";
+import {
+  buildLocalMaterialBundle,
+  buildLocalWasmInputForPlan,
+  type LocalWasmIssue,
+} from "./prepareLocalExport";
+import { useLocalWasmUi } from "./uiStore";
+
+export type LocalBatchStatus =
+  | "pending"
+  | "running"
+  | "success"
+  | "failed"
+  | "skipped"
+  | "cancelled";
+
+export interface LocalBatchFileState {
+  index: number;
+  sourceName: string;
+  title: string;
+  status: LocalBatchStatus;
+  progress: string | null;
+  error: string | null;
+  issues: LocalWasmIssue[];
+  output: string | null;
+  bytes: number | null;
+}
+
+interface LocalBatchUiState {
+  running: boolean;
+  cancelRequested: boolean;
+  signature: string;
+  files: LocalBatchFileState[];
+  result: LocalBatchArchive | null;
+  error: string | null;
+  start: () => Promise<void>;
+  cancel: () => void;
+  reset: () => void;
+}
+
+let batchToken = 0;
+
+function idleState(): Pick<
+  LocalBatchUiState,
+  "running" | "cancelRequested" | "files" | "result" | "error"
+> {
+  return {
+    running: false,
+    cancelRequested: false,
+    files: [],
+    result: null,
+    error: null,
+  };
+}
+
+function initialFiles(plan: LocalBatchFilePlan[]): LocalBatchFileState[] {
+  return plan.map((item) => ({
+    index: item.index,
+    sourceName: item.file.name,
+    title: item.title,
+    status: item.available ? "pending" : "skipped",
+    progress: null,
+    error: null,
+    issues: item.issues,
+    output: null,
+    bytes: null,
+  }));
+}
+
+function applyOutcomes(
+  files: LocalBatchFileState[],
+  outcomes: LocalBatchOutcome[],
+): LocalBatchFileState[] {
+  return files.map((file, index) => {
+    const outcome = outcomes[index];
+    if (!outcome) return file;
+    if (outcome.status === "success" && outcome.output) {
+      return {
+        ...file,
+        status: "success",
+        progress: null,
+        error: null,
+        output: outcome.output.filename,
+        bytes: outcome.output.bytes.length,
+        issues: [],
+      };
+    }
+    return {
+      ...file,
+      status: outcome.status,
+      progress: null,
+      error: outcome.error ?? null,
+      issues: outcome.issues ?? file.issues,
+    };
+  });
+}
+
+/**
+ * Shared batch state for the local action bar. The queue snapshot is taken
+ * when the run starts; files and plan settings that change during a run are
+ * applied by the next start, while the panel drops a stale completed result.
+ */
+export const useLocalBatchStore = create<LocalBatchUiState>((set, get) => ({
+  running: false,
+  cancelRequested: false,
+  signature: "",
+  files: [],
+  result: null,
+  error: null,
+  start: async () => {
+    if (get().running) return;
+    const state = useConverterStore.getState();
+    const settings = useSettingsStore.getState();
+    const pixelScaleMm = useLocalWasmUi.getState().highFidelity ? 0.2 : 0.4;
+    const plan = planLocalBatch(state, settings, pixelScaleMm);
+    if (plan.files.length === 0) {
+      set({ error: "local_batch_no_files" });
+      return;
+    }
+    if (isLocalWasmRunning()) {
+      set({ error: "local_batch_busy" });
+      return;
+    }
+    const token = ++batchToken;
+    set({
+      running: true,
+      cancelRequested: false,
+      signature: localBatchPlanSignature(plan),
+      files: initialFiles(plan.files),
+      result: null,
+      error: null,
+    });
+    try {
+      const materials = await buildLocalMaterialBundle(
+        state,
+        plan.files[0].plan.materialDirectories,
+      );
+      if (token !== batchToken) return;
+      if (get().cancelRequested) {
+        set((current) => ({
+          ...idleState(),
+          files: current.files.map((file) =>
+            file.status === "pending" ? { ...file, status: "cancelled" } : file,
+          ),
+          signature: current.signature,
+        }));
+        return;
+      }
+      const run = await runLocalBatchPlan(plan, {
+        buildInput: async (file) =>
+          buildLocalWasmInputForPlan(file.plan, file.file, materials),
+        generate: generateLocalProduction3mf,
+        isCancelled: () => token !== batchToken || get().cancelRequested,
+        onUpdate: (index, update) => {
+          if (token !== batchToken) return;
+          set((current) => ({
+            files: current.files.map((file) =>
+              file.index === index
+                ? {
+                    ...file,
+                    status: update.status ?? file.status,
+                    progress: update.progress === undefined
+                      ? file.progress
+                      : update.progress,
+                  }
+                : file,
+            ),
+          }));
+        },
+      });
+      if (token !== batchToken) return;
+      const files = applyOutcomes(get().files, run.outcomes);
+      set({ files });
+      if (run.cancelled || get().cancelRequested) {
+        set({
+          running: false,
+          cancelRequested: false,
+          result: null,
+          error: null,
+        });
+        return;
+      }
+      const succeeded = run.outcomes.some((outcome) => outcome.status === "success");
+      if (!succeeded) {
+        set({
+          running: false,
+          cancelRequested: false,
+          files,
+          error: "local_batch_all_failed",
+        });
+        return;
+      }
+      const archive = buildLocalBatchArchive({
+        outcomes: run.outcomes,
+        createdAt: new Date().toISOString(),
+      });
+      set({
+        running: false,
+        cancelRequested: false,
+        files,
+        result: archive,
+        error: null,
+      });
+    } catch (cause) {
+      if (token !== batchToken) return;
+      const message = cause instanceof Error ? cause.message : String(cause);
+      set((current) => ({
+        running: false,
+        cancelRequested: false,
+        error: message,
+        files: current.files.map((file) =>
+          file.status === "pending" || file.status === "running"
+            ? { ...file, status: "failed", progress: null, error: message }
+            : file,
+        ),
+      }));
+    }
+  },
+  cancel: () => {
+    if (!get().running) return;
+    set({ cancelRequested: true });
+    cancelLocalWasm();
+  },
+  reset: () => {
+    if (get().running) return;
+    batchToken += 1;
+    set({ ...idleState(), signature: "" });
+  },
+}));

@@ -47,11 +47,12 @@ are gitignored. The offline material catalog is served from
 `/offline-materials/catalog.json`; `listGradientCardMaterials` uses it instead of
 the backend when LOCAL_ONLY is true.
 
-The local converter supports a single raster image, four, six, or eight offline
-materials, one backing, 4-Color RYBW / six-color / 8-Color Max palette metadata
-for those counts, 8–255 quantized colours (48 by default), 0.08 mm colour
-layers, 1.2 mm backing, standard 0.4 mm/px or high-fidelity 0.2 mm/px, and a
-bundled BambuStudio device set. Isolated pixel cleanup uses the existing
+The local converter supports a single raster image or the existing multi-image
+batch list, four, six, or eight offline materials, one backing, 4-Color RYBW /
+six-color / 8-Color Max palette metadata for those counts, 8–255 quantized
+colours (48 by default), 0.08 mm colour layers, 1.2 mm backing, standard
+0.4 mm/px or high-fidelity 0.2 mm/px, and a bundled BambuStudio device set.
+Isolated pixel cleanup uses the existing
 control in the local pipeline: target labels are resolved to their recipe
 stacks, strict 8-neighbour stack outliers are replaced by the neighbour mode
 in both the preview and mesh label grids before geometry is built, and toggling
@@ -67,8 +68,27 @@ materials; generation is enabled for four, six, or eight, while five or seven
 materials stay rejected.
 On mount it normalizes persisted hybrid settings to this subset. It generates a
 Production 3MF entirely in the browser. Unsupported modes (dynamic layers,
-relief, outline, cloisonné, coating, loop, magnets, puzzle, large format, model
-surface, batch) are not exposed.
+relief, outline, cloisonné, coating, loop, magnets, puzzle, large format and
+model surface) are not exposed.
+
+With two or more images selected, the existing batch file list stays active and
+the local action bar gains **Generate batch ZIP**. It snapshots the current
+materials and settings, runs each image sequentially on the same Pyodide/Rust
+worker pair, and reports per-file status. The ZIP contains one Production 3MF
+per successful image plus `manifest.json`, which records the source name, output
+entry, Production/core state, byte count, SHA-256, shared settings, warnings,
+validation issues and any failure. A failed or unsupported image does not stop
+the rest of the queue. A separate-backing image contributes its own nested
+`...-separate-backing-production.zip` entry instead of flattening
+`plate_1_model.3mf` and `plate_2_backing.3mf`, so two images cannot overwrite
+each other's plate files. Filenames are made filesystem-safe and de-duplicated
+before the ZIP is written.
+
+Batch cancellation stops the active file and does not write a batch ZIP; the
+rows already completed keep their status for inspection. The batch keeps only
+each finished 3MF's bytes and metadata, and drops its preview/layer maps as it
+moves to the next image. The single-image dialog is unchanged and still uses
+the same worker caches when it follows a batch run.
 
 The upload/drop zone also accepts a `.lum` project in this build. The project
 ZIP (`manifest.json`, converter document, primary image and `materials.zip`) is

@@ -72,7 +72,6 @@ export function localConverterStatePatch(
   if (state.fridge_magnets.length > 0) patch.fridge_magnets = [];
   if (state.puzzleEnabled) patch.puzzleEnabled = false;
   if (state.largeFormatEnabled) patch.largeFormatEnabled = false;
-  if (state.batchMode) patch.batchMode = false;
 
   if (state.replacement_regions.length > 0) patch.replacement_regions = [];
   if (state.recipe_overrides.length > 0) patch.recipe_overrides = [];

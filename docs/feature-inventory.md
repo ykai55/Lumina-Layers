@@ -46,7 +46,7 @@ session does not infer status from the old "current state" wording.
 | P0-5 local 3D preview | Done |
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
-| P1-8 batch/multi-image | Open |
+| P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
 | P1-9 LUT management + five-color | Open |
 | P1-10 Orca/other targets + custom templates | Open |
 | P2-11 geometry ports | Open |
@@ -56,8 +56,8 @@ session does not infer status from the old "current state" wording.
 | P2-15 local editing | Open |
 | P3 cloud/workshop/external | Open |
 
-Next queue: P1-8 batch/multi-image, then P1-9 LUT/five-color (which unlocks the
-remaining precision/Hue controls), P1-10 Orca and custom templates, then P2
+Next queue: P1-9 LUT/five-color (which unlocks the remaining precision/Hue
+controls), P1-10 Orca and custom templates, then P2
 geometry/vector/calibration/editing. The 30-layer and 6x8/8x7 questions remain
 in P1-6 as exact-vs-sampled catalog decisions.
 
@@ -69,7 +69,7 @@ in P1-6 as exact-vs-sampled catalog decisions.
 | RAW (CR2/NEF/ARW and similar) | Backend `rawpy` | Needs port | Python/native; no browser libraw in the bundle | None |
 | SVG/vector input | Backend `core/vector_engine` | Needs port | Python + shapely/trimesh/cv2; native `lumina-svg-core` | None |
 | Crop and rotate | Browser canvas/JS | Local now | JS | None |
-| Multiple images / batch | Backend batch; local runs one image | Local possible, not wired | JS queue + Pyodide/WASM | None |
+| Multiple images / batch | The existing batch file list runs sequentially in the local page; one Production 3MF per successful image, a `manifest.json` with per-file status/errors, and a nested ZIP for separate-backing images | Local now | JS queue + Pyodide/WASM | None |
 | Width, height, aspect, pixel density | Works in the local page | Local now | JS + Pyodide | None |
 | `.lum` project import | Browser parser and LOCAL_ONLY import of the primary image, embedded materials, dimensions, colour layers and Bambu device; parser lives in `frontend/src/wasmLocal` | Local now | JS + fflate | None |
 | `.lum` project export/save | LOCAL_ONLY writes the supported converter subset as a content-addressed `.lum` ZIP, reusing an imported material archive or building one from the offline catalog; revision history and the project workspace remain backend `/projects` | Local now (export only) | JS + fflate + Web Crypto | Local backend for revisions |
@@ -132,7 +132,7 @@ in P1-6 as exact-vs-sampled catalog decisions.
 | Bambu Production 3MF | Works for four, six, and eight materials in the local page | Local now | Rust/WASM + Pyodide | None |
 | Orca / other slicer targets | Backend/FatCat | Needs port | Python/FatCat | None |
 | Printer, nozzle and build-plate selection | Compact BambuStudio picker in the local action bar; the hybrid app still uses `/api/system` | Local now | Bundled static subset of `machine_registry/registry.json` | None |
-| Batch / multiple images | Backend | Local possible, not wired | Sequential JS queue + workers | None |
+| Batch / multiple images | Runs the existing multi-image list sequentially on the shared worker pair and writes `lumina-local-batch-<timestamp>.zip`; failures stay in `manifest.json` and successful outputs remain | Local now | Sequential JS queue + workers + fflate | None |
 | Project import | LOCAL_ONLY accepts a `.lum` file in the existing uploader, parses it with fflate and maps the supported converter subset | Local now (import) | JS + fflate | None |
 | Project save/load/revisions | LOCAL_ONLY exports the supported converter subset as `.lum`; save targets, revision history and the full project workspace remain backend `/projects` | Local now (export) / backend for revisions | JS + backend project storage | Local backend |
 | Project sharing / contribution | Community/contribution service | External only | HTTP | Contribution service |
@@ -295,8 +295,25 @@ optional enhancements, not prerequisites.
      workspace remain backend/hybrid work.
    - Local project persistence and a local project workspace are still open.
 8. **Batch and multi-image queue**
-   - Sequential runs with one worker pair.
-   - Per-file result summary and retry.
+   - Done: the existing multi-image batch state runs inside the local page
+     without a backend. Each file is planned against the same material/settings
+     snapshot and runs sequentially on the shared pipeline/mesh worker pair, so
+     the image and material/catalog caches are reused between images.
+   - Output is `lumina-local-batch-<timestamp>.zip`: one Production 3MF per
+     successful same-project image and `manifest.json` with per-file status,
+     output entry, byte count, SHA-256, shared settings, warnings, validation
+     issues and errors. A failed or unsupported image stays in the manifest and
+     does not stop later files. A separate-backing image stays one nested
+     `...-separate-backing-production.zip` entry rather than flattening its
+     `plate_1_model.3mf` / `plate_2_backing.3mf` into the batch root.
+   - The action bar shows per-file pending/running/done/failed/skipped status
+     and progress. Cancel stops the current file, marks the remaining files
+     cancelled and produces no partial ZIP; completed rows stay inspectable.
+   - The single-image dialog remains the unchanged path. Running the batch
+     again after changing the file list or shared settings starts from a fresh
+     plan and invalidates the old ZIP. A per-file retry is not a separate
+     action; rerunning the batch retries failures together with the other
+     images.
 9. **Local LUT management and five-color**
    - Bundle or import LUT files into OPFS/IndexedDB.
    - Port merge/compare/query math to Pyodide or JS.

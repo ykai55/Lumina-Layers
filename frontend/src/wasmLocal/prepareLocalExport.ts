@@ -77,7 +77,7 @@ function isSvg(file: File): boolean {
   return file.type.toLowerCase() === "image/svg+xml" || /\.svg$/i.test(file.name);
 }
 
-function safeTitle(file: File | null): string {
+export function localSafeTitle(file: File | null): string {
   const raw = (file?.name || "lumina").replace(/\.[^.]+$/, "");
   const cleaned = raw
     .replace(/\p{Cc}/gu, "")
@@ -203,7 +203,6 @@ export function inspectLocalWasm(
   }
   if (state.puzzleEnabled) issues.push({ key: "local_wasm_issue_puzzle" });
   if (state.largeFormatEnabled) issues.push({ key: "local_wasm_issue_large_format" });
-  if (state.batchMode) issues.push({ key: "local_wasm_issue_batch" });
   if (
     state.replacement_regions.length > 0 ||
     state.recipe_overrides.length > 0 ||
@@ -239,7 +238,7 @@ export function inspectLocalWasm(
     available: issues.length === 0,
     issues,
     warnings,
-    title: safeTitle(state.imageFile),
+    title: localSafeTitle(state.imageFile),
     targetWidthMm,
     targetHeightMm,
     meshWidth: mesh.width,
@@ -273,6 +272,94 @@ export function inspectLocalWasm(
   };
 }
 
+export interface LocalMaterialBundle {
+  bytes: Uint8Array;
+  filename: string;
+  materialTypes: string[];
+}
+
+/**
+ * Resolve the material archive once per batch. The archive depends on the
+ * selected source, not on the individual image, so a multi-image run can reuse
+ * the same bytes and let the pipeline worker keep its material/catalog cache.
+ */
+export async function buildLocalMaterialBundle(
+  state: ConverterState,
+  materialDirectories: string[],
+): Promise<LocalMaterialBundle> {
+  const embedded = boundProjectResources(state).materials;
+  if (!embedded) {
+    return buildSelectedMaterialArchive(state);
+  }
+  const bytes = new Uint8Array(await embedded.arrayBuffer());
+  const materialTypes: string[] = [];
+  try {
+    const files = unzipSync(bytes);
+    const decoder = new TextDecoder();
+    for (const directory of materialDirectories) {
+      const candidates = [
+        `materials/${directory}/material.json`,
+        `${directory}/material.json`,
+      ];
+      const path = candidates.find((candidate) => files[candidate]);
+      if (!path) {
+        materialTypes.push("");
+        continue;
+      }
+      try {
+        const material = JSON.parse(decoder.decode(files[path])) as {
+          material_type?: string;
+        };
+        materialTypes.push(material.material_type || "");
+      } catch {
+        materialTypes.push("");
+      }
+    }
+  } catch {
+    return { bytes, filename: embedded.name, materialTypes: [] };
+  }
+  return { bytes, filename: embedded.name, materialTypes };
+}
+
+/** Combine one validated per-image plan with a material bundle. */
+export function buildLocalWasmInputForPlan(
+  plan: LocalWasmPlan,
+  image: File,
+  materials: LocalMaterialBundle,
+): LocalWasmInput {
+  if (!plan.available || !plan.colorMode) {
+    throw new Error(plan.issues[0]?.key || "local_wasm_issue_unavailable");
+  }
+  return {
+    title: plan.title,
+    image,
+    materialsBytes: materials.bytes,
+    materialsFilename: materials.filename,
+    materialTypes: materials.materialTypes,
+    materialDirectories: plan.materialDirectories,
+    backingIndex: plan.backingIndex,
+    targetWidthMm: plan.targetWidthMm,
+    targetHeightMm: plan.targetHeightMm,
+    meshWidth: plan.meshWidth,
+    meshHeight: plan.meshHeight,
+    pixelScaleMm: plan.pixelScaleMm,
+    layerHeightMm: plan.layerHeightMm,
+    colorLayers: plan.colorLayers,
+    backingLayers: plan.backingLayers,
+    colorMode: plan.colorMode,
+    quantizeColors: plan.quantizeColors,
+    enableCleanup: plan.enableCleanup,
+    autoDynamicRange: plan.autoDynamicRange,
+    backingInfillDensityPercent: plan.backingInfillDensityPercent,
+    separateBacking: plan.separateBacking,
+    backingOutput: plan.backingOutput,
+    nozzleSizeMm: Number(plan.nozzleSize) || 0.4,
+    machineUid: plan.machineUid,
+    nozzleUid: plan.nozzleUid,
+    buildPlateUid: plan.buildPlateUid,
+  };
+}
+
 export async function buildLocalWasmInput(
   state: ConverterState,
   settings: SettingsState,
@@ -282,74 +369,9 @@ export async function buildLocalWasmInput(
   if (!plan.available || !state.imageFile || !plan.colorMode) {
     throw new Error(plan.issues[0]?.key || "local_wasm_issue_unavailable");
   }
-  const colorMode = plan.colorMode;
-  const embedded = boundProjectResources(state).materials;
-  let materialsBytes: Uint8Array;
-  let materialsFilename: string;
-  let materialTypes: string[] = [];
-  if (embedded) {
-    materialsBytes = new Uint8Array(await embedded.arrayBuffer());
-    materialsFilename = embedded.name;
-    try {
-      const files = unzipSync(materialsBytes);
-      const decoder = new TextDecoder();
-      for (const directory of plan.materialDirectories) {
-        const candidates = [
-          `materials/${directory}/material.json`,
-          `${directory}/material.json`,
-        ];
-        const path = candidates.find((candidate) => files[candidate]);
-        if (!path) {
-          materialTypes.push("");
-          continue;
-        }
-        try {
-          const material = JSON.parse(decoder.decode(files[path])) as {
-            material_type?: string;
-          };
-          materialTypes.push(material.material_type || "");
-        } catch {
-          materialTypes.push("");
-        }
-      }
-    } catch {
-      materialTypes = [];
-    }
-  } else {
-    const exported = await buildSelectedMaterialArchive(state);
-    materialsBytes = exported.bytes;
-    materialsFilename = exported.filename;
-    materialTypes = exported.materialTypes;
-  }
+  const materials = await buildLocalMaterialBundle(state, plan.materialDirectories);
   return {
     plan,
-    input: {
-      title: plan.title,
-      image: state.imageFile,
-      materialsBytes,
-      materialsFilename,
-      materialTypes,
-      materialDirectories: plan.materialDirectories,
-      backingIndex: plan.backingIndex,
-      targetWidthMm: plan.targetWidthMm,
-      targetHeightMm: plan.targetHeightMm,
-      meshWidth: plan.meshWidth,
-      meshHeight: plan.meshHeight,
-      pixelScaleMm: plan.pixelScaleMm,
-      layerHeightMm: plan.layerHeightMm,
-      colorLayers: plan.colorLayers,
-      backingLayers: plan.backingLayers,
-      colorMode,
-      quantizeColors: plan.quantizeColors,
-      enableCleanup: plan.enableCleanup,
-      autoDynamicRange: plan.autoDynamicRange,
-      backingInfillDensityPercent: plan.backingInfillDensityPercent,
-      separateBacking: plan.separateBacking,
-      backingOutput: plan.backingOutput,
-      nozzleSizeMm: Number(plan.nozzleSize) || 0.4,
-      machineUid: plan.machineUid,
-      nozzleUid: plan.nozzleUid,
-      buildPlateUid: plan.buildPlateUid,
-    },
+    input: buildLocalWasmInputForPlan(plan, state.imageFile, materials),
   };
 }

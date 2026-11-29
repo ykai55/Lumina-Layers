@@ -16,6 +16,8 @@ import { useWorkspaceMode } from "../../hooks/useWorkspaceMode"
 import { LOCAL_ONLY } from "../../wasmLocal/localMode"
 import { localSupportsMaterialCount } from "../../wasmLocal/localCapabilities"
 import LocalDevicePicker from "../../wasmLocal/LocalDevicePicker"
+import LocalBatchPanel from "../../wasmLocal/LocalBatchPanel"
+import { useLocalBatchStore } from "../../wasmLocal/localBatchStore"
 import { openLocalWasmDialog, useLocalWasmUi } from "../../wasmLocal/uiStore"
 import { useLocalWasmPlan } from "../../wasmLocal/useLocalWasmPlan"
 import { startLocalPreviewRun } from "../../wasmLocal/localPreview"
@@ -100,6 +102,7 @@ export default function ActionBar() {
   const batchLoading = useConverterStore((s) => s.batchLoading)
   const batchResult = useConverterStore((s) => s.batchResult)
   const submitBatch = useConverterStore((s) => s.submitBatch)
+  const localBatchRunning = useLocalBatchStore((s) => s.running)
 
   const fetchLayerImages = useConverterStore((s) => s.fetchLayerImages)
   const layerImagesLoading = useConverterStore((s) => s.layerImagesLoading)
@@ -226,13 +229,14 @@ export default function ActionBar() {
   if (LOCAL_ONLY) {
     const localMaterialCount = selectedMaterialDirNames.length;
     const localMaterialsReady = localSupportsMaterialCount(localMaterialCount);
+    const localBatchActive = batchFiles.length > 0;
     return (
       <div className="flex flex-col gap-3">
         <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
           {t("local_only_action_hint")}
         </p>
         <LocalDevicePicker />
-        {!canSubmit && (
+        {!canSubmit && !localBatchActive && (
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {localMaterialCount > 0 && !localMaterialsReady
               ? t("local_only_need_materials")
@@ -244,12 +248,19 @@ export default function ActionBar() {
             label={t("slicer_generate_download_3mf")}
             variant="primary"
             onClick={() => openLocalWasmDialog(true)}
-            disabled={!canSubmit || !localMaterialsReady || isLoading || isGenerating}
+            disabled={
+              !canSubmit ||
+              !localMaterialsReady ||
+              isLoading ||
+              isGenerating ||
+              localBatchRunning
+            }
             className="min-h-9 flex-1 px-4 py-2"
             data-testid="local-wasm-open"
           />
           <LocalPreviewButton />
         </div>
+        {localBatchActive && <LocalBatchPanel />}
         <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
           {t("local_only_action_note")}
         </p>

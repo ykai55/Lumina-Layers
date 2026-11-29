@@ -486,6 +486,14 @@ describe("localConverterStatePatch", () => {
     ).not.toHaveProperty("backingOutput");
   });
 
+  it("keeps the existing batch file list and mode for the local queue", () => {
+    const patch = localConverterStatePatch(
+      state({ batchMode: true, batchFiles: [new File(["a"], "a.png", { type: "image/png" })] }),
+    );
+    expect(patch).not.toHaveProperty("batchMode");
+    expect(patch).not.toHaveProperty("batchFiles");
+  });
+
   it("keeps an in-range quantize count and clamps a persisted one", () => {
     expect(localConverterStatePatch(state({ quantize_colors: 64 })).quantize_colors)
       .toBeUndefined();

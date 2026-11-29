@@ -7111,6 +7111,86 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "项目未内嵌材料包：只读取所选耗材档案数据，生成仍在浏览器内完成。",
     en: "No embedded material bundle: only the selected material data is fetched; generation still runs in the browser.",
   },
+  local_image_preview_failed: {
+    zh: "浏览器无法解码这张图片，请换用 PNG、JPG、WebP、GIF 或 BMP。",
+    en: "The browser could not decode this image; use PNG, JPG, WebP, GIF, or BMP.",
+  },
+  local_batch_hint: {
+    zh: "批量模式：按当前设置依次在浏览器内生成 {count} 张图片，结果打包为一个 ZIP；每张图片使用同一组耗材与参数。",
+    en: "Batch mode: generate {count} images sequentially in the browser with the current settings and pack the results into one ZIP; every image uses the same materials and parameters.",
+  },
+  local_batch_generate: {
+    zh: "批量生成 ZIP",
+    en: "Generate batch ZIP",
+  },
+  local_batch_cancel: {
+    zh: "取消批量生成",
+    en: "Cancel batch",
+  },
+  local_batch_file_list_label: {
+    zh: "批量文件状态",
+    en: "Batch file status",
+  },
+  local_batch_status_pending: {
+    zh: "等待",
+    en: "Pending",
+  },
+  local_batch_status_running: {
+    zh: "生成中",
+    en: "Generating",
+  },
+  local_batch_status_success: {
+    zh: "完成",
+    en: "Done",
+  },
+  local_batch_status_failed: {
+    zh: "失败",
+    en: "Failed",
+  },
+  local_batch_status_skipped: {
+    zh: "已跳过",
+    en: "Skipped",
+  },
+  local_batch_status_cancelled: {
+    zh: "已取消",
+    en: "Cancelled",
+  },
+  local_batch_all_unavailable: {
+    zh: "当前批次没有可本地生成的图片；请检查上方文件状态。",
+    en: "No image in this batch can use the local path; check the file statuses above.",
+  },
+  local_batch_all_failed: {
+    zh: "没有成功生成的图片；请查看上方文件状态。",
+    en: "No image generated successfully; check the file statuses above.",
+  },
+  local_batch_no_files: {
+    zh: "请先添加至少一张图片。",
+    en: "Add at least one image first.",
+  },
+  local_batch_busy: {
+    zh: "另一个本地生成任务正在运行，请等待它结束或取消。",
+    en: "Another browser-local generation is already running; wait for it to finish or cancel it.",
+  },
+  local_batch_result_summary: {
+    zh: "批量完成：{succeeded} / {total} 张成功",
+    en: "Batch complete: {succeeded} of {total} images succeeded",
+  },
+  local_batch_result_failures: {
+    zh: "有 {failed} 张图片未生成；失败原因已写入 ZIP 内的 manifest.json。",
+    en: "{failed} images were not generated; the reasons are recorded in manifest.json inside the ZIP.",
+  },
+  local_batch_result_note: {
+    zh: "ZIP 内每个成功图片对应一个 Production 3MF；独立背板图片保留为嵌套 ZIP，不会与其他图片的板件文件混合。",
+    en: "Each successful image has one Production 3MF in the ZIP; a separate-backing image stays a nested ZIP so its plate files cannot collide with another image's plates.",
+  },
+  local_batch_download: {
+    zh: "下载批量 ZIP",
+    en: "Download batch ZIP",
+  },
+  local_batch_clear: {
+    zh: "清除批量结果",
+    en: "Clear batch result",
+  },
   local_wasm_warning_materials_fetch: {
     zh: "项目未内嵌材料包，开始时会读取所选耗材档案。",
     en: "The project has no embedded material bundle; the selected material archives are read when generation starts.",
@@ -7202,10 +7282,6 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   local_wasm_issue_large_format: {
     zh: "本地路径不支持大画幅。",
     en: "The local path does not support large format.",
-  },
-  local_wasm_issue_batch: {
-    zh: "本地路径不支持批量模式。",
-    en: "The local path does not support batch mode.",
   },
   local_wasm_issue_edits: {
     zh: "本地路径不会复现局部改色、替换区域或自定义配方；请先清除这些编辑。",
