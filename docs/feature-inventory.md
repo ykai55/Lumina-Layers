@@ -32,6 +32,34 @@ It does **not** mean the whole backend already runs in WASM. In particular,
 `core/vector_engine.py`, `core/puzzle.py`, `core/model_surface/` and the
 vectorizer are still backend Python/native code.
 
+## Execution status (2026-11-29)
+
+The roadmap below is the queue; completed work is recorded here so a later
+session does not infer status from the old "current state" wording.
+
+| Item | Status |
+|---|---|
+| P0-1 offline shell/material cache | Done |
+| P0-2 local 2D preview and layer thumbnails | Partial: image/top-layer 2D and 3D preview done; per-layer thumbnails and pre-generation preview open |
+| P0-3 local device picker | Done |
+| P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors and backing infill done; separate backing, precise matching, hue/auto-range, high-precision preview and 30-layer unlock open |
+| P0-5 local 3D preview | Done |
+| P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
+| P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
+| P1-8 batch/multi-image | Open |
+| P1-9 LUT management + five-color | Open |
+| P1-10 Orca/other targets + custom templates | Open |
+| P2-11 geometry ports | Open |
+| P2-12 vector input | Open |
+| P2-13 calibration/extractor | Open |
+| P2-14 vectorizer | Open |
+| P2-15 local editing | Open |
+| P3 cloud/workshop/external | Open |
+
+Next queue: finish P0-2 layer thumbnails/pre-generation preview, then the
+remaining P0-4 controls, then P1-8 batch, P1-9 LUT/five-color, P1-10 Orca and
+custom templates, then P2 geometry/vector/calibration/editing.
+
 ## 1. Input and conversion core
 
 | Feature | Current state | Local-only? | Runtime | Cloud/external dependency |
