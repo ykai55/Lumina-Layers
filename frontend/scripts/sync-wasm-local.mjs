@@ -282,24 +282,40 @@ function throwMismatch(title, problems) {
 }
 
 async function verifyBaseline(lock) {
-  const problems = [
-    ...compareHashes(lock.kernel, await currentKernelHashes(), "kernel"),
-    ...compareHashes(lock.overrides, await currentOverrideHashes(), "override"),
-  ];
+  const problems = compareHashes(lock.kernel, await currentKernelHashes(), "kernel");
   if (problems.length) {
     throwMismatch(
-      `wasm-local baseline changed; refusing to use ${path.basename(LOCK_FILE)}:`,
+      `wasm-local kernel baseline changed; refusing to use ${path.basename(LOCK_FILE)}:`,
       problems,
     );
   }
+  // Overrides are this repository's source of truth, so editing them must not
+  // block a build. Report the stale provenance and let the author decide when
+  // to refresh it; the kernel hash above still guards unreviewed upstream drift.
+  const overrideProblems = compareHashes(
+    lock.overrides,
+    await currentOverrideHashes(),
+    "override",
+  );
+  if (overrideProblems.length) {
+    console.warn(
+      "wasm-local: worker overrides changed since the locked baseline; " +
+        "review them and run --update-lock to refresh provenance.",
+    );
+  }
+  return overrideProblems.length === 0;
 }
 
-async function verifyGenerated(lock, dest) {
-  const problems = compareHashes(
-    lock.generated,
-    await currentGeneratedHashes(dest),
-    "generated",
-  );
+async function verifyGenerated(lock, dest, overridesLocked = true) {
+  const expected = { ...lock.generated };
+  const actual = await currentGeneratedHashes(dest);
+  if (!overridesLocked) {
+    for (const [, target] of OVERRIDES) {
+      delete expected[target];
+      delete actual[target];
+    }
+  }
+  const problems = compareHashes(expected, actual, "generated");
   if (problems.length) {
     throwMismatch(
       "wasm-local generated runtime does not match the lock:",
@@ -328,12 +344,12 @@ async function updateLock() {
   }
 }
 
-async function checkRuntime(lock) {
+async function checkRuntime(lock, overridesLocked = true) {
   const temp = await mkdtemp(path.join(tmpdir(), "lumina-wasm-local-check-"));
   try {
     await copyRuntime(temp);
     await writeManifest(temp);
-    await verifyGenerated(lock, temp);
+    await verifyGenerated(lock, temp, overridesLocked);
   } finally {
     await rm(temp, { recursive: true, force: true });
   }
@@ -345,9 +361,9 @@ async function checkRuntime(lock) {
   );
 }
 
-async function syncRuntime(lock) {
+async function syncRuntime(lock, overridesLocked = true) {
   const { bytes, count } = await copyRuntime(DEST);
-  await verifyGenerated(lock, DEST);
+  await verifyGenerated(lock, DEST, overridesLocked);
   const tree = await writeManifest(DEST);
   const mib = (tree.bytes / 1048576).toFixed(1);
   console.log(`wasm-local: ${tree.files} files, ${mib} MiB -> ${DEST}`);
@@ -372,12 +388,12 @@ async function main() {
     return;
   }
   const lock = await readLock(LOCK_FILE);
-  await verifyBaseline(lock);
+  const overridesLocked = await verifyBaseline(lock);
   if (args.includes("--check")) {
-    await checkRuntime(lock);
+    await checkRuntime(lock, overridesLocked);
     return;
   }
-  await syncRuntime(lock);
+  await syncRuntime(lock, overridesLocked);
 }
 
 const isMain =

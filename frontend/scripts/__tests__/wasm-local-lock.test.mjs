@@ -77,7 +77,7 @@ describe("wasm-local lock check", () => {
 
     const check = await runSync(["--check"], fixture);
     expect(check.code).toBe(1);
-    expect(check.stderr).toContain("wasm-local baseline changed");
+    expect(check.stderr).toContain("wasm-local kernel baseline changed");
     expect(check.stderr).toContain("integration-app/mesher.mjs");
     expect(check.stderr).toContain("--update-lock");
   });

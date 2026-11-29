@@ -236,13 +236,15 @@ kernel checkout remains unversioned, so the lock is the version:
 - Kernel baseline for this revision:
   - `integration-app/pipeline-worker.js`: `6a05bd9c4a731d40016039ec849a853ac78805c9b22db3407867a1a0b1c0cf05`
   - `integration-app/mesh-worker.js`: `34616c26979d9d7ae4cbbc350bd07f54e3e646fc20aee37296611de794b1020b`
-- `node scripts/sync-wasm-local.mjs` verifies the kernel and override hashes
-  before touching `public/wasm-local`, and verifies the generated outputs
-  after copying. A changed kernel fails with the path, expected hash, actual
-  hash, and the review/update command.
+- `node scripts/sync-wasm-local.mjs` verifies the kernel hashes before
+  touching `public/wasm-local` and verifies the generated outputs after
+  copying. A changed kernel fails with the path, expected hash, actual hash and
+  the review/update command. Overrides are this repository's source, so an
+  override edit only prints a notice to refresh the lock; it never blocks a
+  build.
 - `node scripts/sync-wasm-local.mjs --check` verifies the baseline and copies
   into a temporary directory to compare generated hashes without touching
-  `public/wasm-local`. `--update-lock` records a new baseline only after the
+  `public/wasm-local`. `--update-lock` records a new baseline after the
   override review below.
 - `frontend/scripts/__tests__/wasm-local-lock.test.mjs` runs the real script
   against temp kernel fixtures: a matching lock passes; changed kernel,
