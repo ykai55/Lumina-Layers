@@ -60,7 +60,7 @@ vectorizer are still backend Python/native code.
 | Material recipe, Stage A, color checker, extractor | Backend `/extractor` | Needs port | Python/OpenCV | None |
 | Material gamut and solver cache | Backend/Python | Needs port | Python; IndexedDB cache possible | None |
 | 4-color RYBW/CMYW/BW | Local supports 4-color RYBW; CMYW/BW are not wired | Partial | Pyodide/JS | None |
-| 5/6/8-color | 4/6/8-color are local; 6- and 8-color at five layers and the 0.08 mm first-layer alignment for every local palette are validated | Local now | Pyodide + tracked runtime overrides | None |
+| 5/6/8-color | 4/6/8-color are local; four materials support 5–10 layers, six 5–7 and eight 5–6, and the 0.08 mm first-layer alignment for every local palette is validated | Local now | Pyodide + tracked runtime overrides | None |
 | LUT / predictive LUT / native material source | Backend | Needs port | Python | None |
 | Quantize colors, hue protection, precise matching, auto dynamic range | Local fixed or ignored | Local possible, not wired | Pyodide/JS | None |
 
@@ -68,7 +68,7 @@ vectorizer are still backend Python/native code.
 
 | Feature | Current state | Local-only? | Runtime | Cloud/external dependency |
 |---|---|---|---|---|
-| 5–10 layers, 0.08 mm, 1.2 mm backing | Works in the local page | Local now | Pyodide/JS | None |
+| 5–10 layers, 0.08 mm, 1.2 mm backing | Works in the local page (4-color 5–10, 6-color 5–7, 8-color 5–6) | Local now | Pyodide/JS | None |
 | Dynamic layer count, 30-layer unlock | Backend; worker accepts min/max but the local app hardcodes the range | Local possible, not wired | Pyodide/JS | None |
 | Single-sided / double-sided structure, separate backing | Local is fixed single-sided; backend supports more | Needs port | Python/Pyodide | None |
 | Backing infill density | Local page shows the control, but the local generator does not pass it to the mesh worker | Local possible, not wired | JS/mesh worker | None |
@@ -183,17 +183,21 @@ optional enhancements, not prerequisites.
 
 6. **6/8-color correctness first**
    - Detailed plan: [`docs/local-6-8-plan.md`](local-6-8-plan.md).
-   - 6-color and 8-color at five layers are implemented and validated on
-     `ykai55/feat/local-8-color` (production mapping, first-layer alignment and
-     sliced-filament validation). Six and eight materials cap at five colour
-     layers. Eight filaments need two AMS units or manual spool changes; A1
-     mini has only one four-slot AMS, so generation and slicing work but the
-     hardware cannot supply all eight slots automatically.
+   - 6-color and 8-color generation is implemented and validated (production
+     mapping, first-layer alignment and sliced-filament validation). Four
+     materials keep 5–10 colour layers, six materials support 5–7 layers, and
+     eight materials support 5–6 layers. Six at eight or more layers and eight
+     at seven or more remain rejected because their exact catalogs exceed the
+     current per-layer candidate budget. Eight filaments need two AMS units or
+     manual spool changes; A1 mini has only one four-slot AMS, so generation and
+     slicing work but the hardware cannot supply all eight slots automatically.
    - All local palettes pin the first layer to 0.08 mm. A non-baseline
      four-color palette with a material that appears only in the bottom colour
      layer slices all four filaments with positive usage.
    - The app-layer four-material hardcode is removed.
-   - Start with a limited layer range (for example 5–6 layers), then expand.
+   - The next exact step, six materials at eight layers and eight materials at
+     seven layers, requires raising the 1,048,576 per-layer candidate budget
+     and re-measuring catalog build time and memory.
    - Validate FatCat metadata, external filaments, assembly parts and
      BambuStudio parsing.
    - Treat catalog size and build time as optimization work after correctness.

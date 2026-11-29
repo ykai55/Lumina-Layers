@@ -12936,8 +12936,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Quantized colors are fixed at 48 (the local path supports only this value)",
   },
   local_only_color_mode_fixed: {
-    zh: "本地路径支持 4、6、8 色生成，色彩模式随所选耗材数量变化；6 色和 8 色支持最多 5 个色层。",
-    en: "The local path supports 4-, 6-, and 8-color generation; the color mode follows the selected material count. Six and eight materials support up to five color layers.",
+    zh: "本地路径支持 4、6、8 色生成，色彩模式随所选耗材数量变化；4 色支持最多 10 个色层，6 色支持最多 7 个色层，8 色支持最多 6 个色层。",
+    en: "The local path supports 4-, 6-, and 8-color generation; the color mode follows the selected material count. Four materials support up to ten color layers, six up to seven, and eight up to six.",
   },
   local_only_no_materials: {
     zh: "未找到离线耗材档案。请确认 /offline-materials/ 已随应用一起部署。",

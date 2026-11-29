@@ -35,8 +35,10 @@ export function localConverterStatePatch(
   }
   const layers = Number(state.materialLayerCount);
   const maxLayers = localMaxColorLayers(materialCount) ?? 10;
-  if (!Number.isInteger(layers) || layers < 5 || layers > maxLayers) {
+  if (!Number.isInteger(layers) || layers < 5) {
     patch.materialLayerCount = Math.min(5, maxLayers);
+  } else if (layers > maxLayers) {
+    patch.materialLayerCount = maxLayers;
   }
   if (Math.abs(Number(state.spacer_thick) - 1.2) > 1e-6) {
     patch.spacer_thick = 1.2;

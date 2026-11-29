@@ -51,9 +51,11 @@ The local converter supports a single raster image, four, six, or eight offline
 materials, one backing, 4-Color RYBW / six-color / 8-Color Max palette metadata
 for those counts, 48 colours, 0.08 mm colour layers, 1.2 mm backing, standard
 0.4 mm/px or high-fidelity 0.2 mm/px, and a bundled BambuStudio device set.
-Four materials keep the validated 5–10 layer range; six and eight materials are
-validated at five layers, and six or more layers are rejected with a layer-cap
-message. Every local palette pins the first layer to
+Four materials keep the validated 5–10 layer range; six materials support 5–7
+layers and eight materials support 5–6 layers. Six materials at eight or more
+layers and eight materials at seven or more layers are rejected with a layer-cap
+message because those exact catalogs exceed the current per-layer candidate
+budget. Every local palette pins the first layer to
 0.08 mm so a material that appears only in the bottom colour layer is not
 merged into the layer above by BambuStudio. The picker accepts up to eight
 materials; generation is enabled for four, six, or eight, while five or seven

@@ -1,14 +1,17 @@
 # Local 6-color / 8-color generation: correctness-first implementation plan
 
-Status: Phase 1 and the 8-color part of Phase 3 are implemented. Six-color at
-five layers landed on `ykai55/feat/local-6-color` (commits `569b21e` and
-`2f75952`); eight-color at five layers landed on `ykai55/feat/local-8-color`.
-Both are validated end to end. Four-color first-layer alignment is validated
-too: every local palette now pins the first layer to 0.08 mm, so a non-baseline
-four-color palette with a bottom-only material keeps all four tools. Six-color
-6–7 layers, eight-color 6 layers and the larger catalog extensions remain
-planned. The sections below preserve the plan that led to the implementation, so
-some "current behavior" rows describe the pre-fix state.
+Status: Phase 1 and the 6x6, 6x7 and 8x6 part of Phase 3 are implemented.
+Six-color and eight-color at five layers landed on `ykai55/feat/local-6-color`
+(commits `569b21e` and `2f75952`) and `ykai55/feat/local-8-color`,
+respectively. The exact
+catalog extensions landed on `ykai55/feat/local-layer-ranges`. All are
+validated end to end. Four-color first-layer alignment is validated too: every
+local palette now pins the first layer to 0.08 mm, so a non-baseline four-color
+palette with a bottom-only material keeps all four tools. Six-color at eight or
+more layers and eight-color at seven or more layers remain rejected because
+they exceed the current per-layer candidate budget. The sections below preserve
+the plan that led to the implementation, so some "current behavior" rows
+describe the pre-fix state.
 
 Scope: the `VITE_LOCAL_ONLY=1` browser path that builds a BambuStudio
 Production 3MF from a raster image and a material archive, using
@@ -89,14 +92,14 @@ layer count and rejects the layer if `material_count ** layer_count` exceeds
 | Materials | Layers | Candidates | Relative to current 4x10 max | Status |
 |---:|---:|---:|---:|---|
 | 4 | 5 | 1,024 | 0.1% | current default |
-| 6 | 5 | 7,776 | 0.7% | Phase 1 target |
-| 8 | 5 | 32,768 | 3.1% | Phase 3 |
-| 6 | 6 | 46,656 | 4.4% | Phase 3, exact |
-| 8 | 6 | 262,144 | 25% | Phase 3, exact |
-| 6 | 7 | 279,936 | 27% | Phase 3, exact |
+| 6 | 5 | 7,776 | 0.7% | enabled and validated |
+| 8 | 5 | 32,768 | 3.1% | enabled and validated |
+| 6 | 6 | 46,656 | 4.4% | enabled and validated |
+| 8 | 6 | 262,144 | 25% | enabled and validated |
+| 6 | 7 | 279,936 | 27% | enabled and validated |
 | 4 | 10 | 1,048,576 | 100% | current allowed max |
-| 6 | 8 | 1,679,616 | 160% | needs budget >= 1,679,616 |
-| 8 | 7 | 2,097,152 | 200% | needs budget >= 2,097,152 |
+| 6 | 8 | 1,679,616 | 160% | rejected; needs budget >= 1,679,616 |
+| 8 | 7 | 2,097,152 | 200% | rejected; needs budget >= 2,097,152 |
 | 5 | 9 | 1,953,125 | 186% | adjacent, same budget question |
 | 6 | 9 | 10,077,696 | 961% | exact build not practical |
 | 8 | 8 | 16,777,216 | 1600% | exact build not practical |
@@ -107,7 +110,8 @@ Consequences:
 - 6 colors x 5 layers and 8 colors x 5 layers are **smaller than the current
   4-color 10-layer catalog the app already permits**. Performance cannot be
   the reason they are blocked.
-- 6 colors x 6-7 layers and 8 colors x 6 layers fit the current exact budget.
+- 6 colors x 6-7 layers and 8 colors x 6 layers fit the current exact budget
+  and are enabled.
 - A single budget increase to `2,097,152` would exactly cover 6x8 and 8x7 and
   5x9. That is a bounded exact extension, to be measured for Pyodide memory
   and wall time before enabling.
@@ -185,8 +189,8 @@ export const LOCAL_MATERIAL_COUNTS = [4, 6, 8] as const;
 
 export const LOCAL_MAX_COLOR_LAYERS: Record<number, number> = {
   4: 10, // current exact budget: 4^10 = 1,048,576
-  6: 5,  // validated; exact budget would allow 6x7
-  8: 5,  // validated; exact budget would allow 8x6
+  6: 7,  // validated exact envelope: 6^7 = 279,936
+  8: 6,  // validated exact envelope: 8^6 = 262,144
 };
 
 export function localColorModeForMaterialCount(count: number): ColorMode | null;
@@ -404,8 +408,8 @@ mapping logic untested.
   bottom colour layer also keeps that material's toolpath. The 4-color case with
   an unused material intentionally keeps four filament slots instead of
   compacting to the used meshes.
-- 8-color at five layers is accepted; 8x6 is rejected with the layer-cap
-  message.
+- 8-color at five and six layers is accepted; 8x7 is rejected with the
+  layer-cap message.
 - Metadata completeness: either the wrapper-owned pieces (`plate_1.json`,
   `<assemble>`, `face_count`) are ported and present, or the BambuStudio CLI
   validation explicitly records that BambuStudio accepts their absence for
@@ -520,7 +524,8 @@ Checks:
 | 6 materials, 5 layers, all used | success; 6 filaments; assembly 7; parts 1..6; extruders 1..6 |
 | 6 materials, one unused | success; 6 filaments; assembly 6; parts 1..5 compact; each part's `extruder` matches its palette slot (e.g. 2..6 if slot 1 is unused) |
 | 8 materials, 5 layers | success; 8 filaments; assembly 9; parts 1..8 |
-| 8 materials, 6 layers | rejected with layer-cap until the 6.2 catalog extension is validated |
+| 6 materials, 7 layers | success; exact 7-layer recipes |
+| 8 materials, 6 layers | success; exact 6-layer recipes |
 | 8 materials, 7 layers | app rejects with layer-cap issue before worker |
 | 6 materials, 8 layers | app rejects with layer-cap issue before worker |
 | Dynamic layer range (min<max) | app rejects; if forced, `buildMeshRecipes` throws "needs X layers" |
@@ -553,22 +558,37 @@ hardware constraint; the generated 3MF remains valid.
 
 ### 6.2 6-color 6-7 layers and 8-color 6 layers
 
-Update `LOCAL_MAX_COLOR_LAYERS`:
-- 4: 10
-- 6: 7
-- 8: 6
+Implemented on `ykai55/feat/local-layer-ranges`. `LOCAL_MAX_COLOR_LAYERS` is now
+4: 10, 6: 7, 8: 6, and both the local slider and the persisted-state clamp read
+that table.
 
-Validate catalog build:
-- 6x6 = 46,656 rows;
-- 6x7 = 279,936 rows;
-- 8x6 = 262,144 rows.
+Measured with a fresh worker (warm HTTP cache), 120x150 mesh, 48 quantized
+colors, a 48x60 mm rectangle and the offline six-/eight-PLA palettes:
 
-Checks:
-- `catalog_builder` completes inside the 15-minute run timeout;
-- Pyodide heap growth is recorded (`heap_before_bytes` / `heap_after_bytes`);
-- `buildMeshRecipes` returns exact 6/7-layer recipes;
-- mesh volume still 4,608 mm^3 for a full rectangle;
-- Bambu CLI slices.
+| Case | Raw candidates | Retained rows | Catalog build | Pyodide heap growth | Total wall | Main-thread max gap |
+|---|---:|---:|---:|---:|---:|---:|
+| 6x6 | 46,656 | 16,186 | 565 ms | 53.9 MiB | 6.04 s | 101.8 ms |
+| 6x7 | 279,936 | 49,754 | 788 ms | 79.8 MiB | 6.46 s | 101.2 ms |
+| 8x6 | 262,144 | 101,016 | 786 ms | 79.4 MiB | 6.29 s | 101.5 ms |
+
+`catalog_build_ms` and `heap_before_bytes` / `heap_after_bytes` come from the
+pipeline worker. The main-thread gap is a 100 ms page heartbeat during the run;
+around 101 ms is the timer floor itself, so the tab stayed responsive while
+Pyodide built the catalog. Every case completed well inside the 15-minute run
+timeout.
+
+Checks passed:
+- `buildMeshRecipes` returned exact 6- and 7-layer recipes;
+- assembly id was 7 for 6x6/6x7 and 9 for 8x6, parts and extruders were 1..N;
+- meshes were watertight with volumes 4,838.4 mm^3 (6 layers) and
+  5,068.8 mm^3 (7 layers), matching the 1.68/1.76 mm full-rectangle stacks;
+- BambuStudio CLI sliced every case, all configured filaments appeared in the
+  G-code header and reported positive `main_used_g`, with the first layer at
+  0.08 mm.
+
+Regression checks on the same build: 4x5, 6x5 and 8x5 still generate
+Production 3MFs with assembly ids 5/7/9, watertight 4,608 mm^3 meshes, all
+configured filaments in the sliced G-code, and a 0.08 mm first layer.
 
 Do not enable a 5..10 dynamic range. Fixed N only. If dynamic layer count is
 wanted later, the mesh worker needs variable per-cell layer counts, or the

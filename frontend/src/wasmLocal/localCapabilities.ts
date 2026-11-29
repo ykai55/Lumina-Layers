@@ -8,14 +8,14 @@ export const LOCAL_MATERIAL_COUNTS = [4, 6, 8] as const;
 
 /**
  * Highest fixed colour-layer count validated for each supported material
- * count. 4x10 is the existing baseline ceiling; 6x5 and 8x5 are the verified
- * end-to-end slices. Larger exact catalogs (6x6, 8x6) fit the candidate
- * budget but are not enabled until they are validated.
+ * count. 4x10 is the existing baseline ceiling; the exact catalogue envelope
+ * is 6x7 and 8x6. The next step, 6x8 and 8x7, exceeds the current 1,048,576
+ * per-layer candidate budget and stays rejected until that budget is raised.
  */
 export const LOCAL_MAX_COLOR_LAYERS: Record<number, number> = {
   4: 10,
-  6: 5,
-  8: 5,
+  6: 7,
+  8: 6,
 };
 
 /** The picker accepts up to 8 so every supported palette is reachable. */
