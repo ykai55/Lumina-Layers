@@ -49,6 +49,7 @@ interface RawLocalLutResult {
   dropped_rows?: unknown;
   channel_remap?: unknown;
   layer_order?: unknown;
+  handle?: unknown;
   rgb?: unknown;
   stacks?: unknown;
 }
@@ -226,6 +227,12 @@ export async function loadLocalLutRuntime(
       `LUT bytes report ${metadata.colorMode}, but the selected source expects ${options.expectedColorMode}`,
     );
   }
+  if (typeof raw.handle !== "string" || !raw.handle.trim()) {
+    throw new LocalLutError(
+      "lut-table-unsupported",
+      "The LUT bridge returned no matcher handle",
+    );
+  }
   if (!(raw.rgb instanceof Uint8Array) || !(raw.stacks instanceof Int32Array)) {
     throw new LocalLutError(
       "lut-table-unsupported",
@@ -250,6 +257,7 @@ export async function loadLocalLutRuntime(
   return {
     ...metadata,
     fileName,
+    handle: raw.handle.trim(),
     rgb: raw.rgb,
     stacks: raw.stacks,
   };

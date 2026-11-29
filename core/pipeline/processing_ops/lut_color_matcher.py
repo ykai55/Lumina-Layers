@@ -211,6 +211,29 @@ def _match_colors_to_db(
     return np.asarray(indices, dtype=np.int32), np.asarray(distances, dtype=np.float32)
 
 
+def match_db_colors(
+    unique_colors: np.ndarray,
+    lut_lab: np.ndarray,
+    kdtree: KDTree | None,
+    *,
+    lut_rgb: np.ndarray | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Match colors against one DB LUT with the legacy DB semantics.
+
+    This is the public DB-only entry for callers that already hold a LUT Lab
+    table and KDTree, such as the browser bridge. It keeps the same tie-break,
+    neutral preference and distance result as ``match_colors_to_lut`` without
+    the hue-aware or predictive runtime branches.
+    """
+    return _match_colors_to_db(
+        unique_colors,
+        lut_lab,
+        kdtree,
+        None,
+        lut_rgb=lut_rgb,
+    )
+
+
 def _native_model_assisted_match(
     unique_colors: np.ndarray,
     lut_rgb: np.ndarray,

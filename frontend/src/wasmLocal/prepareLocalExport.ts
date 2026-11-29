@@ -474,6 +474,7 @@ export function buildLocalWasmInputForPlan(
       ? {
           name: lut.name,
           fileName: lut.fileName,
+          handle: lut.handle,
           format: lut.format,
           colorMode: lut.colorMode,
           rowCount: lut.rowCount,

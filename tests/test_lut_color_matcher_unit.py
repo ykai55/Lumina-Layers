@@ -8,8 +8,44 @@ from core.pipeline.processing_ops.lut_color_matcher import (
     _lab_to_lch,
     _rgb_to_lab,
     match_colors_to_lut,
+    match_db_colors,
 )
 from core.pipeline.processing_ops.lut_loader import load_lut
+
+
+def test_match_db_colors_keeps_tie_break_and_neutral_preference() -> None:
+    tie_rgb = np.array(
+        [
+            [251, 242, 118],
+            [253, 243, 120],
+        ],
+        dtype=np.uint8,
+    )
+    tie_lab = _rgb_to_lab(tie_rgb)
+    tie_indices, tie_distances = match_db_colors(
+        np.array([[246, 255, 128]], dtype=np.uint8),
+        tie_lab,
+        KDTree(tie_lab),
+        lut_rgb=tie_rgb,
+    )
+    assert tie_indices.tolist() == [1]
+    assert tie_distances.shape == (1,)
+
+    neutral_rgb = np.array(
+        [
+            [20, 28, 40],
+            [24, 24, 24],
+        ],
+        dtype=np.uint8,
+    )
+    neutral_lab = _rgb_to_lab(neutral_rgb)
+    neutral_indices, _ = match_db_colors(
+        np.array([[36, 36, 36]], dtype=np.uint8),
+        neutral_lab,
+        KDTree(neutral_lab),
+        lut_rgb=neutral_rgb,
+    )
+    assert neutral_indices.tolist() == [1]
 
 
 def test_legacy_lut_matching_breaks_equal_lab_ties_by_rgb_distance() -> None:

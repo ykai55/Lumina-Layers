@@ -93,6 +93,7 @@ const PYTHON_FILES = [
   [path.join(REPO, "core/pipeline/__init__.py"), "python/core/pipeline/__init__.py"],
   [path.join(REPO, "core/pipeline/processing_ops/__init__.py"), "python/core/pipeline/processing_ops/__init__.py"],
   [path.join(REPO, "core/pipeline/processing_ops/dynamic_range_compressor.py"), "python/core/pipeline/processing_ops/dynamic_range_compressor.py"],
+  [path.join(REPO, "core/pipeline/processing_ops/lut_color_matcher.py"), "python/core/pipeline/processing_ops/lut_color_matcher.py"],
   [path.join(REPO, "utils/lut_manager.py"), "python/utils/lut_manager.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_algorithms.py"), "python/local_algorithms.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_lut_bridge.py"), "python/local_lut_bridge.py"],

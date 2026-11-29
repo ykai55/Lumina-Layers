@@ -92,9 +92,11 @@ prove the fixed true-L* target applies while the legacy 0–255 target is
 
 ## A4 — LUT parsing/apply
 
-Status: Partial on `ykai55/fix/local-lut-pyodide`. Parsing and recipe
-reconstruction now run through the shared Python manager in Pyodide. Exact
-nearest-neighbor matching remains local until scipy/openblas are vendored.
+Status: Done for 4/6/8-color parsing, recipes and exact matching. Parsing and
+recipe reconstruction run through the shared Python manager in Pyodide;
+matching calls the shared `lut_color_matcher.match_db_colors` through SciPy.
+K-Means alignment is still the worker's local `cv2.kmeans` call and is the next
+slice.
 
 Shared backend refactor:
 
@@ -126,6 +128,33 @@ Vendored `msgpack`:
   import/generation through `utils/lut_manager.py` verified the import; a
   missing module would fail before any LUT metadata is returned.
 
+Vendored `scipy` and `openblas`:
+
+- SciPy wheel:
+  `scipy-1.14.1-cp313-cp313-pyodide_2025_0_wasm32.whl`.
+- Source:
+  `https://cdn.jsdelivr.net/pyodide/v0.28.0/full/scipy-1.14.1-cp313-cp313-pyodide_2025_0_wasm32.whl`.
+- SHA-256:
+  `4e1b9bf1d135ab3f81e65653988cdfe6fb05a703938b35d1397ab7b327dc2251`.
+- OpenBLAS archive: `openblas-0.3.26.zip`, the lock's dependency of SciPy.
+- Source:
+  `https://cdn.jsdelivr.net/pyodide/v0.28.0/full/openblas-0.3.26.zip`.
+- SHA-256:
+  `c0beb80dfe34e9c55f4da8a90bf7479278cc7833c20c4498dd0475a08457369e`.
+- Both are installed under the kernel vendor directory
+  `integration-app/offline-runtime/vendor/pyodide/v0.28.0/`, copied by
+  `sync-wasm-local.mjs` and not committed here. The hashes match the pinned
+  `pyodide-lock.json` v0.28.0 entries.
+- The worker loads SciPy separately after the base packages and records
+  `scipy_load_ms`; the local LUT pipeline records `scipy_import_ms`. On a
+  Chromium 156 headless run (Chrome DevTools Protocol, static local build),
+  cold `loadPackage(["scipy"])` took 1124 ms (13.26 MB wheel + 1.92 MB
+  OpenBLAS; resource fetch 61.6 ms and 5.5 ms, installation dominates), cold
+  `import scipy.spatial` in the worker took 812 ms, and the next import took
+  0 ms. The first 4c generation's pipeline worker took 1149 ms; 6c and 8c
+  took 873 ms and 872 ms, with local K-Means still dominating at 626–733 ms.
+  These are measurements, not a target.
+
 Bridge:
 
 - `frontend/src/wasmLocal/localLutBridge.ts` posts the original LUT bytes and
@@ -140,12 +169,29 @@ Bridge:
 - The bridge returns color mode, row/layer counts, slots, slot colors, backing
   index, base channel, palette, swatches and dropped/remap diagnostics, plus
   binary RGB and recipe tables.
+- `local_lut_bridge.py` keeps a bounded four-entry cache of matcher-ready
+  runtimes keyed by `SHA-256(raw bytes + "\0" + filename)`. Each entry holds
+  the filtered `lut_rgb`, Top2Bottom `stacks`, the matcher's own
+  `_rgb_to_lab` table, a SciPy `KDTree`, slots/palette and base channel.
+  `load_local_lut(..., require_runtime=True)` returns a `handle`;
+  `match_centers(handle, centers_u8)` calls
+  `match_db_colors(..., hue_matcher=None)` and returns one row index per
+  centre. The 4-color remap/filter and 6/8-color Smart stacks are the same
+  rows returned as recipes.
+- The worker receives `lutHandle` with the LUT config and
+  `PYTHON_PIPELINE` calls `match_centers`; `_legacy_lab`, `_lab_lch`,
+  `_match_legacy_lut` and its local tie-break/neutral-preference loops are
+  deleted. Preview labels (300×375), mesh labels (120×150), K-Means, recipes,
+  cleanup and dynamic range are unchanged.
+- `lut_color_matcher.match_db_colors` is the public DB-only wrapper over
+  `_match_colors_to_db`; existing callers are untouched.
 - `sync-wasm-local.mjs` copies `config.py`, `core/native_reference.py`,
-  `core/predictive_lut.py`, `core/recipe_order.py`, `utils/lut_manager.py`, the
-  bridge modules and `assets/smart_6color_stacks.npy` /
-  `assets/smart_8color_stacks.npy` into the generated runtime. Assets live
-  under `python/assets/`, so `config.get_asset_path()` resolves them from
-  `/tmp/python/assets/`.
+  `core/predictive_lut.py`, `core/recipe_order.py`,
+  `core/pipeline/processing_ops/lut_color_matcher.py`,
+  `utils/lut_manager.py`, the bridge modules and
+  `assets/smart_6color_stacks.npy` / `assets/smart_8color_stacks.npy` into the
+  generated runtime. Assets live under `python/assets/`, so
+  `config.get_asset_path()` resolves them from `/tmp/python/assets/`.
 - Only browser glue is new: IndexedDB bytes, MEMFS files, typed-array transfer,
   UI metadata/error mapping, worker lifecycle. `localLutTypes.ts` owns
   `MAX_LOCAL_LUT_BYTES`, the error codes and the local runtime types.
@@ -166,14 +212,25 @@ Python bridge and by `tests/test_lut_loader_unit.py` through `load_lut`.
 Deleted after the bridge: `localLutParser.ts`, `localLutApply.ts`,
 `localLutColorSystems.ts`, `localLegacyStacks.ts`,
 `scripts/generate-local-legacy-stacks.mjs`, `localLutParser.test.ts` and
-`localLutApply.test.ts`.
+`localLutApply.test.ts`. Deleted after the matcher slice:
+`_match_legacy_lut`, `_legacy_lab` and `_lab_lch` in the worker override.
+
+Parity:
+
+- The CPython bridge test loads the 8-color LUT and compares
+  `match_centers` with `match_db_colors` for 200 deterministic centres
+  (20 neutral greys plus 180 RGB centres from `default_rng(20261127)`).
+  It reports 0/200 mismatches and also freezes that output, so a shared
+  matcher change fails the test and needs review. The known
+  `[200, 248, 20]` tie case maps to row 2244 (`RGB [233, 234, 60]`) on both
+  sides. This replaces the earlier 3/200 local approximation.
+- Browser generation completed for the 4c, 6c and 8c frozen LUTs with no
+  `/api`, `/health`, `/convert` or `/extractor` request.
 
 Remaining work:
 
-- Vendor `scipy` and `openblas`, then replace `_match_legacy_lut()` with the
-  shared `_match_colors_to_db` matcher. The earlier 200-color comparison found
-  3/200 differences caused by KDTree radius/tie behavior, so the local matcher
-  must not be described as exact.
+- Replace the worker's local `cv2.kmeans` with the shared K-Means pipeline
+  (alignment/flow); that is the next algorithm fork to remove.
 - Keep five-color/2468 paused: `core.calibration` remains native-heavy.
 
 
@@ -273,7 +330,7 @@ hunk starts from `diff -u <kernel> <override>`.
 | L116 | `catalogSource: "lut"` and LUT config fields | U (A4) |
 | L149 | msgpack package and `PYTHON_MODULES` / `ensurePythonModules` | G |
 | L554 | Fail closed for non-4-material project catalogs | U |
-| L855 | LUT load/matcher and auto dynamic-range blocks in the Python pipeline | U (A3/A4); matcher stays local until scipy/openblas |
+| L855 | LUT load/matcher and auto dynamic-range blocks in the Python pipeline | U (A3/A4); matching calls the shared Python matcher |
 | L929 | LUT indices and recipes in the Python result | U (A4) |
 | L948 | Compressed source feeds the mesh resize | U (A3) |
 | L983 | `dynamic_range` fields in the Python result | U (A3) |
@@ -313,13 +370,13 @@ hunk starts from `diff -u <kernel> <override>`.
 
 Summary by disposition:
 
-- Upstream: the A2 cleanup block, A3 dynamic-range block, A4 LUT block (except
-  the temporary matcher), fail-closed project catalog/backing, Production
-  compact ids and full material palette, FatCat `requestKey`/`projectRole`,
-  and separate-backing roles/ZIP.
-- Browser glue: Python MEMFS/module loading, the Pyodide package list and
-  msgpack, LUT bridge messages and filename handling, and the `lut` worker
-  message.
+- Upstream: the A2 cleanup block, A3 dynamic-range block, A4 LUT block
+  (including the shared matcher call), fail-closed project catalog/backing,
+  Production compact ids and full material palette, FatCat
+  `requestKey`/`projectRole`, and separate-backing roles/ZIP.
+- Browser glue: Python MEMFS/module loading, the Pyodide package list
+  (msgpack, SciPy/OpenBLAS), LUT bridge messages, filename handling, the
+  runtime handle/cache lifetime, and the `lut` worker message.
 - Local page contract: `LocalWasmInput` → worker config mapping, 4/6/8 LUT
   support gates, result fields (`cleanup`, `dynamicRange`, LUT catalog
   summary, `package`/`projects`, `viewerMeshes` roles), catalog report and
@@ -331,16 +388,16 @@ Summary by disposition:
 1. Version the kernel (commit or release) and upstream, in order:
    Production ids/materials, worker `requestKey`/`projectRole` protocol,
    fail-closed catalog/backing, separate-backing roles and ZIP, then the A2/A3
-   cleanup and dynamic-range blocks. The LUT block follows when the exact
-   matcher no longer needs the local nearest-neighbor fallback.
+   cleanup and dynamic-range blocks, then the LUT block with its shared
+   matcher call.
 2. After each upstream change, delete the corresponding `U` block from the
    override, update the header and this table, and run `--update-lock`.
 3. When no `U` blocks remain, delete both whole-file overrides and the
    `OVERRIDES` branch in `sync-wasm-local.mjs`.
 4. Keep the local page contract and browser glue; they have no kernel
    equivalent.
-5. Replace the approximate LUT matcher after scipy/openblas are vendored, then
-   remove the matcher-specific `U` hunks and the approximate-matcher note.
+5. Upstream the LUT matcher call with the rest of the A4 block; no local
+   matcher remains. K-Means alignment is the next local algorithm fork.
 6. Consider running `node scripts/sync-wasm-local.mjs --check` in the build or
    CI gate once a kernel checkout is available there.
 
@@ -353,8 +410,9 @@ reproducible, and the hunk table makes it reviewable.
    fixed in shared code.
 2. ~~A5 converter payload reuse and A6 BatchResultSummary~~ — done.
 3. ~~A4 shared LUT recipe refactor; vendor `msgpack`; bridge 4c/6c/8c
-   parsing and recipes~~ — done. Vendor `scipy`/`openblas` next and replace
-   `_match_legacy_lut()` for exact matching.
+   parsing and recipes~~ — done. ~~Vendor `scipy`/`openblas` and replace
+   `_match_legacy_lut()` with the shared matcher~~ — done. Next: align the
+   worker K-Means with the shared pipeline.
 4. A8 lock/check and hunk audit done; shrink the overrides as the upstream
    blocks land.
 5. Resume P1-9 five-color/merge/compare only after A4 is stable.
@@ -386,5 +444,7 @@ After A8 upstreaming: `runtime-overrides/pipeline-worker.js`,
   override review described above.
 - Keep five-color/2468 paused; `core.calibration` has native dependencies that
   are not yet Pyodide-safe.
-- Keep the local nearest-neighbor matcher labeled as approximate; it is not
-  `_match_colors_to_db` until scipy/openblas are vendored.
+- LUT matching now runs the shared DB matcher; keep the bridge cache's
+  filtered RGB rows and recipes aligned when the LUT loading path changes.
+- The worker K-Means call is still local; do not describe matching as fully
+  upstreamed until that alignment lands.

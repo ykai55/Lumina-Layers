@@ -25,6 +25,7 @@ const IDLE_TERMINATE_MS = 5 * 60 * 1000;
 export interface LocalLutInput {
   name: string;
   fileName: string;
+  handle: string;
   format: string;
   colorMode: string;
   rowCount: number;
@@ -1533,6 +1534,7 @@ function postPipelineRun(
         settings: localPipelineSettings(input),
         ...(input.source === "local-lut" && input.localLut
           ? {
+              lutHandle: input.localLut.handle,
               lutRgb: input.localLut.rgb,
               lutStacks: input.localLut.stacks,
               lutSlotNames: input.localLut.slotNames,

@@ -7,8 +7,8 @@
  *   - the shared Python MEMFS bridge (msgpack plus core/utils modules and
  *     local_algorithms/local_lut_bridge) used by the A2/A3/A4 refactors
  *   - the "lut" catalog source: 4/6/8-color input validation, LUT recipe
- *     matching, LUT catalog summary and the LUT bridge worker message (the
- *     nearest-neighbor matcher stays local until scipy/openblas are vendored)
+ *     matching through the shared Python matcher, LUT catalog summary and the
+ *     LUT bridge worker message
  *   - the isolated-pixel cleanup and auto dynamic-range stages
  *   - fail-closed project catalogs for non-4-material projects instead of a
  *     fallback to the saved 4-material fixture, and no invented backing slot
@@ -18,7 +18,7 @@
  * Everything else is the kernel worker. Keep this list and the hunk table in
  * docs/local-web-reuse-audit.md A8 in sync when a change moves upstream.
  *
- * Classic worker: Pyodide + NumPy + OpenCV + Pillow, the project's dynamic
+ * Classic worker: Pyodide + NumPy + OpenCV + Pillow + SciPy, the project's dynamic
  * candidate catalog (built on demand with catalog_builder.py), the Rust WASM
  * CIEDE2000 search, and both label sets needed by the page:
  *   - 300x375 preview labels (interactive preview, RGB nearest centre)
@@ -89,6 +89,9 @@ const state = {
   fatcatModules: null,
   pythonModules: false,
   runSerial: 0,
+  scipyLoadMs: null,
+  scipyImportColdMs: null,
+  scipyImportWarmMs: null,
 };
 
 function now() {
@@ -153,6 +156,7 @@ function normalizeConfig(raw) {
     lutSlotNames: Array.isArray(input.lutSlotNames) ? input.lutSlotNames : [],
     lutSlotColors: Array.isArray(input.lutSlotColors) ? input.lutSlotColors : [],
     lutColorMode: typeof input.lutColorMode === "string" ? input.lutColorMode : null,
+    lutHandle: typeof input.lutHandle === "string" ? input.lutHandle : null,
     lutName: typeof input.lutName === "string" ? input.lutName : null,
     lutBackingIndex: Number.isInteger(input.lutBackingIndex) ? input.lutBackingIndex : 0,
     lutLayerCount: Math.max(1, intOr(input.lutLayerCount, DEFAULTS.colorLayers)),
@@ -191,7 +195,12 @@ async function ensurePyodide(run) {
   const packageStart = now();
   progress("loading numpy + opencv-python + pillow + msgpack…");
   await pyodide.loadPackage(["numpy", "opencv-python", "pillow", "msgpack"]);
+  const scipyStart = now();
+  progress("loading scipy + openblas…");
+  await pyodide.loadPackage(["scipy"]);
+  run.scipy_load_ms = now() - scipyStart;
   run.package_load_ms = now() - packageStart;
+  state.scipyLoadMs = run.scipy_load_ms;
   state.pyodide = pyodide;
 }
 
@@ -205,6 +214,7 @@ const PYTHON_MODULES = [
   ["python/core/pipeline/__init__.py", "/tmp/python/core/pipeline/__init__.py"],
   ["python/core/pipeline/processing_ops/__init__.py", "/tmp/python/core/pipeline/processing_ops/__init__.py"],
   ["python/core/pipeline/processing_ops/dynamic_range_compressor.py", "/tmp/python/core/pipeline/processing_ops/dynamic_range_compressor.py"],
+  ["python/core/pipeline/processing_ops/lut_color_matcher.py", "/tmp/python/core/pipeline/processing_ops/lut_color_matcher.py"],
   ["python/utils/lut_manager.py", "/tmp/python/utils/lut_manager.py"],
   ["python/local_algorithms.py", "/tmp/python/local_algorithms.py"],
   ["python/local_lut_bridge.py", "/tmp/python/local_lut_bridge.py"],
@@ -953,6 +963,7 @@ const PYTHON_PIPELINE = `
 import cv2, numpy as np, json, time, io
 from PIL import Image
 from local_algorithms import apply_dynamic_range, dynamic_range_target
+from local_lut_bridge import match_centers
 
 cfg = json.loads(PIPELINE_CONFIG)
 raw = open("/tmp/bridge_input.png", "rb").read()
@@ -965,70 +976,6 @@ if cfg.get("catalog_source") == "lut":
     lut_stacks = lut_stacks.reshape(-1, int(cfg["lut_layer_count"]))
     if lut_rgb.shape[0] != lut_stacks.shape[0]:
         raise ValueError("LUT RGB and recipe rows disagree")
-
-
-def _legacy_lab(rgb_u8):
-    return cv2.cvtColor(
-        np.ascontiguousarray(rgb_u8, dtype=np.uint8).reshape(-1, 1, 3),
-        cv2.COLOR_RGB2LAB,
-    ).reshape(-1, 3).astype(np.float64)
-
-
-def _lab_lch(lab):
-    a = lab[:, 1] - 128.0
-    b = lab[:, 2] - 128.0
-    return np.stack(
-        [lab[:, 0], np.sqrt(a * a + b * b), np.degrees(np.arctan2(b, a)) % 360.0],
-        axis=1,
-    )
-
-
-def _match_legacy_lut(centers_u8, lut_rgb):
-    query_lab = _legacy_lab(centers_u8)
-    db_lab = _legacy_lab(lut_rgb)
-    deltas = query_lab[:, None, :] - db_lab[None, :, :]
-    d2 = np.sum(deltas * deltas, axis=2)
-    indices = np.argmin(d2, axis=1).astype(np.int32)
-    query_rgb = centers_u8.astype(np.int64)
-    # Backend tie-break: among LUT rows at the same quantized Lab distance,
-    # choose the smallest RGB distance, then the smallest row index.
-    for row in range(query_lab.shape[0]):
-        best = float(np.min(d2[row]))
-        candidates = np.flatnonzero(np.abs(d2[row] - best) <= 1e-12)
-        if candidates.size > 1:
-            rgb_delta = lut_rgb[candidates].astype(np.int64) - query_rgb[row]
-            rgb_d2 = np.sum(rgb_delta * rgb_delta, axis=1)
-            candidates = candidates[rgb_d2 == int(np.min(rgb_d2))]
-            indices[row] = int(np.min(candidates))
-    # Backend neutral preference: prefer nearby achromatic LUT rows for
-    # grayscale source colors.
-    input_lch = _lab_lch(query_lab)
-    neutral_rows = np.flatnonzero(input_lch[:, 1] <= 4.0)
-    if neutral_rows.size > 0:
-        distance = np.sqrt(d2)
-        k = min(128, db_lab.shape[0])
-        for row in neutral_rows:
-            order = np.argsort(distance[row], kind="stable")[:k]
-            candidate_lch = _lab_lch(db_lab[order])
-            current = float(distance[row, int(indices[row])])
-            allowed_lightness = max(72.0, current * 3.0)
-            allowed_distance = current * 3.0 + 16.0
-            acceptable = (
-                (candidate_lch[:, 1] <= 8.0)
-                & (np.abs(candidate_lch[:, 0] - input_lch[row, 0]) <= allowed_lightness)
-                & (distance[row, order] <= allowed_distance)
-            )
-            if not np.any(acceptable):
-                continue
-            scores = np.where(
-                acceptable,
-                distance[row, order] + candidate_lch[:, 1] * 4.0,
-                np.inf,
-            )
-            best_local = int(np.argmin(scores))
-            if np.isfinite(scores[best_local]):
-                indices[row] = int(order[best_local])
-    return indices
 
 
 t = time.perf_counter()
@@ -1133,7 +1080,7 @@ lab_ms = (time.perf_counter() - t_lab) * 1000.0
 lut_indices = None
 lut_recipes = None
 if cfg.get("catalog_source") == "lut":
-    lut_indices = _match_legacy_lut(centers_u8, lut_rgb)
+    lut_indices = match_centers(cfg["lut_handle"], centers_u8)
     lut_recipes = lut_stacks[lut_indices].tolist()
 
 t = time.perf_counter()
@@ -1601,14 +1548,20 @@ async function runLocalCleanup(labels, previewShape, meshLabels, meshShape, reci
 }
 
 const LOCAL_LUT_PIPELINE = `
-import json
+import json, time
 import numpy as np
+
+scipy_started = time.perf_counter()
+import scipy.spatial
+scipy_import_ms = (time.perf_counter() - scipy_started) * 1000.0
+
 from local_lut_bridge import load_local_lut
 
 result = load_local_lut(
     LUT_BRIDGE_PATH,
     require_runtime=LUT_BRIDGE_REQUIRE_RUNTIME,
 )
+result["scipy_import_ms"] = round(scipy_import_ms, 2)
 if result.get("ok"):
     rgb = result.pop("_rgb", None)
     stacks = result.pop("_stacks", None)
@@ -1637,6 +1590,13 @@ async function loadLutThroughBridge(message) {
   pyodide.globals.set("LUT_BRIDGE_REQUIRE_RUNTIME", Boolean(message.requireRuntime));
   const raw = await pyodide.runPythonAsync(LOCAL_LUT_PIPELINE);
   const result = JSON.parse(raw);
+  if (typeof result.scipy_import_ms === "number") {
+    if (state.scipyImportColdMs == null) {
+      state.scipyImportColdMs = result.scipy_import_ms;
+    } else {
+      state.scipyImportWarmMs = result.scipy_import_ms;
+    }
+  }
   let rgb = null;
   let stacks = null;
   if (result.ok) {
@@ -1684,6 +1644,7 @@ async function runPipeline(runId, mode, rawConfig) {
       throw new Error("local LUT generation supports 4-, 6- and 8-color lookup tables only");
     }
     if (
+      !config.lutHandle ||
       !config.lutRgb ||
       !config.lutStacks ||
       config.lutSlotNames.length !== expectedSlots ||
@@ -1758,6 +1719,7 @@ async function runPipeline(runId, mode, rawConfig) {
     label_chunk: config.labelChunk,
     auto_dynamic_range: config.autoDynamicRange,
     dynamic_range_target_lab: dynamicRangeTargetLab,
+    lut_handle: config.lutHandle,
     lut_layer_count: config.lutLayerCount,
   }));
   if (isLut) {
@@ -1891,7 +1853,7 @@ async function runPipeline(runId, mode, rawConfig) {
   if (isLut) {
     verification = {
       available: false,
-      reason: "legacy LUT source; recipes matched locally",
+      reason: "legacy LUT source; recipes matched by the shared DB matcher",
     };
   } else if (catalog.source === "project") {
     const savedExpected = canVerify ? compareWithExpected(pipeline, state.expected) : null;
@@ -2134,6 +2096,9 @@ async function runPipeline(runId, mode, rawConfig) {
     stage: {
       pyodide_init_ms: run.pyodide_init_ms,
       package_load_ms: run.package_load_ms,
+      scipy_load_ms: run.scipy_load_ms ?? state.scipyLoadMs,
+      scipy_import_cold_ms: state.scipyImportColdMs,
+      scipy_import_warm_ms: state.scipyImportWarmMs,
       wasm_load_ms: run.wasm_load_ms,
       data_load_ms: run.data_load_ms,
       image_fetch_ms: run.image_fetch_ms,

@@ -1,26 +1,67 @@
-"""Browser bridge glue for the shared LUT loader.
+"""Browser bridge glue for the shared LUT loader and matcher.
 
-All parsing and recipe reconstruction stays in ``utils/lut_manager.py`` and the
-bundled LUT assets. This module only adapts one MEMFS path to the subset the
-local page needs: canonical mode/palette metadata plus the RGB/recipe tables.
+All parsing, recipe reconstruction and color matching stays in
+``utils/lut_manager.py`` and ``lut_color_matcher.py``. This module only adapts
+one MEMFS path to the subset the local page needs: canonical mode/palette
+metadata, the RGB/recipe tables and a small cache of matcher-ready tables.
 Keep it free of browser and MEMFS access so it can run in Pyodide and in the
 Node bridge tests with the original modules.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
+from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+from scipy.spatial import KDTree
 
 from config import ColorSystem
+from core.pipeline.processing_ops.lut_color_matcher import (
+    _rgb_to_lab,
+    match_db_colors,
+)
 from utils.lut_manager import LUTManager
 
 LOCAL_LUT_COLOR_LAYERS = 5
 _MAX_SWATCHES = 12
+_LUT_RUNTIME_CACHE_LIMIT = 4
 _SUPPORTED_RUNTIME_PREFIXES = ("4-Color", "6-Color", "8-Color")
 _SUPPORTED_FORMATS = frozenset({"json", "npy", "npz", "msgpack"})
+
+
+@dataclass(frozen=True)
+class _LutRuntime:
+    """Matcher-ready tables for one loaded LUT."""
+
+    rgb: np.ndarray
+    stacks: np.ndarray
+    lut_lab: np.ndarray
+    kdtree: KDTree
+    slot_names: tuple[str, ...]
+    slot_colors: tuple[str, ...]
+    base_channel_index: int
+
+
+_LUT_RUNTIME_CACHE: OrderedDict[str, _LutRuntime] = OrderedDict()
+
+
+def _lut_cache_key(file_name: str, raw_bytes: bytes) -> str:
+    digest = hashlib.sha256()
+    digest.update(raw_bytes)
+    digest.update(b"\x00")
+    digest.update(str(file_name).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _remember_lut_runtime(handle: str, runtime: _LutRuntime) -> None:
+    _LUT_RUNTIME_CACHE.pop(handle, None)
+    _LUT_RUNTIME_CACHE[handle] = runtime
+    while len(_LUT_RUNTIME_CACHE) > _LUT_RUNTIME_CACHE_LIMIT:
+        _LUT_RUNTIME_CACHE.popitem(last=False)
 
 
 class LocalLutBridgeError(ValueError):
@@ -344,16 +385,41 @@ def _validate_runtime(
     )
 
 
+def match_centers(handle: str, centers_u8) -> np.ndarray:
+    """Match RGB centres against the cached LUT through the shared DB matcher.
+
+    ``handle`` is the digest returned by ``load_local_lut`` for the same raw
+    bytes and filename. Returns one LUT row index per centre, with the backend
+    tie-break and neutral-preference behavior.
+    """
+    runtime = _LUT_RUNTIME_CACHE.get(str(handle))
+    if runtime is None:
+        raise LocalLutBridgeError(
+            "lut-cache-miss",
+            "The LUT runtime cache no longer holds this LUT; reload it before generating",
+        )
+    centers = np.ascontiguousarray(centers_u8, dtype=np.uint8).reshape(-1, 3)
+    indices, _distances = match_db_colors(
+        centers,
+        runtime.lut_lab,
+        runtime.kdtree,
+        lut_rgb=runtime.rgb,
+    )
+    return np.asarray(indices, dtype=np.int32)
+
+
 def load_local_lut(file_path: str, require_runtime: bool = False) -> dict:
     """Load one LUT through ``LUTManager`` and return the local-page payload.
 
     With ``require_runtime=False`` this is metadata-only and accepts unsupported
     color modes so the library can list them with an explicit warning. With
-    ``require_runtime=True`` the 4/6/8-color recipes are validated and returned.
+    ``require_runtime=True`` the 4/6/8-color recipes are validated, returned and
+    cached for ``match_centers``.
     """
     path = Path(file_path)
     try:
         file_format = _file_format(str(path))
+        raw_bytes = path.read_bytes()
         measured, stacks, metadata = LUTManager.load_lut_with_metadata(str(path))
     except LocalLutBridgeError as exc:
         return {"ok": False, "code": exc.code, "message": str(exc)}
@@ -447,8 +513,25 @@ def load_local_lut(file_path: str, require_runtime: bool = False) -> dict:
     except LocalLutBridgeError as exc:
         return {"ok": False, "code": exc.code, "message": str(exc)}
 
+    runtime_rgb = np.ascontiguousarray(runtime_rgb, dtype=np.uint8)
+    runtime_stacks = np.ascontiguousarray(runtime_stacks, dtype=np.int32)
+    handle = _lut_cache_key(path.name, raw_bytes)
+    lut_lab = _rgb_to_lab(runtime_rgb)
+    _remember_lut_runtime(
+        handle,
+        _LutRuntime(
+            rgb=runtime_rgb,
+            stacks=runtime_stacks,
+            lut_lab=lut_lab,
+            kdtree=KDTree(lut_lab),
+            slot_names=tuple(slot_names),
+            slot_colors=tuple(slot_colors),
+            base_channel_index=int(metadata.base_channel_idx or 0),
+        ),
+    )
     result.update(
         {
+            "handle": handle,
             "row_count": int(runtime_stacks.shape[0]),
             "layer_count": int(layer_count),
             "dropped_rows": int(dropped),
@@ -457,6 +540,6 @@ def load_local_lut(file_path: str, require_runtime: bool = False) -> dict:
             "has_stacks": True,
         }
     )
-    result["_rgb"] = np.ascontiguousarray(runtime_rgb, dtype=np.uint8)
-    result["_stacks"] = np.ascontiguousarray(runtime_stacks, dtype=np.int32)
+    result["_rgb"] = runtime_rgb
+    result["_stacks"] = runtime_stacks
     return result

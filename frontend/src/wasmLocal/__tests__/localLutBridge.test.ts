@@ -9,7 +9,7 @@ import {
 } from "../localLutBridge";
 import { LocalLutError, type LocalLutRuntime } from "../localLutTypes";
 import { runLutBridgeInPython } from "./localLutPython";
-import { REPO_ROOT } from "./pythonBridge";
+import { REPO_ROOT, runPythonBridgeTest } from "./pythonBridge";
 
 const FIXTURES = {
   "4c-cmyw": {
@@ -153,5 +153,131 @@ describe("local LUT bridge", () => {
     await expect(loadLocalLutMetadata("broken.txt", input)).rejects.toMatchObject({
       code: "unsupported-format",
     });
+  });
+});
+
+const EIGHT_COLOR_LUT =
+  "tests/fixtures/frozen_assets/luts/8c/Aliz&PLA&8色红-黄-蓝-品红-青-白-绿-黑&20260213.npy";
+
+/**
+ * Bridge output for the 8-color LUT and the 200 centres defined below,
+ * recorded from the shared `match_db_colors` when matching moved into Pyodide.
+ * The test recomputes both sides; this array fails only when the shared
+ * matcher's behavior changes, which needs a deliberate review.
+ */
+const EIGHT_COLOR_200_INDICES = [
+  4, 4, 4, 2591, 206, 1081, 1081, 1081, 985, 261, 261, 1481, 1481, 561, 561,
+  561, 561, 0, 0, 0, 411, 543, 2626, 1342, 363, 1560, 605, 184, 1971, 1921,
+  1393, 596, 38, 1299, 506, 1939, 1192, 1279, 1808, 1875, 1603, 570, 1990,
+  270, 2405, 1297, 622, 1675, 411, 335, 2450, 2540, 411, 1561, 1279, 89,
+  1517, 2595, 154, 2594, 1998, 48, 469, 1557, 109, 328, 732, 288, 0, 1603,
+  2736, 346, 2413, 300, 506, 51, 275, 2214, 2708, 645, 1581, 2295, 2450,
+  1214, 2214, 306, 2221, 1336, 1603, 279, 33, 1947, 382, 1559, 2708, 1630,
+  276, 2708, 1276, 328, 1603, 327, 501, 543, 1721, 1297, 2206, 342, 590,
+  609, 469, 328, 1809, 2583, 1354, 1622, 416, 1875, 1267, 1278, 1397, 2323,
+  889, 40, 336, 2464, 335, 2175, 666, 1603, 1058, 1231, 104, 2149, 1279,
+  2255, 145, 699, 2196, 966, 2736, 353, 799, 565, 1406, 50, 71, 1204, 168,
+  275, 2488, 2267, 1598, 2260, 2334, 1143, 40, 1664, 1150, 1831, 2326, 1603,
+  1419, 276, 276, 2245, 446, 104, 51, 373, 275, 499, 2679, 2737, 565, 2049,
+  1357, 2688, 2636, 328, 1214, 288, 699, 1603, 371, 547, 141, 1990, 573,
+  276, 488, 1364, 1138, 1719, 968, 605, 656, 276, 2466, 1664,
+];
+
+describe("local LUT matcher", () => {
+  it("matches the shared DB matcher for the 8-color LUT and 200 centres", () => {
+    const parity = runPythonBridgeTest(`
+import json
+import numpy as np
+from scipy.spatial import KDTree
+
+from local_lut_bridge import load_local_lut, match_centers
+from core.pipeline.processing_ops.lut_color_matcher import _rgb_to_lab, match_db_colors
+
+loaded = load_local_lut(${JSON.stringify(EIGHT_COLOR_LUT)}, require_runtime=True)
+rgb = loaded["_rgb"]
+lut_lab = _rgb_to_lab(rgb)
+tree = KDTree(lut_lab)
+
+# 20 neutral greys plus 180 seeded random RGB centres.
+neutral = np.repeat(np.arange(0, 256, 13, dtype=np.uint8)[:20, None], 3, axis=1)
+random = np.random.default_rng(20261127).integers(0, 256, size=(180, 3), dtype=np.uint8)
+centers = np.vstack([neutral, random])
+
+bridge = match_centers(loaded["handle"], centers)
+backend, _ = match_db_colors(centers, lut_lab, tree, lut_rgb=rgb)
+known = np.array([[200, 248, 20]], dtype=np.uint8)
+known_bridge = match_centers(loaded["handle"], known)
+known_backend, _ = match_db_colors(known, lut_lab, tree, lut_rgb=rgb)
+
+print(json.dumps({
+    "bridge": bridge.tolist(),
+    "backend": backend.tolist(),
+    "mismatch": int(np.count_nonzero(bridge != backend)),
+    "knownBridge": int(known_bridge[0]),
+    "knownBackend": int(known_backend[0]),
+    "knownRgb": rgb[int(known_bridge[0])].tolist(),
+}))
+`) as {
+      bridge: number[];
+      backend: number[];
+      mismatch: number;
+      knownBridge: number;
+      knownBackend: number;
+      knownRgb: number[];
+    };
+
+    expect(parity.mismatch).toBe(0);
+    expect(parity.bridge).toEqual(parity.backend);
+    expect(parity.backend).toEqual(EIGHT_COLOR_200_INDICES);
+    expect(parity.knownBridge).toBe(2244);
+    expect(parity.knownBackend).toBe(2244);
+    expect(parity.knownRgb).toEqual([233, 234, 60]);
+  });
+
+  it("keys the LUT cache by bytes and filename and evicts the oldest runtime", () => {
+    const cache = runPythonBridgeTest(`
+import json
+
+from local_lut_bridge import (
+    _LUT_RUNTIME_CACHE,
+    _LUT_RUNTIME_CACHE_LIMIT,
+    _lut_cache_key,
+    _remember_lut_runtime,
+)
+
+base = b"same-bytes"
+byte_keys_differ = _lut_cache_key("lut.npy", base) != _lut_cache_key("lut.npy", base + b"x")
+name_keys_differ = _lut_cache_key("a.npy", base) != _lut_cache_key("b.npy", base)
+
+_LUT_RUNTIME_CACHE.clear()
+for index in range(_LUT_RUNTIME_CACHE_LIMIT + 2):
+    _remember_lut_runtime(f"handle-{index}", object())
+
+retained = list(_LUT_RUNTIME_CACHE)
+evicted = [
+    f"handle-{index}"
+    for index in range(_LUT_RUNTIME_CACHE_LIMIT + 2)
+    if f"handle-{index}" not in retained
+]
+print(json.dumps({
+    "byteKeysDiffer": byte_keys_differ,
+    "nameKeysDiffer": name_keys_differ,
+    "limit": _LUT_RUNTIME_CACHE_LIMIT,
+    "evicted": evicted,
+    "retained": retained,
+}))
+`) as {
+      byteKeysDiffer: boolean;
+      nameKeysDiffer: boolean;
+      limit: number;
+      evicted: string[];
+      retained: string[];
+    };
+
+    expect(cache.byteKeysDiffer).toBe(true);
+    expect(cache.nameKeysDiffer).toBe(true);
+    expect(cache.limit).toBe(4);
+    expect(cache.evicted).toEqual(["handle-0", "handle-1"]);
+    expect(cache.retained).toEqual(["handle-2", "handle-3", "handle-4", "handle-5"]);
   });
 });

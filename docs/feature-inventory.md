@@ -47,7 +47,7 @@ session does not infer status from the old "current state" wording.
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
-| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/6/8-color LUT apply run through the shared Python LUT manager in Pyodide; five-color query/apply and merge/compare remain open. Exact LUT matching still waits on scipy/openblas. |
+| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/6/8-color LUT apply run through the shared Python LUT manager and matcher in Pyodide; five-color query/apply and merge/compare remain open. K-Means alignment is the next shared-pipeline slice. |
 | P1-10 Orca/other targets + custom templates | Open |
 | P2-11 geometry ports | Open |
 | P2-12 vector input | Open |
@@ -56,12 +56,12 @@ session does not infer status from the old "current state" wording.
 | P2-15 local editing | Open |
 | P3 cloud/workshop/external | Open |
 
-Next queue: P1-9 LUT/five-color (4/6/8-color local LUT parsing, recipes and
-apply are done through Pyodide; exact matching waits on scipy/openblas,
-five-color query/apply and merge/compare remain, which unlock the remaining
-precision/Hue controls), P1-10 Orca and custom templates, then P2
-geometry/vector/calibration/editing. The 30-layer and 6x8/8x7 questions remain
-in P1-6 as exact-vs-sampled catalog decisions.
+Next queue: P1-9 LUT/five-color (4/6/8-color local LUT parsing, recipes, exact
+matching and apply are done through Pyodide; K-Means alignment is the next
+shared-pipeline slice, then five-color query/apply and merge/compare, which
+unlock the remaining precision/Hue controls), P1-10 Orca and custom templates,
+then P2 geometry/vector/calibration/editing. The 30-layer and 6x8/8x7
+questions remain in P1-6 as exact-vs-sampled catalog decisions.
 
 ## Architecture reuse correction queue
 
@@ -90,18 +90,19 @@ Rules for every correction and every later feature:
 | A1 3D preview | Mesh-worker `viewerMeshes` become a GLB Blob URL through Three's `GLTFExporter`, then render in `Scene3D` with a local-only mode; `local3mfPreview.ts` and `LocalWasm3DViewer.tsx` are removed | Reuse `Scene3D`/the existing viewer; bridge the local mesh or GLB into it; keep only a thin browser loader if required | P0 | Done |
 | A2 isolated cleanup | The pipeline worker calls `core/isolated_pixel_cleanup.py` through Pyodide; the old JS detector is deleted | Reuse the shared Python cleanup through a label-grid bridge | P0 | Done |
 | A3 auto dynamic range | The pipeline worker calls `core/pipeline/processing_ops/dynamic_range_compressor.py` through Pyodide; the local JS Cineon curve is deleted and LUT targets use true L* | Reuse the shared Python compressor and true-L* targets | P0 | Done |
-| A4 LUT parse/apply | LUT parsing, color-mode canonicalization and 4/6/8-color recipe reconstruction run through the shared `utils/lut_manager.py` in Pyodide; only the nearest-neighbor matcher in `pipeline-worker.js` stays local for now | Reuse `utils/lut_manager.py` and the existing LUT/stack assets in Pyodide; keep IndexedDB/file UI as browser glue | P1 | Partial: parsing/recipes done; exact matcher pending scipy/openblas |
+| A4 LUT parse/apply | LUT parsing, color-mode canonicalization, 4/6/8-color recipe reconstruction and nearest-neighbor matching run through the shared `utils/lut_manager.py` and `lut_color_matcher.match_db_colors` in Pyodide; the worker only passes the LUT handle | Reuse `utils/lut_manager.py`, the shared matcher and the existing LUT/stack assets in Pyodide; keep IndexedDB/file UI as browser glue | P1 | Done for parsing/recipes/matching; K-Means alignment remains |
 | A5 `.lum` parser | `lumProject.ts` reads archives through `frontend/src/project/archive.ts::parseProject` and the shared `frontend/src/project/converterPayload.ts` reader; `localProjectImport.ts` keeps only local subset checks and nested `materials.zip` extraction | Reuse the canonical project parser and converter payload adapter; do not use the less strict kernel `lum-project.js` | P1 | Done |
 | A6 batch UI/results | The local batch queue maps its manifest through `localBatchResult.ts` to the shared `BatchResponse` and renders `BatchResultSummary`; only queue/progress/cancel and object URLs stay local | Reuse existing batch components/types for rows/results; keep only the browser queue/ZIP transport | P1 | Done |
 | A7 browser-only infra | Service Worker, IndexedDB LUT storage, ZIP download, static device table, preview panel chrome | Keep: no equivalent backend module; document the boundary | Keep | Accepted |
 | A8 worker overrides | `pipeline-worker.js`/`mesh-worker.js` are tracked copies with local patches; `wasm-local.lock.json` pins the kernel/override/generated hashes and `--check` verifies a temp copy | Audit against the kernel source; keep only patches that cannot live in shared modules | P1 | Partial: lock/check, headers and hunk audit done; upstreaming remains |
 
-P1-9 five-color/merge/compare remains paused until A4 is complete. A4 parsing
-and recipe reconstruction are done; exact matching still needs scipy/openblas.
-The frontend-only A5/A6 reuse corrections are done. A8 now has a kernel lock,
-a `--check` mode and a per-hunk disposition; its remaining work is to upstream
-the shared blocks. The next queue is the A4 matcher slice and that A8
-upstreaming; the file-level audit with dependencies and deletion lists is in
+P1-9 five-color/merge/compare remains paused until the rest of A4 settles. A4
+parsing, recipe reconstruction and exact matching are done; K-Means alignment
+is the next shared-pipeline slice. The frontend-only A5/A6 reuse corrections
+are done. A8 now has a kernel lock, a `--check` mode and a per-hunk
+disposition; its remaining work is to upstream the shared blocks. The next
+queue is K-Means alignment and that A8 upstreaming; the file-level audit with
+dependencies and deletion lists is in
 [local-web-reuse-audit.md](local-web-reuse-audit.md).
 
 ## 1. Input and conversion core
@@ -379,12 +380,13 @@ optional enhancements, not prerequisites.
      must carry explicit 5-layer recipes. Missing recipes, wrong row/layer
      counts, Air members and five-color extended tables fail with typed errors.
      The shared Python recipe path is byte-equal to the backend fixtures for
-     4c CMYW/RYBW, 6c CMYW/RYBW and 8c. The selected LUT also exports and
-     imports through `.lum` without a backend request.
-   - Open: exact nearest-neighbor matching (the worker still uses the local
-     matcher until scipy/openblas are vendored), five-color queries/apply,
-     merge/compare/details, and the remaining LUT-specific precision and Hue
-     controls.
+     4c CMYW/RYBW, 6c CMYW/RYBW and 8c. Matching calls the shared DB matcher;
+     the 8c bridge test matches its 200-centre and tie-case indices exactly.
+     The selected LUT also exports and imports through `.lum` without a
+     backend request.
+   - Open: K-Means alignment with the shared pipeline, five-color
+     queries/apply, merge/compare/details, and the remaining LUT-specific
+     precision and Hue controls.
 10. **Local Orca/other 3MF targets and custom templates**
     - Extend FatCat/3MF metadata beyond BambuStudio.
     - Add browser-side template parsing and merging.

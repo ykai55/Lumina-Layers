@@ -76,6 +76,8 @@ export interface LocalLutMetadata {
 
 export interface LocalLutRuntime extends LocalLutMetadata {
   fileName: string;
+  /** Digest of the raw bytes and filename; keys the worker's matcher cache. */
+  handle: string;
   /** Flat row-major RGB triples, N * 3 bytes. */
   rgb: Uint8Array;
   /** Flat row-major Top2Bottom recipes, N * layerCount int32 values. */
