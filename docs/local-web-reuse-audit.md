@@ -220,46 +220,130 @@ adapter leaves `warnings` empty instead of inventing backend warning codes.
 
 ## A8 — worker overrides
 
-Current overrides are whole-file copies:
+The overrides are still whole-file copies:
 
-- `runtime-overrides/pipeline-worker.js`: about 2266 lines (kernel about 1675)
-- `runtime-overrides/mesh-worker.js`: about 735 lines (kernel about 521)
-- `sync-wasm-local.mjs` copies the kernel file and then replaces the entire
-  file; no kernel baseline hash or patch identity.
+- `runtime-overrides/pipeline-worker.js`: 2262 lines (kernel 1675)
+- `runtime-overrides/mesh-worker.js`: 760 lines (kernel 521)
 
-That makes the patch unreviewable and loses local changes on kernel updates.
+They now have a recorded baseline and a reviewable hunk disposition. The
+kernel checkout remains unversioned, so the lock is the version:
 
-Split the overrides:
+- `frontend/scripts/wasm-local.lock.json` records the SHA-256 of all 41 kernel
+  runtime files copied by `sync-wasm-local.mjs` (the 15 single files plus the
+  26 files in the four vendored directories), the two tracked overrides, and
+  the 41 generated outputs (`generated` keys collide for the two worker files,
+  so they hold the override hash).
+- Kernel baseline for this revision:
+  - `integration-app/pipeline-worker.js`: `6a05bd9c4a731d40016039ec849a853ac78805c9b22db3407867a1a0b1c0cf05`
+  - `integration-app/mesh-worker.js`: `34616c26979d9d7ae4cbbc350bd07f54e3e646fc20aee37296611de794b1020b`
+- `node scripts/sync-wasm-local.mjs` verifies the kernel and override hashes
+  before touching `public/wasm-local`, and verifies the generated outputs
+  after copying. A changed kernel fails with the path, expected hash, actual
+  hash, and the review/update command.
+- `node scripts/sync-wasm-local.mjs --check` verifies the baseline and copies
+  into a temporary directory to compare generated hashes without touching
+  `public/wasm-local`. `--update-lock` records a new baseline only after the
+  override review below.
+- `frontend/scripts/__tests__/wasm-local-lock.test.mjs` runs the real script
+  against temp kernel fixtures: a matching lock passes; changed kernel,
+  tampered generated hash, and an unrecorded file in a locked directory fail.
 
-- Move to the kernel/shared layer:
-  - `part_id = compact index + 1`
-  - `assembly_id = used object count + 1`
-  - full selected `materials` in Production facts
-  - `requestKey` / `projectRole` worker protocol
-  - separate-backing role split and ZIP output
-  - non-4-material catalog failure should not fall back to the saved 4-color
-    catalog
-- Remove after A2/A3/A4 bridges:
-  - local cleanup block (done)
-  - local dynamic-range block (done)
-  - local LUT matching and parsing blocks
-- Restore diagnostics: mesh `handle()` currently reports `build_ms: 0` and
-  `validate_ms: 0`; do not keep zeroed timings.
-- Keep local-only:
-  - `LocalWasmInput` → worker config mapping
-  - preview/mesh result contract and progress copy
-  - IndexedDB / ZIP / batch / project subset validation
+Both override headers now list the local changes. `mesh-worker.js` reports
+real `build_ms`/`validate_ms` timings again (summed across print roles) instead
+of zeros; `write3mf_ms` and `worker_total_ms` were already real. `localExport`
+consumes `worker_total_ms` and `write3mf_ms`; the other two are diagnostic
+fields in the stage message.
 
-Governance:
+### Hunk disposition
 
-1. Stop whole-file overrides.
-2. Store small patches or shared modules under
-   `frontend/scripts/wasm-local-overrides/`.
-3. Record the kernel file SHA-256/commit in a lock file; `sync-wasm-local`
-   must fail when the base changed without reapplying the patch.
-4. Add a `--check` mode that verifies the generated runtime.
-5. Upstream small fixes first: Production ids/materials, then worker protocol,
-   then separate-backing roles, then delete A2/A3/A4 blocks.
+`U` = shared feature, move to the versioned kernel and delete from the
+override. `G` = browser glue, stays local (MEMFS, Pyodide packages, worker
+messages, fetch/FS wiring). `P` = local page contract, stays local (result
+shape, catalog report, progress copy, support gates). `R` = refactor that
+disappears when the related upstream change lands. Line numbers are the kernel
+hunk starts from `diff -u <kernel> <override>`.
+
+| Hunk | Change in `runtime-overrides/pipeline-worker.js` | Disposition |
+|---|---|---|
+| L1 | Override header and local-change list | Keep |
+| L70 | `state.pythonModules` cache | G |
+| L101 | `enableCleanup` / `autoDynamicRange` config | U (A2/A3) |
+| L116 | `catalogSource: "lut"` and LUT config fields | U (A4) |
+| L149 | msgpack package and `PYTHON_MODULES` / `ensurePythonModules` | G |
+| L554 | Fail closed for non-4-material project catalogs | U |
+| L855 | LUT load/matcher and auto dynamic-range blocks in the Python pipeline | U (A3/A4); matcher stays local until scipy/openblas |
+| L929 | LUT indices and recipes in the Python result | U (A4) |
+| L948 | Compressed source feeds the mesh resize | U (A3) |
+| L983 | `dynamic_range` fields in the Python result | U (A3) |
+| L994 | `lut_indices` / `lut_recipes` in the Python result | U (A4) |
+| L1006 | `LOCAL_CLEANUP_PIPELINE` wrapper | U (A2) |
+| L1230 | FatCat `requestKey` / `projectRole` result fields | U |
+| L1295 | `runLocalCleanup`, `LOCAL_LUT_PIPELINE`, LUT filename and bridge helpers | G |
+| L1305 | 4/6/8-color LUT input validation | P support gate; input checks U with A4 |
+| L1315 | LUT bootstrap, Python-module load, dynamic-range target file | G |
+| L1331 | `PIPELINE_CONFIG` fields, LUT/reference branch, progress copy | P and G; fields U with A3/A4 |
+| L1359 | LUT recipes/backing, cleanup stage, no invented backing slot | U (A2/A4, backing) plus P result handling |
+| L1457 | LUT bypasses `paletteCompare` | P |
+| L1471 | LUT branch of `catalogSummary` | P |
+| L1541 | `enableCleanup` / `autoDynamicRange` in result settings | P |
+| L1548 | LUT candidate/best-index and backing result fields | P |
+| L1583 | `stage.dynamic_range_ms` | P |
+| L1591 | Cleanup/search stage fields and null-safe LUT env | P |
+| L1634 | `lut` worker message handler | G |
+| L1655 | `fatcat-error` `requestKey` / `projectRole` | U |
+
+| Hunk | Change in `runtime-overrides/mesh-worker.js` | Disposition |
+|---|---|---|
+| L1 | Override header and local-change list | Keep |
+| L57 | `requestProductionParts` `requestKey` / `projectRole` | U |
+| L139 | `buildModel` renamed to `validateMeshMessage` | R |
+| L150 | `buildRoleModel` split by model/backing/combined role | U |
+| L193 | Palette return removed; `shiftRoleMeshZ` added | U (separate backing) and R |
+| L257 | `meshRole` returns role-tagged parts and validations | U plus P viewer contract |
+| L304 | `packProject`; compact `part_id`; full palette in facts | U (ids/materials) plus P `viewerMeshes` |
+| L345 | `rootPatchMs` removed | R |
+| L355 | Production writer uses the packed project | R |
+| L394 | neroued fallback writer uses the packed project | R |
+| L419 | Custom writer uses per-role parts and title | U (separate backing) |
+| L433 | `handle` role split, ZIP packaging, per-role stats, timings | U (separate backing/ZIP) plus P stats |
+| L485 | Real `build_ms` / `validate_ms` | P diagnostics |
+| L496 | Production response lookup by `requestKey` | U |
+
+Summary by disposition:
+
+- Upstream: the A2 cleanup block, A3 dynamic-range block, A4 LUT block (except
+  the temporary matcher), fail-closed project catalog/backing, Production
+  compact ids and full material palette, FatCat `requestKey`/`projectRole`,
+  and separate-backing roles/ZIP.
+- Browser glue: Python MEMFS/module loading, the Pyodide package list and
+  msgpack, LUT bridge messages and filename handling, and the `lut` worker
+  message.
+- Local page contract: `LocalWasmInput` → worker config mapping, 4/6/8 LUT
+  support gates, result fields (`cleanup`, `dynamicRange`, LUT catalog
+  summary, `package`/`projects`, `viewerMeshes` roles), catalog report and
+  stage/env diagnostics, progress copy, IndexedDB/ZIP/batch/project subset
+  validation, and the mesh stage timings.
+
+### Remaining A8 work
+
+1. Version the kernel (commit or release) and upstream, in order:
+   Production ids/materials, worker `requestKey`/`projectRole` protocol,
+   fail-closed catalog/backing, separate-backing roles and ZIP, then the A2/A3
+   cleanup and dynamic-range blocks. The LUT block follows when the exact
+   matcher no longer needs the local nearest-neighbor fallback.
+2. After each upstream change, delete the corresponding `U` block from the
+   override, update the header and this table, and run `--update-lock`.
+3. When no `U` blocks remain, delete both whole-file overrides and the
+   `OVERRIDES` branch in `sync-wasm-local.mjs`.
+4. Keep the local page contract and browser glue; they have no kernel
+   equivalent.
+5. Replace the approximate LUT matcher after scipy/openblas are vendored, then
+   remove the matcher-specific `U` hunks and the approximate-matcher note.
+6. Consider running `node scripts/sync-wasm-local.mjs --check` in the build or
+   CI gate once a kernel checkout is available there.
+
+No patch-application system was added: the lock makes the whole-file override
+reproducible, and the hunk table makes it reviewable.
 
 ## Recommended order
 
@@ -269,7 +353,8 @@ Governance:
 3. ~~A4 shared LUT recipe refactor; vendor `msgpack`; bridge 4c/6c/8c
    parsing and recipes~~ — done. Vendor `scipy`/`openblas` next and replace
    `_match_legacy_lut()` for exact matching.
-4. A8 shrink overrides and record the kernel baseline.
+4. A8 lock/check and hunk audit done; shrink the overrides as the upstream
+   blocks land.
 5. Resume P1-9 five-color/merge/compare only after A4 is stable.
 
 ## Files that can be deleted after the corresponding bridge
@@ -295,7 +380,8 @@ After A8 upstreaming: `runtime-overrides/pipeline-worker.js`,
 - Do not pass `load_lut()["lut_lab"]` directly to `compute_target_l_range()`;
   it is OpenCV 0–255, not true L* 0–100.
 - `/home/kai/src/lumina-wasm-kernel` is not a Git worktree. The sync script
-  needs a recorded baseline hash before it can safely apply patches.
+  verifies its locked baseline before copying; update the lock only after the
+  override review described above.
 - Keep five-color/2468 paused; `core.calibration` has native dependencies that
   are not yet Pyodide-safe.
 - Keep the local nearest-neighbor matcher labeled as approximate; it is not

@@ -1,6 +1,21 @@
 /*
  * Mesh + 3MF worker for the integration page.
  *
+ * Upstream kernel baseline: integration-app/mesh-worker.js in
+ * lumina-wasm-kernel, pinned by scripts/wasm-local.lock.json. This tracked
+ * whole-file override carries:
+ *   - requestKey/projectRole Production routing so two plate projects can ask
+ *     FatCat for separate metadata
+ *   - separate backing: model/backing role split, combined vs ZIP output,
+ *     role-aware layer ranges and per-plate filenames
+ *   - Production facts with compact part ids (viewer order + 1), assembly id
+ *     equal to the used object count + 1, and the full selected palette
+ *   - the local page contract: role-tagged viewerMeshes, package/projects
+ *     stats, per-role progress copy and real build/validate timings
+ *
+ * Everything else is the kernel worker. Keep this list and the hunk table in
+ * docs/local-web-reuse-audit.md A8 in sync when a change moves upstream.
+ *
  * Module worker so it can import the dependency-free ES modules copied from
  * mesh-prototype.  The pipeline worker resolves the project catalog into 48
  * cap-5 recipes already in the page's material order (top-to-bottom), so this
@@ -241,10 +256,15 @@ function shiftRoleMeshZ(part, dz) {
  * a later step can merge them into one project or write two plates.
  */
 function meshRole(message, role) {
+  const buildStart = now();
   const model = buildRoleModel(message, role);
+  const buildMs = now() - buildStart;
   const expected = expectedVolumes(model);
+  const meshStart = now();
   const result = meshLayers(model);
+  const meshMs = now() - meshStart;
   const parts = [];
+  const validateStart = now();
   let totalVolume = 0;
   let totalVertices = 0;
   let totalTriangles = 0;
@@ -272,12 +292,16 @@ function meshRole(message, role) {
       },
     });
   }
+  const validateMs = now() - validateStart;
   return {
     role,
     model,
     result,
     parts,
     expected,
+    buildMs,
+    meshMs,
+    validateMs,
     totalVolume,
     totalVertices,
     totalTriangles,
@@ -557,7 +581,6 @@ async function handle(message) {
       ? "mesh: labelling colour and backing roles + extracting surfaces…"
       : "mesh: labelling components + extracting surfaces…",
   );
-  const meshStart = now();
   let roles;
   if (splitRoles) {
     const colorHeightMm =
@@ -573,7 +596,9 @@ async function handle(message) {
   } else {
     roles = [meshRole(message, "combined")];
   }
-  const meshMs = now() - meshStart;
+  const buildMs = roles.reduce((sum, role) => sum + role.buildMs, 0);
+  const meshMs = roles.reduce((sum, role) => sum + role.meshMs, 0);
+  const validateMs = roles.reduce((sum, role) => sum + role.validateMs, 0);
 
   const bedWidth = 256;
   const bedDepth = 256;
@@ -696,9 +721,9 @@ async function handle(message) {
     archive,
     meshes: viewerMeshes,
     stage: {
-      build_ms: 0,
+      build_ms: buildMs,
       mesh_ms: meshMs,
-      validate_ms: 0,
+      validate_ms: validateMs,
       write3mf_ms: written.reduce((sum, item) => sum + item.writeMs, 0),
       worker_total_ms: now() - started,
     },

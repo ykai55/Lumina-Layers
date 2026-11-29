@@ -94,13 +94,15 @@ Rules for every correction and every later feature:
 | A5 `.lum` parser | `lumProject.ts` reads archives through `frontend/src/project/archive.ts::parseProject` and the shared `frontend/src/project/converterPayload.ts` reader; `localProjectImport.ts` keeps only local subset checks and nested `materials.zip` extraction | Reuse the canonical project parser and converter payload adapter; do not use the less strict kernel `lum-project.js` | P1 | Done |
 | A6 batch UI/results | The local batch queue maps its manifest through `localBatchResult.ts` to the shared `BatchResponse` and renders `BatchResultSummary`; only queue/progress/cancel and object URLs stay local | Reuse existing batch components/types for rows/results; keep only the browser queue/ZIP transport | P1 | Done |
 | A7 browser-only infra | Service Worker, IndexedDB LUT storage, ZIP download, static device table, preview panel chrome | Keep: no equivalent backend module; document the boundary | Keep | Accepted |
-| A8 worker overrides | `pipeline-worker.js`/`mesh-worker.js` are tracked copies with local patches | Audit against the kernel source; keep only patches that cannot live in shared modules | P1 | Open |
+| A8 worker overrides | `pipeline-worker.js`/`mesh-worker.js` are tracked copies with local patches; `wasm-local.lock.json` pins the kernel/override/generated hashes and `--check` verifies a temp copy | Audit against the kernel source; keep only patches that cannot live in shared modules | P1 | Partial: lock/check, headers and hunk audit done; upstreaming remains |
 
 P1-9 five-color/merge/compare remains paused until A4 is complete. A4 parsing
 and recipe reconstruction are done; exact matching still needs scipy/openblas.
-The frontend-only A5/A6 reuse corrections are done. The next queue is the A4
-matcher slice, then A8; the file-level audit with dependencies and deletion
-lists is in [local-web-reuse-audit.md](local-web-reuse-audit.md).
+The frontend-only A5/A6 reuse corrections are done. A8 now has a kernel lock,
+a `--check` mode and a per-hunk disposition; its remaining work is to upstream
+the shared blocks. The next queue is the A4 matcher slice and that A8
+upstreaming; the file-level audit with dependencies and deletion lists is in
+[local-web-reuse-audit.md](local-web-reuse-audit.md).
 
 ## 1. Input and conversion core
 

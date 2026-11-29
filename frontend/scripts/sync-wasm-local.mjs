@@ -7,12 +7,27 @@
  * public/wasm-local tree is gitignored; run this script before a build that
  * should ship the local export path.
  *
- *   node scripts/sync-wasm-local.mjs
+ *   node scripts/sync-wasm-local.mjs              copy into public/wasm-local
+ *   node scripts/sync-wasm-local.mjs --check      copy to a temp dir and verify
+ *   node scripts/sync-wasm-local.mjs --update-lock  record a reviewed baseline
  *   LUMINA_WASM_LOCAL_SOURCE=/path/to/lumina-wasm-kernel node scripts/sync-wasm-local.mjs
+ *
+ * wasm-local.lock.json records the SHA-256 of every kernel runtime file and
+ * tracked worker override. A kernel update fails before copying until the
+ * override was reviewed and the lock was regenerated deliberately.
  */
-import { cp, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import {
+  compareHashes,
+  hashTree,
+  readLock,
+  sha256File,
+  writeLock,
+} from "./wasm-local-lock.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND = path.resolve(HERE, "..");
@@ -23,8 +38,17 @@ const SOURCE = path.resolve(
     path.join(FRONTEND, "..", "..", "lumina-wasm-kernel"),
 );
 const INTEGRATION = path.join(SOURCE, "integration-app");
+const LOCK_FILE = process.env.LUMINA_WASM_LOCAL_LOCK
+  ? path.resolve(process.env.LUMINA_WASM_LOCAL_LOCK)
+  : path.join(HERE, "wasm-local.lock.json");
 
-const FILES = [
+const USAGE = `usage: node scripts/sync-wasm-local.mjs [--check | --update-lock]
+
+  (no flag)     copy the locked runtime into public/wasm-local
+  --check       copy into a temporary directory and verify lock hashes
+  --update-lock record the current kernel/override/generated hashes after review`;
+
+export const FILES = [
   ["integration-app/pipeline-worker.js", "pipeline-worker.js"],
   ["integration-app/mesh-worker.js", "mesh-worker.js"],
   ["integration-app/mesher.mjs", "mesher.mjs"],
@@ -42,7 +66,7 @@ const FILES = [
   ["integration-app/validation/saved-catalog.json", "validation/saved-catalog.json"],
 ];
 
-const DIRECTORIES = [
+export const DIRECTORIES = [
   ["integration-app/vendor/neroued", "vendor/neroued"],
   ["integration-app/vendor/fatcat", "vendor/fatcat"],
   ["integration-app/offline-runtime/vendor/licenses", "offline-runtime/vendor/licenses"],
@@ -50,8 +74,8 @@ const DIRECTORIES = [
 ];
 
 // Tracked app-side patches for the kernel runtime. They are the source of
-// truth for the local 6-color changes and overlay the kernel copies after the
-// seed files are copied.
+// truth for the local 6/8-color and separate-backing changes and overlay the
+// kernel copies after the seed files are copied.
 const OVERRIDES = [
   ["src/wasmLocal/runtime-overrides/mesh-worker.js", "mesh-worker.js"],
   ["src/wasmLocal/runtime-overrides/pipeline-worker.js", "pipeline-worker.js"],
@@ -89,21 +113,26 @@ async function fileSize(file) {
   }
 }
 
-async function main() {
-  const marker = path.join(INTEGRATION, "pipeline-worker.js");
-  if (!(await fileSize(marker))) {
-    throw new Error(
-      `WASM local runtime not found at ${INTEGRATION}; set LUMINA_WASM_LOCAL_SOURCE`,
-    );
-  }
-  await rm(DEST, { recursive: true, force: true });
-  await mkdir(DEST, { recursive: true });
+async function requireFile(file, label) {
+  if (!(await fileSize(file))) throw new Error(`missing ${label}: ${file}`);
+}
+
+async function assertRuntimeSource() {
+  await requireFile(
+    path.join(INTEGRATION, "pipeline-worker.js"),
+    "WASM local runtime (set LUMINA_WASM_LOCAL_SOURCE)",
+  );
+}
+
+async function copyRuntime(dest) {
+  await rm(dest, { recursive: true, force: true });
+  await mkdir(dest, { recursive: true });
 
   let bytes = 0;
   let count = 0;
   for (const [source, target] of FILES) {
     const from = path.join(SOURCE, source);
-    const to = path.join(DEST, target);
+    const to = path.join(dest, target);
     const size = await fileSize(from);
     if (!size) throw new Error(`missing runtime file: ${from}`);
     await mkdir(path.dirname(to), { recursive: true });
@@ -113,12 +142,12 @@ async function main() {
   }
   for (const [source, target] of DIRECTORIES) {
     const from = path.join(SOURCE, source);
-    const to = path.join(DEST, target);
+    const to = path.join(dest, target);
     await cp(from, to, { recursive: true });
   }
   for (const [source, target] of OVERRIDES) {
     const from = path.join(FRONTEND, source);
-    const to = path.join(DEST, target);
+    const to = path.join(dest, target);
     const size = await fileSize(from);
     if (!size) throw new Error(`missing runtime override: ${from}`);
     await cp(from, to);
@@ -126,7 +155,7 @@ async function main() {
     count += 1;
   }
   for (const [from, target] of PYTHON_FILES) {
-    const to = path.join(DEST, target);
+    const to = path.join(dest, target);
     const size = await fileSize(from);
     if (!size) throw new Error(`missing python bridge file: ${from}`);
     await mkdir(path.dirname(to), { recursive: true });
@@ -135,7 +164,7 @@ async function main() {
     count += 1;
   }
   for (const [from, target] of PYTHON_ASSETS) {
-    const to = path.join(DEST, target);
+    const to = path.join(dest, target);
     const size = await fileSize(from);
     if (!size) throw new Error(`missing python LUT asset: ${from}`);
     await mkdir(path.dirname(to), { recursive: true });
@@ -143,10 +172,12 @@ async function main() {
     bytes += size;
     count += 1;
   }
+  return { bytes, count };
+}
 
+async function writeManifest(dest) {
   // Count the copied tree exactly once so the log is useful when the runtime
   // grows (Pyodide and FatCat dominate).
-  const { readdir } = await import("node:fs/promises");
   async function walk(dir, prefix = "") {
     let total = 0;
     let files = 0;
@@ -167,9 +198,9 @@ async function main() {
     }
     return { bytes: total, files, paths };
   }
-  const tree = await walk(DEST);
+  const tree = await walk(dest);
   await writeFile(
-    path.join(DEST, "manifest.json"),
+    path.join(dest, "manifest.json"),
     `${JSON.stringify(
       {
         schema: "lumina-wasm-local-v1",
@@ -185,12 +216,175 @@ async function main() {
       2,
     )}\n`,
   );
+  return tree;
+}
+
+async function currentKernelHashes() {
+  const hashes = {};
+  for (const [relative] of FILES) {
+    const file = path.join(SOURCE, relative);
+    await requireFile(file, "runtime file");
+    hashes[relative] = await sha256File(file);
+  }
+  for (const [relative] of DIRECTORIES) {
+    const directory = path.join(SOURCE, relative);
+    let tree;
+    try {
+      tree = await hashTree(directory);
+    } catch (error) {
+      throw new Error(
+        `missing runtime directory: ${directory} (${error instanceof Error ? error.message : error})`,
+      );
+    }
+    for (const [child, hash] of Object.entries(tree)) {
+      hashes[`${relative}/${child}`] = hash;
+    }
+  }
+  return hashes;
+}
+
+async function currentOverrideHashes() {
+  const hashes = {};
+  for (const [relative] of OVERRIDES) {
+    const file = path.join(FRONTEND, relative);
+    await requireFile(file, "runtime override");
+    hashes[relative] = await sha256File(file);
+  }
+  return hashes;
+}
+
+async function currentGeneratedHashes(dest) {
+  const hashes = {};
+  for (const [, target] of FILES) {
+    hashes[target] = await sha256File(path.join(dest, target));
+  }
+  for (const [, target] of DIRECTORIES) {
+    const tree = await hashTree(path.join(dest, target));
+    for (const [child, hash] of Object.entries(tree)) {
+      hashes[`${target}/${child}`] = hash;
+    }
+  }
+  for (const [, target] of OVERRIDES) {
+    hashes[target] = await sha256File(path.join(dest, target));
+  }
+  return hashes;
+}
+
+function throwMismatch(title, problems) {
+  throw new Error(
+    [
+      title,
+      ...problems.map((problem) => `  ${problem.replaceAll("\n", "\n  ")}`),
+      "Review the worker override headers and docs/local-web-reuse-audit.md A8 before updating the baseline.",
+      "Record a reviewed baseline with: node scripts/sync-wasm-local.mjs --update-lock",
+    ].join("\n"),
+  );
+}
+
+async function verifyBaseline(lock) {
+  const problems = [
+    ...compareHashes(lock.kernel, await currentKernelHashes(), "kernel"),
+    ...compareHashes(lock.overrides, await currentOverrideHashes(), "override"),
+  ];
+  if (problems.length) {
+    throwMismatch(
+      `wasm-local baseline changed; refusing to use ${path.basename(LOCK_FILE)}:`,
+      problems,
+    );
+  }
+}
+
+async function verifyGenerated(lock, dest) {
+  const problems = compareHashes(
+    lock.generated,
+    await currentGeneratedHashes(dest),
+    "generated",
+  );
+  if (problems.length) {
+    throwMismatch(
+      "wasm-local generated runtime does not match the lock:",
+      problems,
+    );
+  }
+}
+
+async function updateLock() {
+  await assertRuntimeSource();
+  const kernel = await currentKernelHashes();
+  const overrides = await currentOverrideHashes();
+  const temp = await mkdtemp(path.join(tmpdir(), "lumina-wasm-local-lock-"));
+  try {
+    await copyRuntime(temp);
+    const generated = await currentGeneratedHashes(temp);
+    await writeLock(LOCK_FILE, { kernel, overrides, generated });
+    console.log(
+      `wasm-local: wrote ${Object.keys(kernel).length} kernel, ` +
+        `${Object.keys(overrides).length} override and ${Object.keys(generated).length} ` +
+        `generated hashes -> ${LOCK_FILE}`,
+    );
+    console.log("Run sync-wasm-local.mjs without a flag to regenerate public/wasm-local.");
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+async function checkRuntime(lock) {
+  const temp = await mkdtemp(path.join(tmpdir(), "lumina-wasm-local-check-"));
+  try {
+    await copyRuntime(temp);
+    await writeManifest(temp);
+    await verifyGenerated(lock, temp);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+  console.log(
+    `wasm-local check: ${Object.keys(lock.kernel).length} kernel, ` +
+      `${Object.keys(lock.overrides).length} override and ` +
+      `${Object.keys(lock.generated).length} generated hashes match ` +
+      `(${path.basename(LOCK_FILE)})`,
+  );
+}
+
+async function syncRuntime(lock) {
+  const { bytes, count } = await copyRuntime(DEST);
+  await verifyGenerated(lock, DEST);
+  const tree = await writeManifest(DEST);
   const mib = (tree.bytes / 1048576).toFixed(1);
   console.log(`wasm-local: ${tree.files} files, ${mib} MiB -> ${DEST}`);
   console.log(`tracked files copied: ${count} (${(bytes / 1048576).toFixed(1)} MiB)`);
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+async function main() {
+  const args = process.argv.slice(2);
+  const known = new Set(["--check", "--update-lock", "--help", "-h"]);
+  const unknown = args.filter((arg) => !known.has(arg));
+  if (unknown.length) throw new Error(`unknown argument(s): ${unknown.join(", ")}\n${USAGE}`);
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(USAGE);
+    return;
+  }
+  if (args.includes("--check") && args.includes("--update-lock")) {
+    throw new Error(`--check and --update-lock cannot be combined\n${USAGE}`);
+  }
+  await assertRuntimeSource();
+  if (args.includes("--update-lock")) {
+    await updateLock();
+    return;
+  }
+  const lock = await readLock(LOCK_FILE);
+  await verifyBaseline(lock);
+  if (args.includes("--check")) {
+    await checkRuntime(lock);
+    return;
+  }
+  await syncRuntime(lock);
+}
+
+const isMain =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
+}

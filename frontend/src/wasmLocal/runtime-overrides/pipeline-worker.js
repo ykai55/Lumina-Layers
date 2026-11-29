@@ -1,6 +1,23 @@
 /*
  * Lumina integration pipeline worker.
  *
+ * Upstream kernel baseline: integration-app/pipeline-worker.js in
+ * lumina-wasm-kernel, pinned by scripts/wasm-local.lock.json. This tracked
+ * whole-file override carries:
+ *   - the shared Python MEMFS bridge (msgpack plus core/utils modules and
+ *     local_algorithms/local_lut_bridge) used by the A2/A3/A4 refactors
+ *   - the "lut" catalog source: 4/6/8-color input validation, LUT recipe
+ *     matching, LUT catalog summary and the LUT bridge worker message (the
+ *     nearest-neighbor matcher stays local until scipy/openblas are vendored)
+ *   - the isolated-pixel cleanup and auto dynamic-range stages
+ *   - fail-closed project catalogs for non-4-material projects instead of a
+ *     fallback to the saved 4-material fixture, and no invented backing slot
+ *   - FatCat requestKey/projectRole routing plus the local result fields such
+ *     as cleanup, dynamicRange and the LUT catalog summary
+ *
+ * Everything else is the kernel worker. Keep this list and the hunk table in
+ * docs/local-web-reuse-audit.md A8 in sync when a change moves upstream.
+ *
  * Classic worker: Pyodide + NumPy + OpenCV + Pillow, the project's dynamic
  * candidate catalog (built on demand with catalog_builder.py), the Rust WASM
  * CIEDE2000 search, and both label sets needed by the page:
