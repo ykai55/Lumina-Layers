@@ -73,7 +73,7 @@ vectorizer are still backend Python/native code.
 | 5–10 layers, 0.08 mm, 1.2 mm backing | Works in the local page (4-color 5–10, 6-color 5–7, 8-color 5–6) | Local now | Pyodide/JS | None |
 | Dynamic layer count, 30-layer unlock | Backend; worker accepts min/max but the local app hardcodes the range | Local possible, not wired | Pyodide/JS | None |
 | Single-sided / double-sided structure, separate backing | Local is fixed single-sided; backend supports more | Needs port | Python/Pyodide | None |
-| Backing infill density | Local page shows the control, but the local generator does not pass it to the mesh worker | Local possible, not wired | JS/mesh worker | None |
+| Backing infill density | Local writes `sparse_infill_density` and a 100% protected layer range; 100% default; 4/6/8 verified | Local now | JS/FatCat 3MF | None |
 | Relief / height map | Backend `core/vector_engine` | Needs port | Python + shapely/trimesh/cv2 | None |
 | Outline, cloisonné, coating, keychain loop, fridge magnets | Backend geometry | Needs port | Python + shapely/trimesh/native | None |
 | Puzzle | Backend `core/puzzle.py` + 3MF assembly | Needs port | Python/NumPy/PIL + Rust/WASM | None |
@@ -170,7 +170,9 @@ optional enhancements, not prerequisites.
 4. **Wire local advanced controls (do not hide during migration)**
    - The migration keeps the existing controls visible until the feature set is
      complete; do not hide controls merely because they are not wired yet.
-   - Backing infill density must reach the mesh worker.
+   - Backing infill density is wired through the local Production request; the
+     local 1.2 mm backing keeps a 100% protected range and reports the requested
+     sparse density.
    - Quantize colors is wired for the local K-Means palette: the existing
      slider is shown with an explicit 8–255 range and 48 remains the default.
      The count reaches the pipeline worker, the project settings and the
@@ -277,7 +279,7 @@ optional enhancements, not prerequisites.
 | `offline-web` | P0-1 offline shell/material cache + offline reload test | P0 | None |
 | `local-preview` | P0-2 and P0-5: 2D preview, layer thumbnails, local 3MF 3D viewer | P0 | None for 2D and 3D; layer thumbnails open |
 | `local-device` | P0-3 static device profiles and picker | P0 | None |
-| `local-fixes` | P0-4 wire backing infill and advanced local controls; keep controls visible during migration | P0 | None |
+| `local-fixes` | P0-4 finish colour matching/hue/separate-backing while keeping controls visible; backing infill, cleanup and quantize are done | P0 | None |
 | `local-colors` | P1-6 6/8 correctness with limited layers | P1 | Local preview/validation harness |
 | `local-project` | P1-7 project import/export: `.lum` import and local export landed; revisions and the project workspace open | P1 | `.lum` parser + local persistence |
 | `local-lut` | P1-9 LUT management + five-color | P1 | LUT bundle/local storage |
