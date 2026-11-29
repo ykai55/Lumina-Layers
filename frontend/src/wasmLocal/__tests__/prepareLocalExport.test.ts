@@ -160,6 +160,37 @@ describe("inspectLocalWasm", () => {
     expect(plan.machineUid).toBe("bambu-lab:a1-mini");
   });
 
+  it("uses the static registry identity for X1 Carbon and the selected plate", () => {
+    const plan = inspectLocalWasm(
+      state(),
+      settings({
+        printerModel: "bambu-x1c",
+        nozzleSize: "0.6",
+        buildPlateId: "smooth-pei-plate",
+      }),
+    );
+    expect(plan.available).toBe(true);
+    expect(plan.printerModel).toBe("bambu-x1c");
+    expect(plan.machineUid).toBe("bambu-lab:x1-carbon");
+    expect(plan.nozzleUid).toBe("nozzle:0.6mm");
+    expect(plan.buildPlateId).toBe("smooth-pei-plate");
+    expect(plan.buildPlateUid).toBe("plate:smooth-pei");
+  });
+
+  it("resolves an unsupported persisted plate to a supported A1 mini plate", () => {
+    const plan = inspectLocalWasm(
+      state(),
+      settings({
+        printerModel: "bambu-a1-mini",
+        nozzleSize: "0.4",
+        buildPlateId: "cool-plate",
+      }),
+    );
+    expect(plan.available).toBe(true);
+    expect(plan.buildPlateId).toBe("textured-pei-plate");
+    expect(plan.buildPlateUid).toBe("plate:textured-pei");
+  });
+
   it("accepts fixed colour layers up to ten and reports the taller stack", () => {
     const plan = inspectLocalWasm(state({ materialLayerCount: 8 }), settings());
     expect(plan.available).toBe(true);

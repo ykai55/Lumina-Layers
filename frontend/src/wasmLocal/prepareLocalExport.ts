@@ -17,6 +17,7 @@ import {
   localMaxColorLayers,
   localSupportsMaterialCount,
 } from "./localCapabilities";
+import { resolveLocalBambuDevice } from "./bambuDevices";
 
 const SUPPORTED_LAYER_HEIGHT_MM = 0.08;
 const SUPPORTED_BACKING_LAYERS = 15;
@@ -59,19 +60,6 @@ export interface LocalWasmPlan {
   usesEmbeddedMaterials: boolean;
 }
 
-function normalizedBambuId(printerModel: string): string {
-  return printerModel.replace(/^bambu-(?!lab-)/, "bambu-lab-");
-}
-
-function machineUid(printerModel: string): string {
-  return normalizedBambuId(printerModel).replace(/^bambu-lab-/, "bambu-lab:");
-}
-
-function buildPlateUid(buildPlateId: string): string {
-  const value = buildPlateId || "textured-pei-plate";
-  return `plate:${value.replace(/-plate$/, "")}`;
-}
-
 function isSvg(file: File): boolean {
   return file.type.toLowerCase() === "image/svg+xml" || /\.svg$/i.test(file.name);
 }
@@ -98,6 +86,12 @@ export function inspectLocalWasm(
   const issues: LocalWasmIssue[] = [];
   const warnings: LocalWasmIssue[] = [];
   const resolved = resolveConverterSettings(state, settings);
+  const device = resolveLocalBambuDevice(
+    resolved.printerModel || "",
+    String(resolved.nozzleSize || ""),
+    resolved.buildPlateId || "",
+    resolved.buildPlateSelections,
+  );
   const targetWidthMm = Number(state.target_width_mm);
   const targetHeightMm = Number(state.target_height_mm);
   const mesh = localWasmMeshSize(
@@ -204,7 +198,7 @@ export function inspectLocalWasm(
       issues.push({ key: "local_wasm_issue_aspect" });
     }
   }
-  if (!/^bambu-(?:lab-)?/.test(resolved.printerModel || "")) {
+  if (!device) {
     issues.push({ key: "local_wasm_issue_printer", detail: resolved.printerModel || "" });
   }
   if (!/^BambuStudio/i.test(resolved.slicerSoftware || "")) {
@@ -236,13 +230,13 @@ export function inspectLocalWasm(
     materialNames,
     backingIndex: backingIndex != null && backingIndex >= 0 ? backingIndex : null,
     backingName,
-    printerModel: normalizedBambuId(resolved.printerModel || ""),
+    printerModel: device?.printerModel ?? (resolved.printerModel || ""),
     slicerSoftware: resolved.slicerSoftware || "",
-    nozzleSize: resolved.nozzleSize || "0.4",
-    buildPlateId: resolved.buildPlateId || "",
-    machineUid: machineUid(resolved.printerModel || ""),
-    nozzleUid: `nozzle:${resolved.nozzleSize || "0.4"}mm`,
-    buildPlateUid: buildPlateUid(resolved.buildPlateId || ""),
+    nozzleSize: device?.nozzleSize ?? String(resolved.nozzleSize || "0.4"),
+    buildPlateId: device?.buildPlateId ?? (resolved.buildPlateId || ""),
+    machineUid: device?.machineUid ?? "",
+    nozzleUid: device?.nozzleUid ?? "",
+    buildPlateUid: device?.buildPlateUid ?? "",
     usesEmbeddedMaterials: Boolean(embedded),
   };
 }

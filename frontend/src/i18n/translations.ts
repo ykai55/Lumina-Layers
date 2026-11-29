@@ -12963,4 +12963,36 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "生成过程不会上传图片、网格或耗材文件。",
     en: "Generation does not upload the image, mesh or material files.",
   },
+  local_device_title: {
+    zh: "目标设备",
+    en: "Target device",
+  },
+  local_device_slicer: {
+    zh: "Bambu Studio",
+    en: "Bambu Studio",
+  },
+  local_device_printer: {
+    zh: "打印机",
+    en: "Printer",
+  },
+  local_device_nozzle: {
+    zh: "喷嘴",
+    en: "Nozzle",
+  },
+  local_device_build_plate: {
+    zh: "打印板",
+    en: "Build plate",
+  },
+  local_device_bed: {
+    zh: "成型尺寸：{size} mm",
+    en: "Build volume: {size} mm",
+  },
+  local_device_note: {
+    zh: "仅影响本地生成 3MF 的机型、喷嘴和打印板信息。",
+    en: "Only changes printer, nozzle and build-plate metadata in locally generated 3MF files.",
+  },
+  local_device_a1_mini_ams: {
+    zh: "A1 mini 只有一个 4 槽 AMS；6/8 色需要额外 AMS 或手动换料。",
+    en: "A1 mini has one 4-slot AMS; 6/8 colors need another AMS or manual spool changes.",
+  },
 };

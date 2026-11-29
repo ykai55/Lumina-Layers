@@ -15,6 +15,7 @@ import { useProjectExportStore } from "../../project/generationExport"
 import { useWorkspaceMode } from "../../hooks/useWorkspaceMode"
 import { LOCAL_ONLY } from "../../wasmLocal/localMode"
 import { localSupportsMaterialCount } from "../../wasmLocal/localCapabilities"
+import LocalDevicePicker from "../../wasmLocal/LocalDevicePicker"
 import { openLocalWasmDialog } from "../../wasmLocal/uiStore"
 
 const EMPTY_LAYER_IMAGES: { layer_index: number; name: string; url: string }[] = []
@@ -204,6 +205,7 @@ export default function ActionBar() {
         <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
           {t("local_only_action_hint")}
         </p>
+        <LocalDevicePicker />
         {!canSubmit && (
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {localMaterialCount > 0 && !localMaterialsReady

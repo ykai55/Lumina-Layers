@@ -99,7 +99,7 @@ vectorizer are still backend Python/native code.
 |---|---|---|---|---|
 | Bambu Production 3MF | Works for four, six, and eight materials in the local page | Local now | Rust/WASM + Pyodide | None |
 | Orca / other slicer targets | Backend/FatCat | Needs port | Python/FatCat | None |
-| Printer, nozzle and build-plate selection | Backend `/api/system`; local page has no picker | Local possible, not wired | Static machine_registry data can be bundled | None |
+| Printer, nozzle and build-plate selection | Compact BambuStudio picker in the local action bar; the hybrid app still uses `/api/system` | Local now | Bundled static subset of `machine_registry/registry.json` | None |
 | Batch / multiple images | Backend | Local possible, not wired | Sequential JS queue + workers | None |
 | Project save/load/revisions | Backend `/projects`; `.lum` parser can be reused | Local possible, not wired | JS + local project storage | Local backend |
 | Project sharing / contribution | Community/contribution service | External only | HTTP | Contribution service |
@@ -152,9 +152,18 @@ optional enhancements, not prerequisites.
    - Add a pre-generation converted preview path and layer images without a
      backend session.
 3. **Local device picker**
-   - Bundle machine/nozzle/plate data from `machine_registry` or emit a small
-     static profile set.
-   - Replace the backend-only `ProjectDeviceDialog` dependency for local mode.
+   - Done: the local action bar has a compact BambuStudio printer, nozzle and
+     plate picker backed by a static subset of `machine_registry/registry.json`
+     bundled in `frontend/src/wasmLocal/bambuDevices.ts`.
+   - The bundled set covers A1 mini, A1, A2L, P1P, P1S, P2S, X1, X1 Carbon,
+     X1E, X2D, H2D, H2D Pro, H2S, H2C and H3C with the registry profile and
+     plate ids. Device changes update the persisted settings and the generated
+     3MF `machine_uid`, `nozzle_uid` and `build_plate_uid` without calling
+     `/api/system`.
+   - Unsupported nozzle or plate choices fall back to a supported value for the
+     new printer. A1 mini has one four-slot AMS; six- and eight-color jobs need
+     another AMS or manual spool changes. Generation remains enabled for 4, 6
+     and 8 colors because the file format is not limited by the hardware slots.
 4. **Fix local no-op controls**
    - Backing infill density must reach the mesh worker.
    - Advanced settings that the local generator ignores must be hidden or

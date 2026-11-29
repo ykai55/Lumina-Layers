@@ -20,6 +20,10 @@ import LocalWasmPreviewCanvas from "../../wasmLocal/LocalWasmPreviewCanvas";
 import { useLocalWasmPlan } from "../../wasmLocal/useLocalWasmPlan";
 import { useLocalWasmUi } from "../../wasmLocal/uiStore";
 import { registerLocalServiceWorker } from "../../wasmLocal/localServiceWorker";
+import {
+  bambuBuildPlateLabel,
+  bambuMachineLabel,
+} from "../../wasmLocal/bambuDevices";
 
 interface LocalWasmExportDialogProps {
   open: boolean;
@@ -38,31 +42,8 @@ function issueText(issue: LocalWasmIssue, t: (key: string) => string): string {
   return issue.detail ? `${text} (${issue.detail})` : text;
 }
 
-const PRINTER_LABELS: Record<string, string> = {
-  "bambu-lab-a1-mini": "Bambu Lab A1 mini",
-  "bambu-lab-a1": "Bambu Lab A1",
-  "bambu-lab-a2l": "Bambu Lab A2L",
-  "bambu-lab-p1p": "Bambu Lab P1P",
-  "bambu-lab-p1s": "Bambu Lab P1S",
-  "bambu-lab-p2s": "Bambu Lab P2S",
-  "bambu-lab-x1": "Bambu Lab X1",
-  "bambu-lab-x1-carbon": "Bambu Lab X1 Carbon",
-  "bambu-lab-x1e": "Bambu Lab X1E",
-  "bambu-lab-x2d": "Bambu Lab X2D",
-  "bambu-lab-h2c": "Bambu Lab H2C",
-  "bambu-lab-h2d": "Bambu Lab H2D",
-  "bambu-lab-h2d-pro": "Bambu Lab H2D Pro",
-  "bambu-lab-h2s": "Bambu Lab H2S",
-  "bambu-lab-h3c": "Bambu Lab H3C",
-};
-
-function printerLabel(id: string): string {
-  const normalized = id.replace(/^bambu-(?!lab-)/, "bambu-lab-");
-  return PRINTER_LABELS[normalized] || id;
-}
-
 export default function LocalWasmExportDialog({ open, onClose, autoStart = false }: LocalWasmExportDialogProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<LocalWasmProgress[]>([]);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
@@ -266,7 +247,8 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
             <dd className="font-medium">{plan.backingName || t("local_wasm_backing_inferred")}</dd>
             <dt className="text-slate-500 dark:text-slate-400">{t("local_wasm_device")}</dt>
             <dd className="font-medium">
-              {printerLabel(plan.printerModel)} · {plan.nozzleSize} mm · BambuStudio 02.09.01.70
+              {bambuMachineLabel(plan.printerModel)} · {plan.nozzleSize} mm ·{" "}
+              {bambuBuildPlateLabel(plan.buildPlateId, lang)} · BambuStudio 02.09.01.70
             </dd>
           </dl>
 
