@@ -12963,6 +12963,98 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "生成过程不会上传图片、网格或耗材文件。",
     en: "Generation does not upload the image, mesh or material files.",
   },
+  local_project_import_failed: {
+    zh: "无法导入 .lum 项目",
+    en: "Could not import .lum project",
+  },
+  local_project_imported: {
+    zh: "已导入 .lum 项目",
+    en: "Imported .lum project",
+  },
+  local_project_import_summary: {
+    zh: "{name}：{materials} 种耗材，{layers} 个色层，{size}，{printer}。",
+    en: "{name}: {materials} materials, {layers} color layers, {size}, {printer}.",
+  },
+  local_project_import_embedded_note: {
+    zh: "使用项目内嵌的材料包和原图；解析与生成都在浏览器内完成。",
+    en: "Uses the project's embedded material archive and image; parsing and generation stay in the browser.",
+  },
+  local_project_import_single_file: {
+    zh: "一次只能导入一个 .lum 项目文件。",
+    en: "Import one .lum project file at a time.",
+  },
+  local_project_issue_invalid: {
+    zh: "项目文件无法读取：{detail}",
+    en: "The project file could not be read: {detail}",
+  },
+  local_project_issue_image: {
+    zh: "项目主图不是本地可用的位图：{detail}",
+    en: "The project's primary image is not a locally supported raster image: {detail}",
+  },
+  local_project_issue_source: {
+    zh: "本地只支持材料档案来源；项目来源为 {detail}。",
+    en: "Local generation supports the material-archive source only; the project uses {detail}.",
+  },
+  local_project_issue_materials: {
+    zh: "项目选择了 {detail} 种耗材；本地生成只支持 4、6 或 8 种。",
+    en: "The project selects {detail} materials; local generation supports 4, 6, or 8.",
+  },
+  local_project_issue_material_archive: {
+    zh: "项目内嵌材料包不可用：{detail}",
+    en: "The embedded material archive is unusable: {detail}",
+  },
+  local_project_issue_layers: {
+    zh: "项目色层配置为 {detail}，超出本地支持的固定层数范围。",
+    en: "The project color layers are {detail}, outside the local supported fixed range.",
+  },
+  local_project_issue_dynamic_layers: {
+    zh: "本地不支持动态色层范围。",
+    en: "The local path does not support a dynamic color-layer range.",
+  },
+  local_project_issue_layer_height: {
+    zh: "项目层高为 {detail} mm；本地只支持 0.08 mm。",
+    en: "The project layer height is {detail} mm; the local path supports 0.08 mm only.",
+  },
+  local_project_issue_quantize: {
+    zh: "项目量化色数为 {detail}；本地只支持 48。",
+    en: "The project quantizes to {detail} colors; the local path supports 48 only.",
+  },
+  local_project_issue_backing: {
+    zh: "项目背板设置不受本地支持：{detail}。",
+    en: "The project backing setting is not supported locally: {detail}.",
+  },
+  local_project_issue_structure: {
+    zh: "项目结构为 {detail}；本地只支持单面结构。",
+    en: "The project structure is {detail}; the local path supports single-sided only.",
+  },
+  local_project_issue_separate_backing: {
+    zh: "项目使用独立背板输出（{detail}），本地不支持。",
+    en: "The project uses separate backing output ({detail}), which the local path does not support.",
+  },
+  local_project_issue_unsupported: {
+    zh: "项目包含本地无法复现的功能：{detail}。",
+    en: "The project uses features the local path cannot reproduce: {detail}.",
+  },
+  local_project_issue_device: {
+    zh: "本地只支持 Bambu Lab 机型；项目机型为 {detail}。",
+    en: "The local path supports Bambu Lab printers only; the project printer is {detail}.",
+  },
+  local_project_issue_nozzle: {
+    zh: "项目的喷嘴规格 {detail} mm 不受所选机型支持。",
+    en: "The project nozzle {detail} mm is not supported by the selected printer.",
+  },
+  local_project_issue_build_plate: {
+    zh: "项目的打印板 {detail} 不受所选机型支持。",
+    en: "The project build plate {detail} is not supported by the selected printer.",
+  },
+  local_project_issue_slicer: {
+    zh: "本地只支持 BambuStudio；项目切片器为 {detail}。",
+    en: "The local path supports BambuStudio only; the project slicer is {detail}.",
+  },
+  local_project_issue_size: {
+    zh: "项目尺寸无效：{detail}",
+    en: "The project dimensions are invalid: {detail}",
+  },
   local_device_title: {
     zh: "目标设备",
     en: "Target device",

@@ -65,6 +65,19 @@ Production 3MF entirely in the browser. Unsupported modes (dynamic layers,
 relief, outline, cloisonné, coating, loop, magnets, puzzle, large format, model
 surface, batch) are not exposed.
 
+The upload/drop zone also accepts a `.lum` project in this build. The project
+ZIP (`manifest.json`, converter document, primary image and `materials.zip`) is
+parsed in the page with fflate; the primary image, embedded material archive,
+selected material directories, dimensions, colour layers, layer height and
+BambuStudio printer/nozzle/plate are mapped into the existing converter state.
+Generation uses the embedded archive, so imported material directories do not
+need to exist in `/offline-materials`. Projects outside the local subset
+(dynamic layers, non-48 colours, non-0.08 mm layers, non-1.2 mm backing,
+double-sided or separate backing, non-Bambu devices, unsupported features or a
+missing material file) are rejected with a field list and leave the current
+project unchanged. `.lum` export/save remains a backend/hybrid project feature
+and is not available in the local page.
+
 The generated 3MF is available for download and is also previewed in the main
 center panel. The panel keeps the 2D top-layer material map as the default and
 adds a **3D model** toggle. The 3D view parses the same in-memory

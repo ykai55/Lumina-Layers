@@ -15,6 +15,12 @@ import {
 import { LOCAL_ONLY } from "../../wasmLocal/localMode";
 import { localConverterStatePatch } from "../../wasmLocal/localState";
 import {
+  importLocalLumProjectFile,
+  LumProjectImportError,
+  type LocalLumProjectSummary,
+  type LumProjectIssue,
+} from "../../wasmLocal/localProjectImport";
+import {
   localColorModeForMaterialCount,
   localMaxColorLayers,
 } from "../../wasmLocal/localCapabilities";
@@ -123,7 +129,19 @@ const GENERIC_HTTP_STATUS_ERROR_RE =
   /(?:Request failed with status code|HTTP(?:\s+error)?|status(?:\s+code)?)\s*\d{3}\b/i;
 const STARTUP_LUT_RETRY_DELAY_MS = 5_000;
 const STARTUP_LUT_ATTEMPT_LIMIT = 2;
-const LOCAL_UPLOAD_ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.bmp";
+const LOCAL_UPLOAD_ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.bmp,.lum";
+
+function isLocalProjectFile(file: File): boolean {
+  return /\.lum$/i.test(file.name);
+}
+
+function localProjectIssueText(
+  issue: LumProjectIssue,
+  t: (key: string) => string,
+): string {
+  const text = t(issue.key);
+  return issue.detail ? text.replace("{detail}", issue.detail) : text;
+}
 
 function isRawConverterFile(file: File): boolean {
   const ext = file.name.toLowerCase().slice(file.name.lastIndexOf("."));
@@ -458,6 +476,10 @@ export default function BasicSettings() {
   })));
 
   const [uploaderExpanded, setUploaderExpanded] = useState(true);
+  const [localProjectSummary, setLocalProjectSummary] =
+    useState<LocalLumProjectSummary | null>(null);
+  const [localProjectIssues, setLocalProjectIssues] =
+    useState<LumProjectIssue[] | null>(null);
   const imageThumbnailUrl = useImageThumbnail(imagePreviewUrl);
   const startupRetryMountedRef = useRef(false);
   const legacyCatalogRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -582,27 +604,67 @@ export default function BasicSettings() {
     }
   }, [setSourceVersion]);
 
+  const handleLocalProjectFile = useCallback(async (file: File) => {
+    try {
+      const summary = await importLocalLumProjectFile(file);
+      setLocalProjectSummary(summary);
+      setLocalProjectIssues(null);
+      useConverterStore.getState().setError(null);
+    } catch (error) {
+      setLocalProjectSummary(null);
+      setLocalProjectIssues(
+        error instanceof LumProjectImportError
+          ? error.issues
+          : [{
+              key: "local_project_issue_invalid",
+              detail: error instanceof Error ? error.message : String(error),
+            }],
+      );
+    }
+  }, []);
+
   const handleFilesSelectForShell = useCallback(
     (files: File[]) => {
       if (!LOCAL_ONLY) {
         handleFilesSelect(files);
         return;
       }
+      const projectFiles = files.filter(isLocalProjectFile);
+      if (projectFiles.length > 0) {
+        if (files.length > 1) {
+          setLocalProjectSummary(null);
+          setLocalProjectIssues([{
+            key: "local_project_issue_invalid",
+            detail: t("local_project_import_single_file"),
+          }]);
+          return;
+        }
+        void handleLocalProjectFile(projectFiles[0]);
+        return;
+      }
+      setLocalProjectSummary(null);
+      setLocalProjectIssues(null);
       // RAW decoding is a backend service; the local shell only accepts
       // formats the browser can decode itself.
       const browserFiles = files.filter((file) => !isRawConverterFile(file));
       if (browserFiles.length > 0) handleFilesSelect(browserFiles);
     },
-    [handleFilesSelect],
+    [handleFilesSelect, handleLocalProjectFile, t],
   );
 
   const handleFileReplace = useCallback(
     (file: File) => {
+      if (LOCAL_ONLY && isLocalProjectFile(file)) {
+        void handleLocalProjectFile(file);
+        return;
+      }
       if (!isValidImageType(file.type, file.name)) return;
       if (LOCAL_ONLY && isRawConverterFile(file)) return;
+      setLocalProjectSummary(null);
+      setLocalProjectIssues(null);
       setImageFile(file);
     },
-    [setImageFile],
+    [handleLocalProjectFile, setImageFile],
   );
 
   const sourceVersionOptions = [
@@ -1326,6 +1388,39 @@ export default function BasicSettings() {
               {t("upload_tap_to_change")}
             </span>
           </button>
+        )}
+
+        {LOCAL_ONLY && localProjectIssues && localProjectIssues.length > 0 && (
+          <StatusBanner
+            tone="warning"
+            title={t("local_project_import_failed")}
+          >
+            <ul className="list-disc space-y-1 pl-4">
+              {localProjectIssues.map((issue, index) => (
+                <li key={`${issue.key}-${index}`}>
+                  {localProjectIssueText(issue, t)}
+                </li>
+              ))}
+            </ul>
+          </StatusBanner>
+        )}
+        {LOCAL_ONLY && localProjectSummary && !localProjectIssues && (
+          <StatusBanner tone="info" title={t("local_project_imported")}>
+            <p>
+              {t("local_project_import_summary")
+                .replace("{name}", localProjectSummary.projectName)
+                .replace("{materials}", String(localProjectSummary.materialCount))
+                .replace("{layers}", String(localProjectSummary.colorLayers))
+                .replace(
+                  "{size}",
+                  `${localProjectSummary.targetWidthMm} × ${localProjectSummary.targetHeightMm} mm`,
+                )
+                .replace("{printer}", localProjectSummary.printerLabel)}
+            </p>
+            <p className="mt-1 text-xs">
+              {t("local_project_import_embedded_note")}
+            </p>
+          </StatusBanner>
         )}
 
         {workshopSource ? (

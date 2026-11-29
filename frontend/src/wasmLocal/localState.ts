@@ -1,5 +1,6 @@
 import { StructureMode } from "../api/types";
 import type { ConverterState } from "../stores/converter/types";
+import { converterSourceKey } from "../stores/converter/project";
 import {
   localColorModeForMaterialCount,
   localMaxColorLayers,
@@ -14,11 +15,18 @@ export function localConverterStatePatch(
   state: ConverterState,
 ): Partial<ConverterState> {
   const patch: Partial<ConverterState> = {};
+  // A .lum import binds its embedded archive to the current material source.
+  // Keep that pair across mounts; it is a browser File, not a backend handle.
+  const keepsImportedMaterials =
+    state.projectMaterialArchiveFile !== null &&
+    state.projectSourceKey === converterSourceKey(state);
 
   if (state.projectSettings !== null) patch.projectSettings = null;
   if (state.projectLutFile !== null) patch.projectLutFile = null;
-  if (state.projectMaterialArchiveFile !== null) patch.projectMaterialArchiveFile = null;
-  if (state.projectSourceKey !== null) patch.projectSourceKey = null;
+  if (!keepsImportedMaterials) {
+    if (state.projectMaterialArchiveFile !== null) patch.projectMaterialArchiveFile = null;
+    if (state.projectSourceKey !== null) patch.projectSourceKey = null;
+  }
   if (state.projectResourceSessionIds.length > 0) patch.projectResourceSessionIds = [];
 
   const materialCount = state.selectedMaterialDirNames.length;

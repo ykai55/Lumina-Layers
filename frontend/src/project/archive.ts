@@ -565,7 +565,15 @@ export async function serializeProject(
   return zipped;
 }
 
-export async function parseProject(data: Uint8Array): Promise<ProjectSnapshot> {
+/**
+ * Parse a project ZIP. Checksums are verified by default; a caller without
+ * Web Crypto may opt out while retaining structural, path and size validation.
+ */
+export async function parseProject(
+  data: Uint8Array,
+  options: { verifyChecksums?: boolean } = {},
+): Promise<ProjectSnapshot> {
+  const verifyChecksums = options.verifyChecksums !== false;
   if (data.byteLength > PROJECT_ARCHIVE_LIMITS.maxArchiveBytes) {
     throw new ProjectArchiveError("Project ZIP exceeds size limit");
   }
@@ -647,13 +655,15 @@ export async function parseProject(data: Uint8Array): Promise<ProjectSnapshot> {
         "Resource size mismatch: " + descriptor.assetId,
       );
     }
-    const hash = await sha256Hex(
-      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
-    );
-    if (hash !== descriptor.sha256) {
-      throw new ProjectArchiveError(
-        "Resource checksum mismatch: " + descriptor.assetId,
+    if (verifyChecksums) {
+      const hash = await sha256Hex(
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
       );
+      if (hash !== descriptor.sha256) {
+        throw new ProjectArchiveError(
+          "Resource checksum mismatch: " + descriptor.assetId,
+        );
+      }
     }
     assets[descriptor.assetId] = { ...descriptor, data: bytes };
   }
@@ -680,7 +690,9 @@ export async function parseProject(data: Uint8Array): Promise<ProjectSnapshot> {
     thumbnail,
   };
   validateSnapshot(snapshot);
-  await verifySnapshotChecksums(snapshot);
+  if (verifyChecksums) {
+    await verifySnapshotChecksums(snapshot);
+  }
   return snapshot;
 }
 

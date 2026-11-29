@@ -11,35 +11,8 @@ import {
   bambuMachineOptions,
   bambuNozzleOptions,
   resolveLocalBambuDevice,
-  type ResolvedLocalBambuDevice,
 } from "./bambuDevices";
-
-/**
- * Apply one resolved selection through the existing settings actions. The
- * device profile id and the per-machine plate memory stay in sync with the
- * printer, nozzle and plate fields that the local export reads.
- */
-function applyResolvedDevice(next: ResolvedLocalBambuDevice): void {
-  const before = useSettingsStore.getState();
-  if (before.printerModel !== next.printerModel) {
-    before.setPrinterModel(next.printerModel);
-  }
-  if (before.nozzleSize !== next.nozzleSize) {
-    before.setNozzleSize(next.nozzleSize);
-  }
-  // The printer/nozzle setters clear a now-stale device profile; re-read the
-  // store before deciding whether the resolved profile still needs writing.
-  const current = useSettingsStore.getState();
-  if (current.deviceProfileId !== next.deviceProfileId) {
-    current.setDeviceProfileId(next.deviceProfileId);
-  }
-  if (
-    current.buildPlateId !== next.buildPlateId ||
-    current.buildPlateSelections[next.machineProfileId] !== next.buildPlateId
-  ) {
-    current.setBuildPlateForMachine(next.machineProfileId, next.buildPlateId);
-  }
-}
+import { applyLocalBambuDevice } from "./localDeviceSettings";
 
 /**
  * Compact BambuStudio device panel for the local-only action bar. It reads a
@@ -72,7 +45,7 @@ export default function LocalDevicePicker() {
       device.buildPlateId,
       device.buildPlateSelections,
     );
-    if (next) applyResolvedDevice(next);
+    if (next) applyLocalBambuDevice(next);
   }, [device]);
 
   const applyChange = (changes: {
@@ -87,7 +60,7 @@ export default function LocalDevicePicker() {
       changes.buildPlateId ?? current.buildPlateId,
       current.buildPlateSelections,
     );
-    if (next) applyResolvedDevice(next);
+    if (next) applyLocalBambuDevice(next);
   };
 
   const machine = resolved?.machine ?? null;
