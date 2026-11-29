@@ -6,11 +6,13 @@ import {
   createProjectAsset,
   createProjectSnapshot,
 } from "../../project/identity";
-import { serializeProject } from "../../project/archive";
+import { parseProject, serializeProject } from "../../project/archive";
+import { readConverterPayload } from "../../project/converterPayload";
+import { payloadOf } from "../../project/adapters/converterAdapter";
 import type { JsonObject, WorkflowDocument } from "../../project/types";
-import { useConverterStore } from "../../stores/converter";
-import { boundProjectResources, converterSourceKey } from "../../stores/converter/project";
-import { useSettingsStore } from "../../stores/settingsStore";
+import { DEFAULT_STATE, useConverterStore } from "../../stores/converter";
+import { boundProjectResources, captureProjectSettings, converterSourceKey } from "../../stores/converter/project";
+import { DEFAULT_SETTINGS, useSettingsStore } from "../../stores/settingsStore";
 import { buildLocalWasmInput, inspectLocalWasm } from "../prepareLocalExport";
 import { localConverterStatePatch } from "../localState";
 import {
@@ -136,6 +138,7 @@ function converterPayload(options: {
       large_format: { large_format_enabled: false },
     },
     settings: {
+      ...captureProjectSettings(DEFAULT_SETTINGS),
       printerModel: printer,
       slicerSoftware: slicer,
       nozzleSize: "0.4",
@@ -144,7 +147,12 @@ function converterPayload(options: {
       custom3mfTemplateId: null,
     },
     editor: { batchMode: false },
-    model: { enabled: false },
+    model: {
+      enabled: false,
+      faceIndex: null,
+      rotation: { ...DEFAULT_STATE.modelSurfaceModelRotation },
+      placement: { ...DEFAULT_STATE.modelSurfacePlacement },
+    },
     workshopSource: null,
     nativeBrand: null,
   };
@@ -214,6 +222,47 @@ describe("readLumProject", () => {
     expect(project.settings.cleanupEnabled).toBe(true);
     expect(project.settings.autoDynamicRange).toBeNull();
     expect(project.settings.device.printerModel).toBe("bambu-lab-x2d");
+  });
+
+  it("shares converter payload mapping with converterAdapter.payloadOf", async () => {
+    const bytes = await projectBytes({
+      directories: SIX_DIRECTORIES,
+      layerCount: 6,
+      quantizeColors: 128,
+      cleanup: false,
+      autoDynamicRange: true,
+    });
+    const snapshot = await parseProject(bytes);
+    const document = Object.values(snapshot.documents).find(
+      (item) => item.kind === "converter",
+    );
+    expect(document).toBeDefined();
+    const shared = readConverterPayload(snapshot);
+    const adapter = payloadOf(document!);
+    const project = await readLumProject(bytes);
+
+    const payloadView = (payload: typeof shared) => ({
+      color_mode: payload.recipe.base.color_mode,
+      target_width: payload.recipe.base.target_width_mm,
+      quantize_colors: payload.recipe.base.quantize_colors,
+      layer_count: payload.recipe.source?.material_layer_count ?? null,
+      layer_height: payload.recipe.source?.material_layer_height_mm ?? null,
+      cleanup: payload.recipe.base.enable_cleanup,
+      auto_dynamic_range: payload.recipe.base.auto_dynamic_range ?? null,
+      materials: payload.recipe.source?.selected_material_dir_names ?? [],
+    });
+    expect(payloadView(shared)).toEqual(payloadView(adapter));
+    expect(project.settings).toMatchObject({
+      colorMode: shared.recipe.base.color_mode,
+      targetWidthMm: shared.recipe.base.target_width_mm,
+      quantizeColors: shared.recipe.base.quantize_colors,
+      layerCount: shared.recipe.source?.material_layer_count,
+      layerHeightMm: shared.recipe.source?.material_layer_height_mm,
+      cleanupEnabled: shared.recipe.base.enable_cleanup,
+      autoDynamicRange: shared.recipe.base.auto_dynamic_range,
+      selectedMaterialDirectories:
+        shared.recipe.source?.selected_material_dir_names,
+    });
   });
 
   it("rejects a file that is not a lumina-project ZIP", async () => {

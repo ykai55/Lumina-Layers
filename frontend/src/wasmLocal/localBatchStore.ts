@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { translations } from "../i18n/translations";
 import { useConverterStore } from "../stores/converter";
 import { useSettingsStore } from "../stores/settingsStore";
 import {
@@ -11,10 +12,13 @@ import {
   localBatchPlanSignature,
   planLocalBatch,
   runLocalBatchPlan,
-  type LocalBatchArchive,
   type LocalBatchFilePlan,
   type LocalBatchOutcome,
 } from "./localBatch";
+import {
+  presentLocalBatchResult,
+  type LocalBatchPresentation,
+} from "./localBatchResult";
 import {
   buildLocalMaterialBundle,
   buildLocalWasmInputForPlan,
@@ -48,24 +52,30 @@ interface LocalBatchUiState {
   cancelRequested: boolean;
   signature: string;
   files: LocalBatchFileState[];
-  result: LocalBatchArchive | null;
+  presentation: LocalBatchPresentation | null;
   error: string | null;
   start: () => Promise<void>;
   cancel: () => void;
   reset: () => void;
+  releaseResult: () => void;
 }
 
 let batchToken = 0;
 
+function translateLocalBatch(key: string): string {
+  const entry = translations[key];
+  if (!entry) return key;
+  return entry[useSettingsStore.getState().language] ?? entry.zh ?? key;
+}
+
 function idleState(): Pick<
   LocalBatchUiState,
-  "running" | "cancelRequested" | "files" | "result" | "error"
+  "running" | "cancelRequested" | "files" | "error"
 > {
   return {
     running: false,
     cancelRequested: false,
     files: [],
-    result: null,
     error: null,
   };
 }
@@ -122,7 +132,7 @@ export const useLocalBatchStore = create<LocalBatchUiState>((set, get) => ({
   cancelRequested: false,
   signature: "",
   files: [],
-  result: null,
+  presentation: null,
   error: null,
   start: async () => {
     if (get().running) return;
@@ -139,12 +149,13 @@ export const useLocalBatchStore = create<LocalBatchUiState>((set, get) => ({
       return;
     }
     const token = ++batchToken;
+    get().presentation?.revoke();
     set({
       running: true,
       cancelRequested: false,
       signature: localBatchPlanSignature(plan),
       files: initialFiles(plan.files),
-      result: null,
+      presentation: null,
       error: null,
     });
     try {
@@ -203,7 +214,7 @@ export const useLocalBatchStore = create<LocalBatchUiState>((set, get) => ({
         set({
           running: false,
           cancelRequested: false,
-          result: null,
+          presentation: null,
           error: null,
         });
         return;
@@ -222,11 +233,14 @@ export const useLocalBatchStore = create<LocalBatchUiState>((set, get) => ({
         outcomes: run.outcomes,
         createdAt: new Date().toISOString(),
       });
+      const presentation = presentLocalBatchResult(archive, {
+        translate: translateLocalBatch,
+      });
       set({
         running: false,
         cancelRequested: false,
         files,
-        result: archive,
+        presentation,
         error: null,
       });
     } catch (cause) {
@@ -252,6 +266,11 @@ export const useLocalBatchStore = create<LocalBatchUiState>((set, get) => ({
   reset: () => {
     if (get().running) return;
     batchToken += 1;
-    set({ ...idleState(), signature: "" });
+    get().presentation?.revoke();
+    set({ ...idleState(), signature: "", presentation: null });
+  },
+  releaseResult: () => {
+    get().presentation?.revoke();
+    set({ presentation: null });
   },
 }));

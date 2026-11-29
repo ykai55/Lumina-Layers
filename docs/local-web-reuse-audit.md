@@ -158,64 +158,40 @@ type constants into the storage/UI layer.
 
 ## A5 — `.lum` parser
 
-Correction to the original suspicion: `frontend/src/wasmLocal/lumProject.ts`
-already uses `frontend/src/project/archive.ts::parseProject`. It is not a
-duplicate container reader. The kernel `integration-app/lum-project.js` is
-less safe (no size/path/checksum validation) and must not replace it.
+Done. `frontend/src/wasmLocal/lumProject.ts` reads the container through
+`frontend/src/project/archive.ts::parseProject` and resolves the converter
+document through `frontend/src/project/converterPayload.ts`. That module owns
+`ConverterPayload`, schema 1/2 validation and resource-reference checks;
+`converterAdapter.payloadOf()` calls the same reader. Legacy schema 1 payload
+conversion lives in `frontend/src/project/converterLegacyPayload.ts`, so payload
+validation is independent of the editor replay API.
 
-What is duplicated is the converter payload → settings mapping:
+`frontend/src/wasmLocal/localProjectImport.ts` keeps only the local supported
+subset (4/6/8 colors, 0.08 mm layers, 1.2 mm backing, single-sided, no
+editor/model/relief/puzzle), strict Bambu device resolution, local capability
+decisions and nested `materials.zip` extraction with size/path checks.
 
-- `converterAdapter.payloadOf()` already validates converter schema 1/2 and
-  returns a typed payload.
-- `converterAdapter.prepareRestore()` already maps that payload to hybrid
-  converter state.
-- `lumProject.ts` / `localProjectImport.ts` parse `recipe.base/source/device/
-  geometry`, `settings` and `files` again.
-
-Bridge:
-
-1. Extract a backend-independent `readConverterPayload(snapshot)` under
-   `frontend/src/project/` using the existing `converterAdapter` types and
-   validation.
-2. Make `converterAdapter.payloadOf()` call it.
-3. Make `lumProject.ts` call `parseProject` + `readConverterPayload`.
-4. Keep local-only subset validation and nested `materials.zip` extraction in
-   `localProjectImport.ts`.
-5. Keep `serializeProject` + `exportConverterRecipe` in local export; they
-   are already reused.
-
-No Pyodide blocker. Update the inventory wording from "reuse kernel reader" to
-"reuse canonical project parser and converter payload adapter".
+The regression test in `lumProjectImport.test.ts` builds a `.lum` with
+`serializeProject` and compares the shared reader with `payloadOf()` on color
+mode, target width, quantization, layer count/height, cleanup, auto dynamic
+range and selected material directories. The kernel `integration-app/lum-project.js`
+remains unused because it is less strict.
 
 ## A6 — batch UI/results
 
-Current local code has a custom preview row, run row, result card, download
-button and batch result copy in `LocalBatchPanel.tsx`.
+Done. `frontend/src/wasmLocal/localBatchResult.ts` maps the local manifest and
+archive into the shared `BatchResponse`/`BatchItemResult` shape. It keeps the
+real `success`/`failed`/`skipped`/`cancelled` statuses, attaches per-file 3MF
+and ZIP blob URLs, and creates an explicit revoke function. The local store
+revokes those URLs on reset, before a new run and on panel unmount.
 
-Reuse:
-
-- `frontend/src/components/ui/BatchResultSummary.tsx`
-- `BatchResponse` / `BatchItemResult` / `WarningEntry` types
-- existing `StatusBanner`, `Button`, panel classes and i18n keys
-
-Bridge:
-
-- Add a small `localBatchResult` adapter that maps the local manifest to
-  `BatchResponse`:
-  - `success`/`failed` map directly;
-  - map `skipped`/`cancelled` explicitly (extend `BatchResultSummary` rather
-    than silently calling them failures);
-  - map warnings/issues to stable codes where available; do not invent
-    backend codes;
-  - create blob URLs for the ZIP and any individual 3MF downloads.
-- Replace the custom result card with `<BatchResultSummary result={...} />`.
-- Keep the local queue/progress/cancel UI; that is browser-specific.
-- Revoke all object URLs in reset/unmount.
-- Remove the duplicate result/list/preview rows that the existing uploader or
-  batch UI already provides.
-
-Blockers: extend `BatchResultSummary` for skipped/cancelled and update its
-tests. No Pyodide.
+`BatchResultSummary` now shows skipped and cancelled counts and lists them
+separately from failures; backend batch responses keep their existing display.
+`LocalBatchPanel.tsx` renders `<BatchResultSummary result={presentation.response} />`
+and keeps only the queue, progress, cancel and clear controls plus the ZIP
+transport. Duplicate preview/result rows and the custom result card are gone.
+Local manifest warnings are free-form strings without stable codes, so the
+adapter leaves `warnings` empty instead of inventing backend warning codes.
 
 ## A8 — worker overrides
 
@@ -264,11 +240,11 @@ Governance:
 
 1. ~~A2 isolated cleanup~~ and ~~A3 auto dynamic range~~ — done; LUT Lab scale
    fixed in shared code.
-2. A5 converter payload reuse and A6 BatchResultSummary (frontend-only).
+2. ~~A5 converter payload reuse and A6 BatchResultSummary~~ — done.
 3. A4 shared LUT recipe refactor; vendor `msgpack`; bridge 8c, then 4c/6c;
    vendor `scipy`/`openblas` last for exact matching.
 4. A8 shrink overrides and record the kernel baseline.
-5. Resume P1-9 five-color/merge/compare only after A2–A5 are stable.
+5. Resume P1-9 five-color/merge/compare only after A4 is stable.
 
 ## Files that can be deleted after the corresponding bridge
 

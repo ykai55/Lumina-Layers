@@ -3,16 +3,14 @@ import {
   selectModelSurface, uploadHeightmap, uploadModelSurface,
 } from "../../api/converter";
 import { closeSession } from "../../api/session";
-import type { LutInfo, NativeBrandGroup } from "../../api/types";
+import type { LutInfo } from "../../api/types";
 import { buildFullRecipe, buildRecipeAssets, exportConverterRecipe } from "../../recipe/exportRecipe";
 import { restoreConverterRecipe } from "../../recipe/importRecipe";
 import { migrateRecipe } from "../../recipe/migration";
-import type { ConverterRecipe } from "../../recipe/types";
 import { DEFAULT_STATE, useConverterStore, converterDocumentHistory } from "../../stores/converter";
 import { editorCommitResultStateFromResponse, selectionStateFromDocument } from "../../stores/converter/editorState";
 import {
-  captureProjectSettings, converterSourceKey, PROJECT_SETTING_KEYS, resolveConverterSettings,
-  type ProjectConverterSettings,
+  captureProjectSettings, converterSourceKey, resolveConverterSettings,
 } from "../../stores/converter/project";
 import { previewResultState } from "../../stores/converter/previewResult";
 import { externalSpoolPaletteKey } from "../../stores/converter/nativeMaterialSelection";
@@ -23,24 +21,22 @@ import type { ConverterState } from "../../stores/converter/types";
 import { DEFAULT_SETTINGS, useSettingsStore, withExternalSpoolSelection } from "../../stores/settingsStore";
 import { rememberDerivedImageSource, resolveSourceFile } from "../../utils/sourceFileOrigins";
 import { fileAsset, projectFile } from "../assets";
+import {
+  CONVERTER_PROJECT_KIND,
+  CONVERTER_PROJECT_SCHEMA,
+  isSupportedConverterDocument,
+  readConverterDocumentPayload,
+  type ConverterPayload,
+} from "../converterPayload";
+import { legacyHasOrderedEdits } from "../converterLegacyPayload";
 import { newProjectIdentity } from "../identity";
 import { captureConverterResources, captureProjectTemplate, restoreProjectTemplate } from "../resources";
 import type { JsonObject, ProjectAsset, ProjectSnapshot, WorkflowDocument } from "../types";
 import { assertRestoreIsCurrent, type PreparedProjectRestore, type ProjectAdapter, type ProjectRestoreContext } from "./types";
-import { legacyConverterPayload, legacyHasOrderedEdits, replayLegacyConverter } from "./legacyConverter";
+import { replayLegacyConverter } from "./legacyConverter";
 
-const KIND = "converter";
-const SCHEMA = 2;
-
-export interface ConverterPayload {
-  recipe: ConverterRecipe;
-  settings: ProjectConverterSettings;
-  files: { primary: string | null; original: string | null; heightmap: string | null; editor: string | null; lut: string | null; materials: string | null; model: string | null; template: string | null; batch: string[] };
-  model: { enabled: boolean; faceIndex: number | null; rotation: ConverterState["modelSurfaceModelRotation"]; placement: ConverterState["modelSurfacePlacement"] };
-  nativeBrand: NativeBrandGroup | null;
-  editor: { hadPreview: boolean; batchMode: boolean; enableCrop: boolean; brushSizePx: number; colorRangeTolerance: number; preferredSizeAxis: "width" | "height"; selectionTool: ConverterState["selectionTool"] };
-  workshopSource: ConverterState["workshopSource"];
-}
+const KIND = CONVERTER_PROJECT_KIND;
+const SCHEMA = CONVERTER_PROJECT_SCHEMA;
 
 type PreparedConverter = PreparedProjectRestore & { state: ConverterState; freshSessionId: string | null; templateSessionId: string | null };
 
@@ -55,7 +51,7 @@ function selectedFaceIndex(state: ConverterState): number | null {
   return typeof index === "number" && Number.isSafeInteger(index) && index >= 0 ? index : null;
 }
 
-function portableNativeBrand(state: ConverterState): NativeBrandGroup | null {
+function portableNativeBrand(state: ConverterState): ConverterPayload["nativeBrand"] {
   const brand = state.nativeBrandGroups.find((item) => item.brand_key === state.selectedNativeBrandKey);
   return brand ? {
     ...brand,
@@ -65,27 +61,8 @@ function portableNativeBrand(state: ConverterState): NativeBrandGroup | null {
   } : null;
 }
 
-function payloadOf(document: WorkflowDocument): ConverterPayload {
-  if (document.kind !== KIND || ![1, SCHEMA].includes(document.schemaVersion)) throw new Error("Unsupported converter project version");
-  const value = document.schemaVersion === 1 ? legacyConverterPayload(document) : document.payload as unknown as ConverterPayload;
-  if (!value.recipe || !value.files || !value.model || !value.editor || !value.settings || !Array.isArray(value.files.batch)) {
-    throw new Error("Converter project is incomplete");
-  }
-  for (const ref of [...Object.values(value.files).filter((ref) => !Array.isArray(ref)), ...value.files.batch]) {
-    if (ref !== null && (typeof ref !== "string" || !document.resourceRefs.includes(ref))) throw new Error("Invalid converter resource reference");
-  }
-  for (const key of PROJECT_SETTING_KEYS) {
-    const actual = value.settings[key];
-    const expected = DEFAULT_SETTINGS[key];
-    if (key === "custom3mfTemplateId" && (actual === null || typeof actual === "string")) continue;
-    if (typeof actual !== typeof expected || (typeof actual === "number" && !Number.isFinite(actual))) throw new Error(`Invalid project setting: ${key}`);
-  }
-  if (!["0.2", "0.25", "0.4"].includes(value.settings.nozzleSize)) throw new Error("Invalid project nozzle size");
-  for (const number of [...Object.values(value.model.rotation), ...Object.values(value.model.placement).filter((v) => typeof v === "number")]) {
-    if (typeof number !== "number" || !Number.isFinite(number)) throw new Error("Invalid model placement");
-  }
-  if (value.model.faceIndex !== null && (!Number.isSafeInteger(value.model.faceIndex) || value.model.faceIndex < 0)) throw new Error("Invalid model face");
-  return value;
+export function payloadOf(document: WorkflowDocument): ConverterPayload {
+  return readConverterDocumentPayload(document);
 }
 
 async function capture(options: { allowGenerating?: boolean } = {}) {
@@ -244,7 +221,7 @@ async function prepareRestore(snapshot: ProjectSnapshot, context: ProjectRestore
 export function createConverterProjectAdapter(): ProjectAdapter {
   return {
     kind: KIND, capture,
-    unavailable: async (document) => ![1, SCHEMA].includes(document.schemaVersion),
+    unavailable: async (document) => !isSupportedConverterDocument(document),
     assertReadyToReplace: () => {
       const state = useConverterStore.getState();
       if (state.isLoading || state.isGenerating || state.batchLoading || state.isCropping || state.modelSurfaceLoading || state.modelSurfaceSelecting || editorMutationPending(state) || converterDocumentHistory.store.getState().busy) throw new Error("Wait for the converter operation before opening another project");

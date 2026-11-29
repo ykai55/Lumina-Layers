@@ -1,12 +1,17 @@
 /*
  * Browser-side `.lum` project reader for the local-only page.
  *
- * The container is the tracked `lumina-project` ZIP format. This module owns
- * the typed converter-payload extraction so the local importer never depends
- * on the untracked WASM kernel app or on the Python backend.
+ * The container is the tracked `lumina-project` ZIP format. Parsing and
+ * converter-payload validation are shared with the project workspace; this
+ * module only exposes the image, material and LUT assets the local converter
+ * needs.
  */
 
 import { parseProject, ProjectArchiveError } from "../project/archive";
+import {
+  readConverterPayload,
+  type ConverterPayload,
+} from "../project/converterPayload";
 import type { ProjectAsset, ProjectSnapshot } from "../project/types";
 
 export class LumProjectError extends Error {
@@ -101,69 +106,18 @@ export interface LumProject {
   settings: LumProjectSettings;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+function textOrNull(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-function record(value: unknown, path: string): Record<string, unknown> {
-  if (!isRecord(value)) throw new LumProjectError(`${path} must be an object`);
-  return value;
+function numberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function optionalRecord(
-  value: unknown,
-  path: string,
-): Record<string, unknown> | null {
-  if (value === undefined || value === null) return null;
-  return record(value, path);
-}
-
-function text(value: unknown, path: string): string {
-  if (typeof value !== "string" || value.length === 0) {
-    throw new LumProjectError(`${path} must be a non-empty string`);
-  }
-  return value;
-}
-
-function optionalText(value: unknown, path: string): string | null {
-  if (value === undefined || value === null || value === "") return null;
-  return text(value, path);
-}
-
-function finiteNumber(value: unknown, path: string): number | null {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new LumProjectError(`${path} must be a finite number`);
-  }
-  return value;
-}
-
-function booleanValue(value: unknown, path: string, fallback = false): boolean {
-  if (value === undefined || value === null) return fallback;
-  if (typeof value !== "boolean") {
-    throw new LumProjectError(`${path} must be a boolean`);
-  }
-  return value;
-}
-
-function stringArray(value: unknown, path: string): string[] {
-  if (!Array.isArray(value)) {
-    throw new LumProjectError(`${path} must be an array`);
-  }
-  return value.map((item, index) => text(item, `${path}[${index}]`));
-}
-
-function arrayLength(value: unknown, path: string): number {
-  if (value === undefined || value === null) return 0;
-  if (!Array.isArray(value)) {
-    throw new LumProjectError(`${path} must be an array`);
-  }
-  return value.length;
-}
-
-function stringId(value: unknown, path: string): string | null {
-  if (value === undefined || value === null) return null;
-  return text(value, path);
+function stringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
 }
 
 function assetByToken(
@@ -193,21 +147,6 @@ function imageAsset(
   };
 }
 
-function converterDocument(snapshot: ProjectSnapshot): Record<string, unknown> {
-  const document = Object.values(snapshot.documents).find(
-    (item) => item.kind === "converter",
-  );
-  if (!document) {
-    throw new LumProjectError("Project has no converter document");
-  }
-  if (document.schemaVersion !== 2) {
-    throw new LumProjectError(
-      `Unsupported converter document schema: ${document.schemaVersion}`,
-    );
-  }
-  return record(document.payload, "converter.payload");
-}
-
 export async function readLumProject(
   input: ArrayBuffer | Uint8Array,
 ): Promise<LumProject> {
@@ -227,81 +166,28 @@ export async function readLumProject(
     throw error;
   }
 
-  const payload = converterDocument(snapshot);
-  const files = record(payload.files, "converter.payload.files");
-  const recipe = record(payload.recipe, "converter.payload.recipe");
-  const base = record(recipe.base, "converter.payload.recipe.base");
-  const lutReference = optionalRecord(
-    base.lut,
-    "converter.payload.recipe.base.lut",
-  );
-  const source = optionalRecord(
-    recipe.source,
-    "converter.payload.recipe.source",
-  );
-  const device = optionalRecord(
-    recipe.device,
-    "converter.payload.recipe.device",
-  );
-  const geometry = optionalRecord(
-    recipe.geometry,
-    "converter.payload.recipe.geometry",
-  );
-  const relief = optionalRecord(
-    recipe.relief,
-    "converter.payload.recipe.relief",
-  );
-  const outline = optionalRecord(
-    recipe.outline,
-    "converter.payload.recipe.outline",
-  );
-  const cloisonne = optionalRecord(
-    recipe.cloisonne,
-    "converter.payload.recipe.cloisonne",
-  );
-  const coating = optionalRecord(
-    recipe.coating,
-    "converter.payload.recipe.coating",
-  );
-  const colorOps = optionalRecord(
-    recipe.color_ops,
-    "converter.payload.recipe.color_ops",
-  );
-  const fridgeMagnet = optionalRecord(
-    recipe.fridge_magnet,
-    "converter.payload.recipe.fridge_magnet",
-  );
-  const puzzle = optionalRecord(
-    recipe.puzzle,
-    "converter.payload.recipe.puzzle",
-  );
-  const largeFormat = optionalRecord(
-    recipe.large_format,
-    "converter.payload.recipe.large_format",
-  );
-  const projectSettings = optionalRecord(
-    payload.settings,
-    "converter.payload.settings",
-  );
-  const editor = optionalRecord(
-    payload.editor,
-    "converter.payload.editor",
-  );
-  const model = optionalRecord(payload.model, "converter.payload.model");
+  let payload: ConverterPayload;
+  try {
+    payload = readConverterPayload(snapshot);
+  } catch (error) {
+    throw new LumProjectError(
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  const files = payload.files;
+  const recipe = payload.recipe;
+  const base = recipe.base;
+  const source = recipe.source;
+  const geometry = recipe.geometry;
+  const device = recipe.device;
+  const stored = payload.settings;
+  const colorOps = recipe.color_ops;
 
-  const primaryToken =
-    stringId(files.primary, "converter.payload.files.primary") ??
-    "converter.image";
-  const originalToken = stringId(
-    files.original,
-    "converter.payload.files.original",
-  );
+  const primaryToken = files.primary ?? "converter.image";
   const materialsToken =
     files.materials === null
       ? null
-      : stringId(files.materials, "converter.payload.files.materials") ??
-        "converter.materials";
-  const lutToken = stringId(files.lut, "converter.payload.files.lut");
+      : files.materials ?? "converter.materials";
   const primary = imageAsset(snapshot, primaryToken, "primary image");
   if (!primary) {
     throw new LumProjectError("Project has no primary image");
@@ -311,97 +197,29 @@ export async function readLumProject(
     materialsToken,
     "material archive",
   );
-  const lutAsset = assetByToken(snapshot, lutToken, "LUT");
-  const original = imageAsset(snapshot, originalToken, "original image");
-  const templateToken = stringId(
-    files.template,
-    "converter.payload.files.template",
-  );
-  const editorToken = stringId(files.editor, "converter.payload.files.editor");
-  const batchFiles = stringArray(
-    files.batch ?? [],
-    "converter.payload.files.batch",
-  );
+  const lutAsset = assetByToken(snapshot, files.lut, "LUT");
 
   const selectedMaterialDirectories = stringArray(
-    source?.selected_material_dir_names ?? [],
-    "converter.payload.recipe.source.selected_material_dir_names",
+    source?.selected_material_dir_names,
   );
   const selectedLegacyLutNames = stringArray(
-    source?.selected_legacy_lut_names ?? [],
-    "converter.payload.recipe.source.selected_legacy_lut_names",
+    source?.selected_legacy_lut_names,
   );
   const gearDevice = {
-    printerModel: optionalText(
-      device?.printer_id,
-      "converter.payload.recipe.device.printer_id",
-    ),
-    slicerSoftware: optionalText(
-      device?.slicer,
-      "converter.payload.recipe.device.slicer",
-    ),
-    nozzleSize: optionalText(
-      device?.nozzle_size,
-      "converter.payload.recipe.device.nozzle_size",
-    ),
-    buildPlateId: optionalText(
-      device?.build_plate_id,
-      "converter.payload.recipe.device.build_plate_id",
-    ),
-    deviceProfileId: optionalText(
-      device?.device_profile_id,
-      "converter.payload.recipe.device.device_profile_id",
-    ),
+    printerModel: textOrNull(device.printer_id),
+    slicerSoftware: textOrNull(device.slicer),
+    nozzleSize: textOrNull(device.nozzle_size),
+    buildPlateId: textOrNull(device.build_plate_id),
+    deviceProfileId: textOrNull(device.device_profile_id),
   };
   const storedSettings = {
-    printerModel: optionalText(
-      projectSettings?.printerModel,
-      "converter.payload.settings.printerModel",
-    ),
-    slicerSoftware: optionalText(
-      projectSettings?.slicerSoftware,
-      "converter.payload.settings.slicerSoftware",
-    ),
-    nozzleSize: optionalText(
-      projectSettings?.nozzleSize,
-      "converter.payload.settings.nozzleSize",
-    ),
-    buildPlateId: optionalText(
-      projectSettings?.buildPlateId,
-      "converter.payload.settings.buildPlateId",
-    ),
-    deviceProfileId: optionalText(
-      projectSettings?.deviceProfileId,
-      "converter.payload.settings.deviceProfileId",
-    ),
-    custom3mfTemplateId: optionalText(
-      projectSettings?.custom3mfTemplateId,
-      "converter.payload.settings.custom3mfTemplateId",
-    ),
+    printerModel: textOrNull(stored.printerModel),
+    slicerSoftware: textOrNull(stored.slicerSoftware),
+    nozzleSize: textOrNull(stored.nozzleSize),
+    buildPlateId: textOrNull(stored.buildPlateId),
+    deviceProfileId: textOrNull(stored.deviceProfileId),
+    custom3mfTemplateId: textOrNull(stored.custom3mfTemplateId),
   };
-
-  const replacementRegions = colorOps
-    ? arrayLength(
-        colorOps.replacement_regions,
-        "converter.payload.recipe.color_ops.replacement_regions",
-      )
-    : 0;
-  const recipeOverrides = colorOps
-    ? arrayLength(
-        colorOps.recipe_overrides,
-        "converter.payload.recipe.color_ops.recipe_overrides",
-      )
-    : 0;
-  const freeColors = colorOps
-    ? arrayLength(
-        colorOps.free_color_set,
-        "converter.payload.recipe.color_ops.free_color_set",
-      )
-    : 0;
-  const batchMode = booleanValue(
-    editor?.batchMode,
-    "converter.payload.editor.batchMode",
-  );
 
   return {
     name: snapshot.manifest.name,
@@ -411,7 +229,7 @@ export async function readLumProject(
     containerVersion: snapshot.manifest.containerVersion,
     schemaVersion: snapshot.manifest.schemaVersion,
     image: primary,
-    original,
+    original: imageAsset(snapshot, files.original, "original image"),
     materials: materialsAsset
       ? {
           bytes: materialsAsset.data,
@@ -426,191 +244,73 @@ export async function readLumProject(
         }
       : null,
     settings: {
-      sourceVersion: optionalText(
-        source?.source_version,
-        "converter.payload.recipe.source.source_version",
-      ),
+      sourceVersion: textOrNull(source?.source_version),
       lutName:
-        optionalText(
-          selectedLegacyLutNames[0],
-          "converter.payload.recipe.source.selected_legacy_lut_names[0]",
-        ) ??
-        (lutReference
-          ? optionalText(
-              lutReference.name,
-              "converter.payload.recipe.base.lut.name",
-            )
-          : null),
-      colorMode: optionalText(
-        base.color_mode,
-        "converter.payload.recipe.base.color_mode",
-      ),
-      modelingMode: optionalText(
-        base.modeling_mode,
-        "converter.payload.recipe.base.modeling_mode",
-      ),
-      targetWidthMm: finiteNumber(
-        base.target_width_mm,
-        "converter.payload.recipe.base.target_width_mm",
-      ),
-      targetHeightMm: finiteNumber(
-        base.target_height_mm,
-        "converter.payload.recipe.base.target_height_mm",
-      ),
-      quantizeColors: finiteNumber(
-        base.quantize_colors,
-        "converter.payload.recipe.base.quantize_colors",
-      ),
+        textOrNull(selectedLegacyLutNames[0]) ?? textOrNull(base.lut?.name),
+      colorMode: textOrNull(base.color_mode),
+      modelingMode: textOrNull(base.modeling_mode),
+      targetWidthMm: numberOrNull(base.target_width_mm),
+      targetHeightMm: numberOrNull(base.target_height_mm),
+      quantizeColors: numberOrNull(base.quantize_colors),
       cleanupEnabled:
-        base.enable_cleanup === undefined || base.enable_cleanup === null
-          ? null
-          : booleanValue(
-              base.enable_cleanup,
-              "converter.payload.recipe.base.enable_cleanup",
-              true,
-            ),
+        typeof base.enable_cleanup === "boolean"
+          ? base.enable_cleanup
+          : null,
       autoDynamicRange:
-        base.auto_dynamic_range === undefined ||
-        base.auto_dynamic_range === null
-          ? null
-          : booleanValue(
-              base.auto_dynamic_range,
-              "converter.payload.recipe.base.auto_dynamic_range",
-            ),
+        typeof base.auto_dynamic_range === "boolean"
+          ? base.auto_dynamic_range
+          : null,
       layerCount:
-        finiteNumber(
-          source?.material_layer_count,
-          "converter.payload.recipe.source.material_layer_count",
-        ) ??
-        finiteNumber(
-          source?.color_layers,
-          "converter.payload.recipe.source.color_layers",
-        ),
-      minLayerCount: finiteNumber(
-        source?.material_min_layer_count,
-        "converter.payload.recipe.source.material_min_layer_count",
-      ),
-      maxLayerCount: finiteNumber(
-        source?.material_max_layer_count,
-        "converter.payload.recipe.source.material_max_layer_count",
-      ),
+        numberOrNull(source?.material_layer_count) ??
+        numberOrNull(source?.color_layers),
+      minLayerCount: numberOrNull(source?.material_min_layer_count),
+      maxLayerCount: numberOrNull(source?.material_max_layer_count),
       dynamicLayerCount: source
-        ? booleanValue(
-            source.material_dynamic_layer_count_enabled,
-            "converter.payload.recipe.source.material_dynamic_layer_count_enabled",
-            false,
-          )
+        ? source.material_dynamic_layer_count_enabled === true
         : null,
       layerHeightMm:
-        finiteNumber(
-          source?.material_layer_height_mm,
-          "converter.payload.recipe.source.material_layer_height_mm",
-        ) ??
-        finiteNumber(
-          source?.layer_height_mm,
-          "converter.payload.recipe.source.layer_height_mm",
-        ),
-      spacerThick: finiteNumber(
-        geometry?.spacer_thick,
-        "converter.payload.recipe.geometry.spacer_thick",
+        numberOrNull(source?.material_layer_height_mm) ??
+        numberOrNull(source?.layer_height_mm),
+      spacerThick: numberOrNull(geometry.spacer_thick),
+      backingInfillDensityPercent: numberOrNull(
+        geometry.backing_infill_density_percent,
       ),
-      backingInfillDensityPercent: finiteNumber(
-        geometry?.backing_infill_density_percent,
-        "converter.payload.recipe.geometry.backing_infill_density_percent",
-      ),
-      structureMode: optionalText(
-        geometry?.structure_mode,
-        "converter.payload.recipe.geometry.structure_mode",
-      ),
+      structureMode: textOrNull(geometry.structure_mode),
       separateBacking: geometry
-        ? booleanValue(
-            geometry.separate_backing,
-            "converter.payload.recipe.geometry.separate_backing",
-            false,
-          )
+        ? geometry.separate_backing === true
         : null,
-      backingOutput: optionalText(
-        geometry?.backing_output,
-        "converter.payload.recipe.geometry.backing_output",
-      ),
+      backingOutput: textOrNull(geometry.backing_output),
       selectedMaterialDirectories,
-      backingMaterialDirectoryName: optionalText(
+      backingMaterialDirectoryName: textOrNull(
         source?.material_backing_material_dir_name,
-        "converter.payload.recipe.source.material_backing_material_dir_name",
       ),
       custom3mfTemplateId: storedSettings.custom3mfTemplateId,
-      hasCustomTemplateAsset: templateToken !== null,
-      hasEditorAsset: editorToken !== null,
+      hasCustomTemplateAsset: files.template != null,
+      hasEditorAsset: files.editor != null,
       hasWorkingEdits:
-        replacementRegions > 0 || recipeOverrides > 0 || freeColors > 0,
-      batchMode,
-      batchFileCount: batchFiles.length,
-      hasWorkshopSource:
-        payload.workshopSource !== undefined && payload.workshopSource !== null,
-      hasNativeBrand: payload.nativeBrand !== undefined && payload.nativeBrand !== null,
-      modelSurfaceEnabled: booleanValue(
-        model?.enabled,
-        "converter.payload.model.enabled",
-      ),
-      reliefEnabled: relief
-        ? booleanValue(
-            relief.enable_relief,
-            "converter.payload.recipe.relief.enable_relief",
-          )
-        : false,
+        (colorOps?.replacement_regions?.length ?? 0) > 0 ||
+        (colorOps?.recipe_overrides?.length ?? 0) > 0 ||
+        (colorOps?.free_color_set?.length ?? 0) > 0,
+      batchMode: payload.editor.batchMode === true,
+      batchFileCount: stringArray(files.batch).length,
+      hasWorkshopSource: payload.workshopSource != null,
+      hasNativeBrand: payload.nativeBrand != null,
+      modelSurfaceEnabled: payload.model.enabled === true,
+      reliefEnabled: recipe.relief?.enable_relief === true,
       modelEnabled: source
-        ? booleanValue(
-            source.model_enable,
-            "converter.payload.recipe.source.model_enable",
-          ) || booleanValue(
-            source.model_only,
-            "converter.payload.recipe.source.model_only",
-          )
+        ? source.model_enable === true || source.model_only === true
         : false,
-      outlineEnabled: outline
-        ? booleanValue(
-            outline.enable_outline,
-            "converter.payload.recipe.outline.enable_outline",
-          )
+      outlineEnabled: recipe.outline?.enable_outline === true,
+      cloisonneEnabled: recipe.cloisonne?.enable_cloisonne === true,
+      coatingEnabled: recipe.coating?.enable_coating === true,
+      loopEnabled: geometry ? geometry.add_loop === true : false,
+      fridgeMagnetEnabled: recipe.fridge_magnet
+        ? recipe.fridge_magnet.enable_fridge_magnet === true ||
+          (Array.isArray(recipe.fridge_magnet.fridge_magnets) &&
+            recipe.fridge_magnet.fridge_magnets.length > 0)
         : false,
-      cloisonneEnabled: cloisonne
-        ? booleanValue(
-            cloisonne.enable_cloisonne,
-            "converter.payload.recipe.cloisonne.enable_cloisonne",
-          )
-        : false,
-      coatingEnabled: coating
-        ? booleanValue(
-            coating.enable_coating,
-            "converter.payload.recipe.coating.enable_coating",
-          )
-        : false,
-      loopEnabled: geometry
-        ? booleanValue(
-            geometry.add_loop,
-            "converter.payload.recipe.geometry.add_loop",
-          )
-        : false,
-      fridgeMagnetEnabled: fridgeMagnet
-        ? booleanValue(
-            fridgeMagnet.enable_fridge_magnet,
-            "converter.payload.recipe.fridge_magnet.enable_fridge_magnet",
-          ) ||
-          (Array.isArray(fridgeMagnet.fridge_magnets) &&
-            fridgeMagnet.fridge_magnets.length > 0)
-        : false,
-      puzzleEnabled: puzzle
-        ? booleanValue(
-            puzzle.puzzle_enabled,
-            "converter.payload.recipe.puzzle.puzzle_enabled",
-          )
-        : false,
-      largeFormatEnabled: largeFormat
-        ? booleanValue(
-            largeFormat.large_format_enabled,
-            "converter.payload.recipe.large_format.large_format_enabled",
-          )
-        : false,
+      puzzleEnabled: recipe.puzzle?.puzzle_enabled === true,
+      largeFormatEnabled: recipe.large_format?.large_format_enabled === true,
       device: gearDevice,
       projectSettings: storedSettings,
     },

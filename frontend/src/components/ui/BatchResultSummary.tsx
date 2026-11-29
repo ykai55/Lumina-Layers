@@ -6,6 +6,8 @@ import { isUnsafeVisibleErrorText } from "../../utils/visibleErrorText";
 
 interface BatchResultSummaryProps {
   result: BatchResponse;
+  /** Browser-generated archives need an explicit download name; backend URLs provide their own filename. */
+  downloadFilename?: string;
 }
 
 const API_BATCH_ITEM_FAILED_DETAIL =
@@ -30,7 +32,7 @@ function visibleBatchItemError(
   return shouldHideRawBatchItemError(trimmed) ? fallback : trimmed;
 }
 
-export default function BatchResultSummary({ result }: BatchResultSummaryProps) {
+export default function BatchResultSummary({ result, downloadFilename }: BatchResultSummaryProps) {
   const { t } = useI18n();
   const downloadUrl =
     normalizeResourceUrl(result.download_url) ?? result.download_url ?? "";
@@ -42,8 +44,17 @@ export default function BatchResultSummary({ result }: BatchResultSummaryProps) 
   const failedCount = result.results.filter(
     (r) => r.status === "failed",
   ).length;
+  const skippedCount = result.results.filter(
+    (r) => r.status === "skipped",
+  ).length;
+  const cancelledCount = result.results.filter(
+    (r) => r.status === "cancelled",
+  ).length;
   const total = result.results.length;
   const failedItems = result.results.filter((r) => r.status === "failed");
+  const notGeneratedItems = result.results.filter(
+    (r) => r.status === "skipped" || r.status === "cancelled",
+  );
   const downloadableItems = result.results.filter((item) => item.download_url);
 
   return (
@@ -60,13 +71,25 @@ export default function BatchResultSummary({ result }: BatchResultSummaryProps) 
             <span className="font-medium text-red-700 dark:text-red-400">{failedCount}</span>
           </>
         )}
+        {skippedCount > 0 && (
+          <>
+            {"，"}{t("batch_skipped")}{" "}
+            <span className="font-medium text-amber-700 dark:text-amber-400">{skippedCount}</span>
+          </>
+        )}
+        {cancelledCount > 0 && (
+          <>
+            {"，"}{t("batch_cancelled")}{" "}
+            <span className="font-medium text-slate-600 dark:text-slate-300">{cancelledCount}</span>
+          </>
+        )}
       </p>
 
       {/* Download button — rendered unconditionally when download_url is non-empty */}
       {hasDownload && (
         <a
           href={downloadUrl}
-          download
+          download={downloadFilename ?? ""}
           className="inline-flex items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
           aria-label={t("batch.download.mergedThreemf")}
         >
@@ -94,7 +117,7 @@ export default function BatchResultSummary({ result }: BatchResultSummaryProps) 
             <li key={`${item.filename}-${index}`}>
               <a
                 href={normalizeResourceUrl(item.download_url) ?? item.download_url ?? ""}
-                download
+                download={item.filename}
                 className="text-blue-700 underline underline-offset-2 dark:text-blue-400"
               >
                 {item.filename}
@@ -160,6 +183,33 @@ export default function BatchResultSummary({ result }: BatchResultSummaryProps) 
                   <span className="font-medium">{item.filename}</span>
                   {visibleError && (
                     <span className="text-red-700 dark:text-red-300"> — {visibleError}</span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {/* Skipped and cancelled items are not failures; label them with their real outcome. */}
+      {notGeneratedItems.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <p className="text-xs font-medium text-amber-700 dark:text-amber-400">{t("batch_not_generated_files")}</p>
+          <ul className="flex flex-col" aria-label={t("batch_not_generated_list_label")}>
+            {notGeneratedItems.map((item, index) => {
+              const statusLabel = t(
+                item.status === "cancelled" ? "batch_cancelled" : "batch_skipped",
+              );
+              const visibleError = visibleBatchItemError(item.error, "");
+              return (
+                <li
+                  key={`${item.filename}-${index}`}
+                  className="border-t border-[color:var(--surface-divider)] px-2 py-1.5 text-xs text-slate-600 first:border-t-0 dark:text-slate-300"
+                >
+                  <span className="font-medium">{item.filename}</span>
+                  <span className="text-amber-700 dark:text-amber-300"> — {statusLabel}</span>
+                  {visibleError && (
+                    <span className="text-slate-500 dark:text-slate-400"> — {visibleError}</span>
                   )}
                 </li>
               );

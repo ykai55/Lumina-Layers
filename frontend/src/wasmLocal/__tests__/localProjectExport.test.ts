@@ -8,10 +8,10 @@ import type { GradientCardMaterialLibraryResponse } from "../../api/types";
 import { createProjectAsset, createProjectSnapshot } from "../../project/identity";
 import { serializeProject } from "../../project/archive";
 import type { JsonObject, WorkflowDocument } from "../../project/types";
-import { useConverterStore } from "../../stores/converter";
-import { converterSourceKey } from "../../stores/converter/project";
+import { DEFAULT_STATE, useConverterStore } from "../../stores/converter";
+import { captureProjectSettings, converterSourceKey } from "../../stores/converter/project";
 import type { ConverterState } from "../../stores/converter/types";
-import { useSettingsStore } from "../../stores/settingsStore";
+import { DEFAULT_SETTINGS, useSettingsStore } from "../../stores/settingsStore";
 import { buildLocalWasmInput } from "../prepareLocalExport";
 import { localColorModeForMaterialCount } from "../localCapabilities";
 import {
@@ -138,6 +138,7 @@ function converterPayload(
       large_format: { large_format_enabled: false },
     },
     settings: {
+      ...captureProjectSettings(DEFAULT_SETTINGS),
       printerModel: "bambu-lab-x2d",
       slicerSoftware: "BambuStudio",
       nozzleSize: "0.4",
@@ -146,7 +147,12 @@ function converterPayload(
       custom3mfTemplateId: null,
     },
     editor: { batchMode: false },
-    model: { enabled: false },
+    model: {
+      enabled: false,
+      faceIndex: null,
+      rotation: { ...DEFAULT_STATE.modelSurfaceModelRotation },
+      placement: { ...DEFAULT_STATE.modelSurfacePlacement },
+    },
     workshopSource: null,
     nativeBrand: null,
   };

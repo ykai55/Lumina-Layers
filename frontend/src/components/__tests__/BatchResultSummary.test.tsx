@@ -56,6 +56,24 @@ const rawFailureResult: BatchResponse = {
   warnings: [],
 };
 
+const localOutcomeResult: BatchResponse = {
+  status: "partial",
+  message: "lumina-local-batch-20261130-010203.zip",
+  download_url: "blob:local-batch-zip",
+  preview_3d_url: null,
+  results: [
+    {
+      filename: "good-production.3mf",
+      status: "success",
+      download_url: "blob:local-batch-good",
+    },
+    { filename: "broken.png", status: "failed", error: "image decode failed" },
+    { filename: "vector.svg", status: "skipped", error: "SVG is not supported" },
+    { filename: "cancelled.png", status: "cancelled" },
+  ],
+  warnings: [],
+};
+
 describe("BatchResultSummary", () => {
   it("offers completed single models when the merged export fails", () => {
     render(<BatchResultSummary result={{
@@ -230,6 +248,35 @@ describe("BatchResultSummary", () => {
       expect(failedList.textContent).toContain("fail1.svg");
       expect(failedList.textContent).not.toContain("good1.png");
       expect(failedList.textContent).not.toContain("good2.jpg");
+    });
+  });
+
+  describe("skipped and cancelled local outcomes", () => {
+    it("counts skipped and cancelled separately from failures", () => {
+      const { container } = render(
+        <BatchResultSummary result={localOutcomeResult} downloadFilename="batch.zip" />,
+      );
+      const text = container.textContent ?? "";
+      expect(text).toMatch(/成功.*1.*总计.*4.*失败.*1.*跳过.*1.*取消.*1/);
+      const zip = screen.getByRole("link", { name: "下载批量 3MF" });
+      expect(zip).toHaveAttribute("download", "batch.zip");
+      expect(screen.getByRole("link", { name: "good-production.3mf" }))
+        .toHaveAttribute("download", "good-production.3mf");
+    });
+
+    it("lists skipped and cancelled items without calling them failures", () => {
+      render(<BatchResultSummary result={localOutcomeResult} />);
+      const failedList = screen.getByRole("list", { name: "失败文件列表" });
+      expect(failedList.textContent).toContain("broken.png");
+      expect(failedList.textContent).not.toContain("vector.svg");
+      expect(failedList.textContent).not.toContain("cancelled.png");
+
+      const unfinishedList = screen.getByRole("list", { name: "未生成文件列表" });
+      expect(unfinishedList.textContent).toContain("vector.svg");
+      expect(unfinishedList.textContent).toContain("跳过");
+      expect(unfinishedList.textContent).toContain("SVG is not supported");
+      expect(unfinishedList.textContent).toContain("cancelled.png");
+      expect(unfinishedList.textContent).toContain("取消");
     });
   });
 });

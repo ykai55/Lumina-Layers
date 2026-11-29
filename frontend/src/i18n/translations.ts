@@ -7175,22 +7175,6 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "另一个本地生成任务正在运行，请等待它结束或取消。",
     en: "Another browser-local generation is already running; wait for it to finish or cancel it.",
   },
-  local_batch_result_summary: {
-    zh: "批量完成：{succeeded} / {total} 张成功",
-    en: "Batch complete: {succeeded} of {total} images succeeded",
-  },
-  local_batch_result_failures: {
-    zh: "有 {failed} 张图片未生成；失败原因已写入 ZIP 内的 manifest.json。",
-    en: "{failed} images were not generated; the reasons are recorded in manifest.json inside the ZIP.",
-  },
-  local_batch_result_note: {
-    zh: "ZIP 内每个成功图片对应一个 Production 3MF；独立背板图片保留为嵌套 ZIP，不会与其他图片的板件文件混合。",
-    en: "Each successful image has one Production 3MF in the ZIP; a separate-backing image stays a nested ZIP so its plate files cannot collide with another image's plates.",
-  },
-  local_batch_download: {
-    zh: "下载批量 ZIP",
-    en: "Download batch ZIP",
-  },
   local_batch_clear: {
     zh: "清除批量结果",
     en: "Clear batch result",
@@ -8241,6 +8225,22 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   batch_failed: {
     zh: "失败",
     en: "Failed",
+  },
+  batch_skipped: {
+    zh: "跳过",
+    en: "Skipped",
+  },
+  batch_cancelled: {
+    zh: "取消",
+    en: "Cancelled",
+  },
+  batch_not_generated_files: {
+    zh: "未生成文件：",
+    en: "Not generated files:",
+  },
+  batch_not_generated_list_label: {
+    zh: "未生成文件列表",
+    en: "Not generated files list",
   },
   batch_download_zip: {
     zh: "下载 ZIP",

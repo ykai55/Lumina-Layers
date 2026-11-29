@@ -126,6 +126,8 @@ export interface LocalBatchArchive {
   filename: string;
   manifest: LocalBatchManifest;
   entryNames: string[];
+  /** The same entries packed into `bytes`, keyed by their archive name. */
+  entries: Record<string, Uint8Array>;
 }
 
 export interface LocalBatchRunDeps {
@@ -454,6 +456,7 @@ export function buildLocalBatchArchive(input: {
     filename: localBatchArchiveFilename(input.createdAt),
     manifest,
     entryNames: Object.keys(entries),
+    entries,
   };
 }
 
