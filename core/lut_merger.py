@@ -18,15 +18,6 @@ from colormath.color_objects import sRGBColor, LabColor
 from colormath.color_conversions import convert_color
 from colormath.color_diff import delta_e_cie2000
 
-# Try to import color selection for 5-Color Extended mode reconstruction
-try:
-    from .calibration import select_extended_1444_colors
-except ImportError:
-    try:
-        from core.calibration import select_extended_1444_colors
-    except ImportError:
-        select_extended_1444_colors = None
-
 # Try to import ColorSystem for layer_count
 try:
     from .config import ColorSystem
@@ -533,18 +524,15 @@ class LUTMerger:
             return (rgb, _remap_stacks(stacks_arr, color_mode, lut_path, metadata=metadata))
 
         elif color_mode == "6-Color":
-            subtype = _detect_6color_subtype(lut_path, metadata=metadata) if lut_path else "6-Color"
-            if "RYBW" in subtype:
-                from core.calibration import get_top_1296_colors_rybw
+            # Read the bundled Smart 1296 recipes instead of importing
+            # core.calibration, which pulls native extraction dependencies.
+            from utils.lut_manager import LUTManager
 
-                raw_stacks = get_top_1296_colors_rybw()
-            else:
-                from core.calibration import get_top_1296_colors
-
-                raw_stacks = get_top_1296_colors()
-            stacks = [tuple(reversed(s)) for s in raw_stacks]
-            min_len = min(len(stacks), count)
-            stacks_arr = np.array(stacks[:min_len])
+            standard = LUTManager._legacy_standard_stacks_for_count(1296)
+            if standard is None:
+                raise ValueError("No shared 6-color recipes are available")
+            stacks_arr = np.asarray(standard[:count], dtype=np.int32)
+            min_len = int(stacks_arr.shape[0])
             return (rgb[:min_len], _remap_stacks(stacks_arr, color_mode, lut_path, metadata=metadata))
 
         elif color_mode == "8-Color":
@@ -557,46 +545,14 @@ class LUTMerger:
             return (rgb[:min_len], np.array(stacks[:min_len]))
 
         elif color_mode == "5-Color Extended":
-            if lut_path.endswith(".npz"):
-                data = np.load(lut_path)
-                stacks = data["stacks"]
-                return (rgb, _remap_stacks(stacks, color_mode, lut_path, metadata=metadata))
+            # The bundled 2468-row asset is the shared runtime recipe table
+            # (1024 air-padded base rows plus 1444 six-layer rows).
+            from utils.lut_manager import LUTManager
 
-            base_stacks = []
-            for i in range(1024):
-                digits = []
-                temp = i
-                for _ in range(5):
-                    digits.append(temp % 4)
-                    temp //= 4
-                base_stacks.append(tuple(reversed(digits)))
-
-            if select_extended_1444_colors:
-                ext_stacks = select_extended_1444_colors(base_stacks)
-            else:
-                log.warning(
-                    "Extended color selector unavailable; using linear fallback",
-                    extra={"event": "lut_extended_selector_unavailable", "color_mode": "5-Color Extended"},
-                )
-                ext_stacks = []
-                for ext_idx in range(1444):
-                    if ext_idx == 0:
-                        stack = (4, 0, 0, 0, 0, 0)
-                    else:
-                        b_idx = (ext_idx - 1) % 1024
-                        l6 = ((ext_idx - 1) // 1024) + 1
-                        digits = []
-                        temp = b_idx
-                        for _ in range(5):
-                            digits.append(temp % 4)
-                            temp //= 4
-                        stack = (l6,) + tuple(reversed(digits))
-                    ext_stacks.append(stack)
-
-            padded_base = [(-1,) + s for s in base_stacks]
-            stacks = padded_base + ext_stacks
-
-            stacks_arr = np.array(stacks[:count])
+            standard = LUTManager._legacy_standard_stacks_for_count(2468)
+            if standard is None:
+                raise ValueError("No shared 5-color recipes are available")
+            stacks_arr = np.asarray(standard[:count], dtype=np.int32)
             return (rgb, _remap_stacks(stacks_arr, color_mode, lut_path, metadata=metadata))
 
         else:

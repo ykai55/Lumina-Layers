@@ -118,11 +118,30 @@ export async function importLocalLutFile(file: File): Promise<LocalLutEntry> {
     });
   }
 
-  const parsed = await loadLocalLutMetadata(file.name, bytes);
+  return importLocalLutBytes(file.name, bytes);
+}
+
+/** Import bytes produced in the browser, such as a merged LUT file. */
+export async function importLocalLutBytes(
+  fileName: string,
+  input: ArrayBuffer | Uint8Array,
+): Promise<LocalLutEntry> {
+  const bytes =
+    input instanceof Uint8Array
+      ? input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength)
+      : input;
+  if (bytes.byteLength > MAX_LOCAL_LUT_BYTES) {
+    throw new LocalLutError(
+      "file-too-large",
+      `LUT file exceeds the ${MAX_LOCAL_LUT_BYTES} byte local limit`,
+    );
+  }
+
+  const parsed = await loadLocalLutMetadata(fileName, bytes);
   const entry: LocalLutEntry = {
     id: newId(),
     name: parsed.name,
-    fileName: file.name,
+    fileName,
     format: parsed.format,
     byteLength: bytes.byteLength,
     importedAt: new Date().toISOString(),

@@ -12,14 +12,15 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 from scipy.spatial import KDTree
 
-from config import ColorSystem
+from config import ColorSystem, get_asset_path
 from core.color_matching_hue_aware import HueAwareColorMatcher
 from core.pipeline.processing_ops.lut_color_matcher import (
     _rgb_to_lab,
@@ -584,3 +585,505 @@ def load_local_lut(file_path: str, require_runtime: bool = False) -> dict:
     result["_rgb"] = runtime_rgb
     result["_stacks"] = runtime_stacks
     return result
+
+
+def _lut_merger_class():
+    """Import the shared merger lazily so plain LUT reads skip colormath."""
+    from core.lut_merger import LUTMerger
+
+    return LUTMerger
+
+
+def _dedupe_messages(messages: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for message in messages:
+        if message and message not in seen:
+            seen.add(message)
+            result.append(message)
+    return result
+
+
+def _palette_payload(metadata) -> list[dict[str, object]]:
+    return [
+        {
+            "color": str(entry.color),
+            "material": str(entry.material or "PLA Basic"),
+            "hex_color": entry.hex_color,
+            "color_name": entry.color_name,
+        }
+        for entry in metadata.palette
+    ]
+
+
+def local_lut_info(file_path: str) -> dict:
+    """Return the backend ``LutInfoResponse`` shape for one local LUT."""
+    try:
+        loaded = load_local_lut(file_path, require_runtime=False)
+        if not loaded.get("ok"):
+            return loaded
+        _rgb, _stacks, metadata = LUTManager.load_lut_with_metadata(file_path)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "code": "read-failed",
+            "message": f"LUT info could not be loaded: {type(exc).__name__}: {exc}",
+        }
+    return {
+        "ok": True,
+        "info": {
+            "name": loaded["name"],
+            "color_mode": loaded["color_mode"],
+            "color_count": int(loaded["color_count"]),
+            "palette": _palette_payload(metadata),
+            "max_color_layers": int(metadata.max_color_layers),
+            "layer_height_mm": float(metadata.layer_height_mm),
+            "line_width_mm": float(metadata.line_width_mm),
+            "base_layers": int(metadata.base_layers),
+            "base_channel_idx": int(metadata.base_channel_idx),
+            "layer_order": str(metadata.layer_order),
+            "schema_version": metadata.get_schema_version(),
+            "capabilities": metadata.get_capabilities(),
+            "supports_predictive_match": bool(metadata.supports_predictive_match()),
+            "supports_dynamic_layer_height": bool(
+                metadata.supports_dynamic_layer_height()
+            ),
+            "supports_dynamic_layer_count": bool(
+                metadata.supports_dynamic_layer_count()
+            ),
+            "supports_custom_recipe": bool(metadata.supports_custom_recipe()),
+            "source_kind": metadata.get_source_kind(),
+            "supported_modes": metadata.get_supported_modes(),
+        },
+    }
+
+
+def _merge_metadata_for_path(path: str) -> object:
+    """Return metadata with the same NPY mode/palette reconciliation as the bridge."""
+    metadata = LUTManager.load_lut_with_metadata(path)[2]
+    if Path(path).suffix.lower() == ".npy":
+        rgb = np.load(path).reshape(-1, 3)
+        color_count = int(rgb.shape[0])
+        detected_mode = LUTManager.infer_color_mode(Path(path).name, path)
+        metadata = LUTManager.infer_default_metadata(
+            Path(path).stem,
+            path,
+            color_count,
+            color_mode=_reconcile_npy_color_mode(
+                f"{detected_mode} {LUTManager.infer_color_mode(Path(path).stem, path)}",
+                color_count,
+            ),
+        )
+        # 8-color default slots are labelled "Slot N (White)"; the merged
+        # palette and recipe reindex use canonical color names.
+        for entry in metadata.palette:
+            match = re.search(r"\(([^()]*)\)", str(entry.color or ""))
+            if match:
+                entry.color = match.group(1).strip()
+    return metadata
+
+
+def local_lut_merge(
+    file_paths: list[str],
+    primary_index: int,
+    secondary_indices: list[int],
+    dedup_threshold: float,
+    output_dir: str,
+    source_names: list[str] | None = None,
+) -> dict:
+    """Merge local LUT files with the shared backend merger and save the result.
+
+    The output format matches ``POST /api/lut/merge``: keyed JSON when every
+    input is JSON, otherwise an ``.npz`` with the merged RGB/recipe tables.
+    """
+    LUTMerger = _lut_merger_class()
+    try:
+        primary_path = file_paths[primary_index]
+        primary_mode, _primary_count = LUTMerger.detect_color_mode(primary_path)
+        if primary_mode not in {"6-Color", "8-Color", "8-Color Max"}:
+            return {
+                "ok": False,
+                "code": "merge-failed",
+                "message": "Primary LUT must be 6-Color or 8-Color",
+            }
+
+        primary_rgb, primary_stacks = LUTMerger.load_lut_with_stacks(
+            primary_path,
+            primary_mode,
+        )
+        entries = [(primary_rgb, primary_stacks, primary_mode)]
+        all_modes = [primary_mode]
+        all_paths = [primary_path]
+        all_names = [(source_names or [None] * len(file_paths))[primary_index] or Path(primary_path).stem]
+
+        for index in secondary_indices:
+            secondary_path = file_paths[index]
+            secondary_mode, _count = LUTMerger.detect_color_mode(secondary_path)
+            if secondary_mode == "Merged":
+                continue
+            secondary_rgb, secondary_stacks = LUTMerger.load_lut_with_stacks(
+                secondary_path,
+                secondary_mode,
+            )
+            entries.append((secondary_rgb, secondary_stacks, secondary_mode))
+            all_modes.append(secondary_mode)
+            all_paths.append(secondary_path)
+            all_names.append((source_names or [None] * len(file_paths))[index] or Path(secondary_path).stem)
+
+        if len(entries) < 2:
+            return {
+                "ok": False,
+                "code": "merge-failed",
+                "message": "At least one secondary LUT is required",
+            }
+
+        valid, error_message = LUTMerger.validate_compatibility(all_modes)
+        if not valid:
+            return {"ok": False, "code": "merge-failed", "message": error_message}
+
+        all_json = all(path.lower().endswith(".json") for path in all_paths)
+        # Load metadata for every input so the merged NPZ can carry the same
+        # palette and print parameters as the keyed-JSON output.
+        metadata_list = [
+            _merge_metadata_for_path(path) for path in all_paths
+        ]
+
+        merged_rgb, merged_stacks, stats = LUTMerger.merge_luts(
+            entries,
+            dedup_threshold=dedup_threshold,
+            metadata_list=metadata_list,
+            source_names=all_names,
+        )
+
+        merged_metadata = stats.get("merged_metadata")
+        if all_json and merged_metadata is None:
+            merged_metadata = LUTManager.load_lut_with_metadata(primary_path)[2]
+
+        Path(output_dir).mkdir(parents=True, exist_ok=True)
+        output_ext = ".json" if all_json else ".npz"
+        output_name = (
+            f"Merged_{'+'.join(all_modes)}_{time.strftime('%Y%m%d_%H%M%S')}"
+            f"{output_ext}"
+        )
+        output_path = str(Path(output_dir) / output_name)
+        if all_json:
+            json_stacks = LUTMerger.reindex_canonical_stacks_for_palette(
+                merged_stacks,
+                merged_metadata.palette,
+            )
+            LUTManager.save_keyed_json(
+                output_path,
+                merged_rgb,
+                json_stacks,
+                merged_metadata,
+                sources=stats.get("entry_sources"),
+            )
+        elif merged_metadata is not None:
+            # Keep the backend NPZ keys and add metadata_json so the browser
+            # library can list and generate with the merged file. Recipes are
+            # reindexed to the merged palette like the keyed-JSON path.
+            merged_stacks = LUTMerger.reindex_canonical_stacks_for_palette(
+                merged_stacks,
+                merged_metadata.palette,
+            )
+            LUTManager.save_npz_with_metadata(
+                output_path,
+                merged_rgb,
+                merged_stacks,
+                merged_metadata,
+            )
+        else:
+            LUTMerger.save_merged_lut(merged_rgb, merged_stacks, output_path)
+
+        response_palette = (
+            _palette_payload(merged_metadata) if merged_metadata is not None else []
+        )
+        return {
+            "ok": True,
+            "file_format": output_ext.lstrip("."),
+            "response": {
+                "status": "success",
+                "message": (
+                    f"Merged {stats['total_before']} colors → "
+                    f"{stats['total_after']} colors"
+                ),
+                "filename": output_name,
+                "stats": {
+                    "total_before": int(stats["total_before"]),
+                    "total_after": int(stats["total_after"]),
+                    "exact_dupes": int(stats["exact_dupes"]),
+                    "similar_removed": int(stats["similar_removed"]),
+                },
+                "palette": response_palette,
+                "warnings": _dedupe_messages(list(stats.get("warnings", []))),
+            },
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "code": "merge-failed",
+            "message": f"LUT merge failed: {type(exc).__name__}: {exc}",
+        }
+
+
+def local_lut_compare(
+    file_path_a: str,
+    file_path_b: str,
+    top_n: int = 10,
+    name_a: str | None = None,
+    name_b: str | None = None,
+) -> dict:
+    """Compare two local LUT files with the shared backend comparison."""
+    from config import LUTMetadata, get_schema_version
+
+    LUTMerger = _lut_merger_class()
+    try:
+        mode_a, _count_a = LUTMerger.detect_color_mode(file_path_a)
+        mode_b, _count_b = LUTMerger.detect_color_mode(file_path_b)
+        rgb_a, stacks_a = LUTMerger.load_lut_with_stacks(file_path_a, mode_a)
+        rgb_b, stacks_b = LUTMerger.load_lut_with_stacks(file_path_b, mode_b)
+
+        try:
+            _rgb, _stacks, metadata_a = LUTManager.load_lut_with_metadata(file_path_a)
+        except Exception:
+            metadata_a = LUTMetadata(color_mode=mode_a)
+        try:
+            _rgb, _stacks, metadata_b = LUTManager.load_lut_with_metadata(file_path_b)
+        except Exception:
+            metadata_b = LUTMetadata(color_mode=mode_b)
+
+        compare_result = LUTMerger.compare_luts_by_recipe(
+            rgb_a,
+            stacks_a,
+            rgb_b,
+            stacks_b,
+            top_n=top_n,
+        )
+        warnings = list(compare_result.get("warnings", []))
+        if mode_a != mode_b:
+            warnings.append(f"color_mode 不一致: {mode_a} vs {mode_b}")
+        if stacks_a.ndim == 2 and stacks_b.ndim == 2:
+            if stacks_a.shape[1] != stacks_b.shape[1]:
+                warnings.append(
+                    f"recipe layer count differs: {stacks_a.shape[1]} vs {stacks_b.shape[1]}"
+                )
+        _compatible, parameter_warnings = LUTMerger.validate_print_params(
+            [metadata_a, metadata_b]
+        )
+        warnings.extend(parameter_warnings)
+        if get_schema_version(metadata_a) != get_schema_version(metadata_b):
+            warnings.append(
+                "schema_version differs: "
+                f"{get_schema_version(metadata_a)} vs {get_schema_version(metadata_b)}"
+            )
+        if (
+            metadata_a.supports_predictive_match()
+            != metadata_b.supports_predictive_match()
+        ):
+            warnings.append(
+                "predictive support differs: "
+                f"{metadata_a.supports_predictive_match()} vs "
+                f"{metadata_b.supports_predictive_match()}"
+            )
+        if (
+            metadata_a.supports_dynamic_layer_height()
+            != metadata_b.supports_dynamic_layer_height()
+        ):
+            warnings.append(
+                "dynamic_layer_height support differs: "
+                f"{metadata_a.supports_dynamic_layer_height()} vs "
+                f"{metadata_b.supports_dynamic_layer_height()}"
+            )
+
+        stats = compare_result["stats"]
+        if stats["matched_recipe_count"] == 0:
+            warnings.append("No shared recipes found; comparison metrics are zeroed.")
+        warnings = _dedupe_messages(warnings)
+        display_a = name_a or Path(file_path_a).stem
+        display_b = name_b or Path(file_path_b).stem
+        return {
+            "ok": True,
+            "response": {
+                "status": "success",
+                "message": (
+                    f"Compared {stats['matched_recipe_count']} shared recipes "
+                    f"between {display_a} and {display_b}"
+                ),
+                "lut_a_name": display_a,
+                "lut_b_name": display_b,
+                "lut_a_mode": mode_a,
+                "lut_b_mode": mode_b,
+                "stats": stats,
+                "warnings": warnings,
+                "worst_diffs": compare_result["worst_diffs"],
+            },
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "code": "compare-failed",
+            "message": f"LUT compare failed: {type(exc).__name__}: {exc}",
+        }
+
+
+def _local_details_service():
+    """Build the shared detail service around one MEMFS work directory."""
+    from core.lut_details.aliases import AliasResolver
+    from core.lut_details.catalog import LutCatalogIndexer
+    from core.lut_details.parser import LutParser
+    from core.lut_details.service import LutDetailService
+
+    preset_dir = Path("/tmp/lut-op")
+    preset_dir.mkdir(parents=True, exist_ok=True)
+    alias_resolver = AliasResolver.from_file(
+        Path(get_asset_path("lut_details_aliases.json"))
+    )
+    parser = LutParser()
+    indexer = LutCatalogIndexer(
+        preset_dir=preset_dir,
+        alias_resolver=alias_resolver,
+        parser=parser,
+    )
+    return LutDetailService(
+        preset_dir=preset_dir,
+        alias_resolver=alias_resolver,
+        parser=parser,
+        indexer=indexer,
+    )
+
+
+def _details_point_payload(point) -> dict:
+    if hasattr(point, "l"):
+        return {
+            "l": float(point.l),
+            "a": float(point.a),
+            "b": float(point.b),
+            "hex_color": point.hex_color,
+            "rgb": list(point.rgb),
+            "label": point.label,
+        }
+    return {
+        "x": float(point.x),
+        "y": float(point.y),
+        "hex_color": point.hex_color,
+        "rgb": list(point.rgb),
+        "label": point.label,
+    }
+
+
+def _axis_range_payload(axis_range) -> dict:
+    return {"min": float(axis_range.min), "max": float(axis_range.max)}
+
+
+def local_lut_details(file_path: str, display_name: str | None = None) -> dict:
+    """Return the backend ``LutDetailsResponse`` shape for one local LUT."""
+    try:
+        service = _local_details_service()
+        name = display_name or Path(file_path).stem
+        detail = service.get_lut_details_from_path(name, Path(file_path))
+        if Path(file_path).suffix.lower() == ".npy":
+            detail = replace(
+                detail,
+                color_mode=_reconcile_npy_color_mode(
+                    detail.color_mode,
+                    int(detail.color_count),
+                ),
+            )
+    except Exception as exc:
+        return {
+            "ok": False,
+            "code": "details-failed",
+            "message": f"LUT details failed: {type(exc).__name__}: {exc}",
+        }
+    coverage = detail.coverage_stats
+    return {
+        "ok": True,
+        "detail": {
+            "name": detail.name,
+            "path": name,
+            "manufacturer": detail.manufacturer,
+            "manufacturer_source": detail.manufacturer_source,
+            "material_type": detail.material_type,
+            "material_source": detail.material_source,
+            "color_mode": detail.color_mode,
+            "color_count": int(detail.color_count),
+            "source_kind": detail.source_kind,
+            "schema_version": detail.schema_version,
+            "capabilities": list(detail.capabilities),
+            "supported_modes": list(detail.supported_modes),
+            "raw_metadata": detail.raw_metadata,
+            "palette": list(detail.palette),
+            "coverage_stats": {
+                "entry_count": int(coverage.entry_count),
+                "plotted_point_count": int(coverage.plotted_point_count),
+                "l_range": _axis_range_payload(coverage.l_range),
+                "a_range": _axis_range_payload(coverage.a_range),
+                "b_range": _axis_range_payload(coverage.b_range),
+                "r_range": _axis_range_payload(coverage.r_range),
+                "g_range": _axis_range_payload(coverage.g_range),
+                "b_rgb_range": _axis_range_payload(coverage.b_rgb_range),
+            },
+            "lab_points": [
+                _details_point_payload(point) for point in detail.lab_points
+            ],
+            "lab_points_3d": [
+                _details_point_payload(point) for point in detail.lab_points_3d
+            ],
+            "lab_hull": [
+                {"x": float(point[0]), "y": float(point[1])}
+                for point in detail.lab_hull
+            ],
+            "rgb_points": [
+                _details_point_payload(point) for point in detail.rgb_points
+            ],
+            "max_color_layers": int(detail.max_color_layers),
+            "layer_height_mm": float(detail.layer_height_mm),
+            "line_width_mm": float(detail.line_width_mm),
+            "base_layers": int(detail.base_layers),
+            "base_channel_idx": int(detail.base_channel_idx),
+            "layer_order": detail.layer_order,
+        },
+    }
+
+
+def local_lut_smoke() -> dict:
+    """Load the offline color-diff dependency and exercise the shared merger."""
+    import numpy as np
+
+    if not hasattr(np, "asscalar"):
+        np.asscalar = lambda value: value.item()  # type: ignore[attr-defined]
+    from colormath.color_conversions import convert_color
+    from colormath.color_diff import delta_e_cie2000
+    from colormath.color_objects import LabColor, sRGBColor
+
+    red = convert_color(sRGBColor(1.0, 0.0, 0.0), LabColor)
+    blue = convert_color(sRGBColor(0.0, 0.0, 1.0), LabColor)
+    delta_e = float(delta_e_cie2000(red, blue))
+
+    LUTMerger = _lut_merger_class()
+    rgb = np.asarray(
+        [[255, 0, 0], [250, 0, 0], [0, 0, 255]],
+        dtype=np.uint8,
+    )
+    stacks = np.asarray(
+        [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0], [1, 1, 1, 1, 1]],
+        dtype=np.int32,
+    )
+    merged_rgb, merged_stacks, stats = LUTMerger.merge_luts(
+        [(rgb, stacks, "6-Color")],
+        dedup_threshold=3.0,
+    )
+    import colormath
+    import networkx
+
+    return {
+        "ok": True,
+        "colormath_version": getattr(colormath, "VERSION", ""),
+        "networkx_version": str(getattr(networkx, "__version__", "")),
+        "delta_e_red_blue": round(delta_e, 6),
+        "merged_rows": int(merged_rgb.shape[0]),
+        "merged_layers": int(merged_stacks.shape[1]),
+        "total_before": int(stats["total_before"]),
+        "total_after": int(stats["total_after"]),
+        "similar_removed": int(stats["similar_removed"]),
+    }

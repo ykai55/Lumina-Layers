@@ -104,12 +104,14 @@ export default function LutManagerPanel() {
     dedupThreshold,
     merging,
     mergeResult,
+    mergeDownload,
     error,
     fetchLutList,
     selectPrimary,
     setSecondaryNames,
     setDedupThreshold,
     executeMerge,
+    downloadMergeResult,
     clearError,
   } = useLutManagerStore();
 
@@ -215,6 +217,15 @@ export default function LutManagerPanel() {
                 {t("lut_manager_exact_dupes")}: {mergeResult.stats.exact_dupes} | {t("lut_manager_similar_removed")}: {mergeResult.stats.similar_removed}
               </p>
               <p>{t("lut_manager_file")}: {mergeResult.filename}</p>
+              {mergeDownload && (
+                <Button
+                  label={t("lut_manager_download")}
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void downloadMergeResult()}
+                  data-testid="merge-download"
+                />
+              )}
             </StatusBanner>
           )}
 

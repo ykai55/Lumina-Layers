@@ -1,13 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import LutManagerPanel from "../components/LutManagerPanel";
 import { useLutManagerStore } from "../stores/lutManagerStore";
 import type { ColorMode } from "../api/types";
+
+const mockSaveGeneratedFile = vi.fn();
 
 vi.mock("../api/lut", () => ({
   fetchLutInfo: vi.fn(),
   mergeLuts: vi.fn(),
   compareLuts: vi.fn(),
+}));
+
+vi.mock("../utils/saveGeneratedFile", () => ({
+  saveGeneratedFile: (...args: unknown[]) => mockSaveGeneratedFile(...args),
 }));
 
 vi.mock("../api/converter", () => ({
@@ -17,6 +23,7 @@ vi.mock("../api/converter", () => ({
 }));
 
 beforeEach(() => {
+  mockSaveGeneratedFile.mockReset();
   useLutManagerStore.setState({
     lutList: [
       {
@@ -35,6 +42,7 @@ beforeEach(() => {
     dedupThreshold: 3.0,
     merging: false,
     mergeResult: null,
+    mergeDownload: null,
     error: null,
   });
 });
@@ -104,6 +112,37 @@ describe("LutManagerPanel", () => {
     expect(resultEl).toHaveTextContent("200");
     expect(resultEl).toHaveTextContent("112");
     expect(resultEl).toHaveTextContent("Merged_8-Color+4-Color_20250101_120000.npz");
+  });
+
+  it("downloads a browser-local merged file from the result banner", async () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    useLutManagerStore.setState({
+      mergeResult: {
+        status: "success",
+        message: "merged",
+        filename: "Merged_6-Color+4-Color_20261130_120000.npz",
+        stats: {
+          total_before: 2320,
+          total_after: 2290,
+          exact_dupes: 30,
+          similar_removed: 0,
+        },
+      },
+      mergeDownload: {
+        bytes,
+        filename: "Merged_6-Color+4-Color_20261130_120000.npz",
+      },
+    });
+    render(<LutManagerPanel />);
+
+    fireEvent.click(screen.getByTestId("merge-download"));
+    await vi.waitFor(() => expect(mockSaveGeneratedFile).toHaveBeenCalled());
+
+    expect(mockSaveGeneratedFile).toHaveBeenCalledWith(
+      expect.any(Blob),
+      "Merged_6-Color+4-Color_20261130_120000.npz",
+      "project",
+    );
   });
 
   it("disables merge button when primaryName is empty", () => {

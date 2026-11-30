@@ -399,8 +399,25 @@ interface PendingLutBridge {
   timeout: number;
 }
 
+interface PendingLutOperation {
+  resolve: (value: LocalLutOperationResponse) => void;
+  reject: (error: Error) => void;
+  timeout: number;
+}
+
+export interface LocalLutOperationFile {
+  fileName: string;
+  bytes: ArrayBuffer;
+}
+
+export interface LocalLutOperationResponse {
+  result: Record<string, unknown>;
+  fileBytes: Uint8Array | null;
+}
+
 const LUT_BRIDGE_TIMEOUT_MS = 5 * 60 * 1000;
 const lutBridgeRequests = new Map<string, PendingLutBridge>();
+const lutOperationRequests = new Map<string, PendingLutOperation>();
 
 function rejectLutBridgeRequests(error: Error): void {
   for (const pending of lutBridgeRequests.values()) {
@@ -408,6 +425,11 @@ function rejectLutBridgeRequests(error: Error): void {
     pending.reject(error);
   }
   lutBridgeRequests.clear();
+  for (const pending of lutOperationRequests.values()) {
+    window.clearTimeout(pending.timeout);
+    pending.reject(error);
+  }
+  lutOperationRequests.clear();
 }
 
 function clearIdleTimer(): void {
@@ -1207,6 +1229,26 @@ function onPipelineMessage(event: MessageEvent): void {
     scheduleIdleTermination();
     return;
   }
+  if (type === "lut-op-result" || type === "lut-op-error") {
+    const requestId = String(message.requestId || "");
+    const pending = lutOperationRequests.get(requestId);
+    if (!pending) return;
+    lutOperationRequests.delete(requestId);
+    window.clearTimeout(pending.timeout);
+    if (type === "lut-op-error") {
+      pending.reject(new Error(String(message.error || "pipeline worker LUT operation failed")));
+    } else {
+      pending.resolve({
+        result:
+          message.result && typeof message.result === "object"
+            ? (message.result as Record<string, unknown>)
+            : {},
+        fileBytes: message.fileBytes instanceof Uint8Array ? message.fileBytes : null,
+      });
+    }
+    scheduleIdleTermination();
+    return;
+  }
   const run = active;
   if (!run) return;
   if (!message || message.runId !== run.runId) return;
@@ -1459,6 +1501,35 @@ export function requestLocalLutBridge(
     worker.postMessage(
       { type: "lut", requestId, fileName, bytes, requireRuntime },
       [bytes],
+    );
+  });
+}
+
+/** Run one shared-Python LUT management operation in the pipeline worker. */
+export function requestLocalLutOperation(
+  op: "smoke" | "info" | "merge" | "compare" | "details",
+  files: LocalLutOperationFile[],
+  options: Record<string, unknown> = {},
+): Promise<LocalLutOperationResponse> {
+  clearIdleTimer();
+  wirePipelineWorker();
+  const worker = pipelineWorker;
+  if (!worker) {
+    return Promise.reject(new Error("Browser-local workers are unavailable"));
+  }
+  const requestId =
+    globalThis.crypto?.randomUUID?.() ||
+    `lut-op-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return new Promise<LocalLutOperationResponse>((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      lutOperationRequests.delete(requestId);
+      reject(new Error("The local LUT operation timed out"));
+      scheduleIdleTermination();
+    }, LUT_BRIDGE_TIMEOUT_MS);
+    lutOperationRequests.set(requestId, { resolve, reject, timeout });
+    worker.postMessage(
+      { type: "lut-op", requestId, op, files, options },
+      files.map((file) => file.bytes),
     );
   });
 }

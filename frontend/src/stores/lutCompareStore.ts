@@ -4,6 +4,15 @@ import type { CompareResponse, LutInfo, LutInfoResponse } from "../api/types";
 import { compareLuts, fetchLutInfo } from "../api/lut";
 import { fetchLutList as apiFetchLutList } from "../api/converter";
 import { lutErrorToVisibleMessage } from "./lutErrorMessages";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
+import {
+  listLocalLutCatalog,
+  localLutInfo,
+} from "../wasmLocal/localLutCatalog";
+import {
+  compareLocalLuts,
+  fetchLocalLutInfo,
+} from "../wasmLocal/localLutOperations";
 
 export interface LutCompareState {
   lutList: LutInfo[];
@@ -48,6 +57,15 @@ export const useLutCompareStore = create<LutCompareState & LutCompareActions>(
     fetchLutList: async () => {
       set({ lutListLoading: true, error: null });
       try {
+        if (LOCAL_ONLY) {
+          const catalog = await listLocalLutCatalog();
+          set({
+            lutList: catalog.map(localLutInfo),
+            lutListLoading: false,
+            error: null,
+          });
+          return;
+        }
         const response = await apiFetchLutList();
         set({ lutList: includeProjectLuts("lut-compare", response.luts, get().lutList), lutListLoading: false, error: null });
       } catch (err) {
@@ -72,7 +90,13 @@ export const useLutCompareStore = create<LutCompareState & LutCompareActions>(
       }
 
       try {
-        const info = await fetchLutInfo(name, "lut-compare");
+        const entryId = get().lutList.find((lut) => lut.name === name)?.path;
+        if (LOCAL_ONLY && !entryId) {
+          throw new Error("The selected local LUT is no longer in the library");
+        }
+        const info = LOCAL_ONLY && entryId
+          ? await fetchLocalLutInfo(entryId)
+          : await fetchLutInfo(name, "lut-compare");
         if (get().lutAName !== name) {
           return;
         }
@@ -105,7 +129,13 @@ export const useLutCompareStore = create<LutCompareState & LutCompareActions>(
       }
 
       try {
-        const info = await fetchLutInfo(name, "lut-compare");
+        const entryId = get().lutList.find((lut) => lut.name === name)?.path;
+        if (LOCAL_ONLY && !entryId) {
+          throw new Error("The selected local LUT is no longer in the library");
+        }
+        const info = LOCAL_ONLY && entryId
+          ? await fetchLocalLutInfo(entryId)
+          : await fetchLutInfo(name, "lut-compare");
         if (get().lutBName !== name) {
           return;
         }
@@ -137,6 +167,26 @@ export const useLutCompareStore = create<LutCompareState & LutCompareActions>(
       });
 
       try {
+        if (LOCAL_ONLY) {
+          const { lutList } = get();
+          const idA = lutList.find((lut) => lut.name === lutAName)?.path;
+          const idB = lutList.find((lut) => lut.name === lutBName)?.path;
+          if (!idA || !idB) {
+            throw new Error("The selected local LUTs are no longer in the library");
+          }
+          const result = await compareLocalLuts({
+            idA,
+            idB,
+            nameA: lutAName,
+            nameB: lutBName,
+            topN: 10,
+          });
+          set({
+            compareResult: result,
+            comparing: false,
+          });
+          return;
+        }
         const result = await compareLuts({
           lut_a_name: lutAName,
           lut_b_name: lutBName,

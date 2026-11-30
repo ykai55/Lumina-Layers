@@ -1,4 +1,4 @@
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import * as fc from "fast-check";
 import { filterSecondaryOptions } from "../stores/lutManagerStore";
 import { ColorMode } from "../api/types";
@@ -109,6 +109,20 @@ describe("LutManagerStore Property-Based Tests", () => {
         ),
         { numRuns: 100 }
       );
+    });
+
+    it("accepts canonical long primary mode labels", () => {
+      const lutList = [
+        { name: "primary", color_mode: ColorMode.SIX_COLOR, path: "/p.npy" },
+        { name: "secondary", color_mode: ColorMode.FOUR_COLOR_RYBW, path: "/s.npy" },
+      ];
+      expect(
+        filterSecondaryOptions(
+          lutList,
+          "primary",
+          "6-Color (CMYWGK 1296)"
+        )
+      ).toEqual(["secondary"]);
     });
 
     it("returns empty array for non-6/8-Color primary modes", () => {

@@ -874,17 +874,18 @@ class TestMergeAndIntegration:
 
         np.testing.assert_array_equal(loaded_stacks, np.array([[5, 0, 0, 0, 0]], dtype=np.int32))
 
-    def test_load_6color_legacy_npy_stacks_from_cache(self, monkeypatch):
-        from core import calibration
+    def test_load_6color_legacy_npy_stacks_from_shared_asset(self, monkeypatch):
+        from utils import lut_manager as lut_manager_module
 
         rgb = np.zeros((1296, 3), dtype=np.uint8)
         raw = (
             np.arange(1296 * 5, dtype=np.int32).reshape(1296, 5) % 6
         ).astype(np.int32)
+        top_to_bottom = np.ascontiguousarray(raw[:, ::-1], dtype=np.int32)
         monkeypatch.setattr(
-            calibration,
-            "_load_smart_6color_stacks_bottom_to_top",
-            lambda: raw,
+            lut_manager_module,
+            "_legacy_smart_6color_stacks",
+            lambda: top_to_bottom,
         )
 
         with tempfile.NamedTemporaryFile(suffix=".npy", delete=False) as f:
@@ -899,7 +900,7 @@ class TestMergeAndIntegration:
         assert loaded_stacks.shape == (1296, 5)
         expected_remap = {0: 0, 1: 1, 2: 2, 3: 7, 4: 3, 5: 4}
         expected = np.vectorize(expected_remap.__getitem__)(
-            raw[:, ::-1]
+            top_to_bottom
         ).astype(np.int32)
         np.testing.assert_array_equal(loaded_stacks[0], expected[0])
         np.testing.assert_array_equal(loaded_stacks[23], expected[23])

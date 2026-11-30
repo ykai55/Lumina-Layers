@@ -5,6 +5,18 @@ import { fetchLutInfo, mergeLuts } from "../api/lut";
 import { fetchLutList as apiFetchLutList } from "../api/converter";
 import { useConverterStore } from "./converter";
 import { lutErrorToVisibleMessage } from "./lutErrorMessages";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
+import {
+  listLocalLutCatalog,
+  localLutInfo,
+} from "../wasmLocal/localLutCatalog";
+import {
+  fetchLocalLutInfo,
+  mergeLocalLuts,
+} from "../wasmLocal/localLutOperations";
+import { importLocalLutBytes } from "../wasmLocal/localLutStorage";
+import { useLocalLutLibraryStore } from "../wasmLocal/localLutLibraryStore";
+import { saveGeneratedFile } from "../utils/saveGeneratedFile";
 
 // ========== Compatibility Filtering ==========
 
@@ -37,7 +49,14 @@ export function filterSecondaryOptions(
   primaryName: string,
   primaryMode: string
 ): string[] {
-  const allowedModes = ALLOWED_SECONDARY_MODES[primaryMode];
+  // `detect_color_mode` reports short keys while `LutInfoResponse` carries the
+  // canonical long label ("6-Color (CMYWGK 1296)"); accept both.
+  const shortPrimaryMode = Object.keys(ALLOWED_SECONDARY_MODES).find((mode) =>
+    primaryMode.startsWith(mode)
+  );
+  const allowedModes = shortPrimaryMode
+    ? ALLOWED_SECONDARY_MODES[shortPrimaryMode]
+    : undefined;
   if (!allowedModes) {
     return [];
   }
@@ -68,6 +87,7 @@ export interface LutManagerState {
   dedupThreshold: number;
   merging: boolean;
   mergeResult: MergeResponse | null;
+  mergeDownload: { bytes: Uint8Array; filename: string } | null;
   error: string | null;
 }
 
@@ -77,6 +97,7 @@ export interface LutManagerActions {
   setSecondaryNames: (names: string[]) => void;
   setDedupThreshold: (value: number) => void;
   executeMerge: () => Promise<void>;
+  downloadMergeResult: () => Promise<void>;
   clearError: () => void;
 }
 
@@ -95,6 +116,7 @@ const DEFAULT_STATE: LutManagerState = {
   dedupThreshold: 3.0,
   merging: false,
   mergeResult: null,
+  mergeDownload: null,
   error: null,
 };
 
@@ -107,6 +129,14 @@ export const useLutManagerStore = create<LutManagerState & LutManagerActions>(
     fetchLutList: async () => {
       set({ lutListLoading: true });
       try {
+        if (LOCAL_ONLY) {
+          const catalog = await listLocalLutCatalog();
+          set({
+            lutList: catalog.map(localLutInfo),
+            lutListLoading: false,
+          });
+          return;
+        }
         const response = await apiFetchLutList();
         set({ lutList: includeProjectLuts("lut-manager", response.luts, get().lutList), lutListLoading: false });
       } catch (err) {
@@ -126,6 +156,7 @@ export const useLutManagerStore = create<LutManagerState & LutManagerActions>(
         secondaryInfos: new Map(),
         filteredSecondaryOptions: [],
         mergeResult: null,
+        mergeDownload: null,
         error: null,
       });
 
@@ -133,7 +164,13 @@ export const useLutManagerStore = create<LutManagerState & LutManagerActions>(
 
       set({ primaryLoading: true });
       try {
-        const info = await fetchLutInfo(name);
+        const entryId = get().lutList.find((lut) => lut.name === name)?.path;
+        if (LOCAL_ONLY && !entryId) {
+          throw new Error("The selected local LUT is no longer in the library");
+        }
+        const info = LOCAL_ONLY && entryId
+          ? await fetchLocalLutInfo(entryId)
+          : await fetchLutInfo(name);
         const { lutList } = get();
         const filtered = filterSecondaryOptions(lutList, name, info.color_mode);
         set({
@@ -158,7 +195,13 @@ export const useLutManagerStore = create<LutManagerState & LutManagerActions>(
 
       // 异步获取新增 LUT 的 info
       for (const n of newNames) {
-        fetchLutInfo(n)
+        const entryId = get().lutList.find((lut) => lut.name === n)?.path;
+        const infoPromise = LOCAL_ONLY
+          ? entryId
+            ? fetchLocalLutInfo(entryId)
+            : Promise.reject(new Error("The selected local LUT is no longer in the library"))
+          : fetchLutInfo(n);
+        infoPromise
           .then((info) => {
             const current = get().secondaryInfos;
             const updated = new Map(current);
@@ -183,8 +226,33 @@ export const useLutManagerStore = create<LutManagerState & LutManagerActions>(
         return;
       }
 
-      set({ merging: true, mergeResult: null, error: null });
+      set({ merging: true, mergeResult: null, mergeDownload: null, error: null });
       try {
+        if (LOCAL_ONLY) {
+          const { lutList } = get();
+          const primaryId = lutList.find((lut) => lut.name === primaryName)?.path;
+          const secondaryIds = secondaryNames
+            .map((name) => lutList.find((lut) => lut.name === name)?.path)
+            .filter((id): id is string => Boolean(id));
+          if (!primaryId || secondaryIds.length === 0) {
+            throw new Error("The selected local LUTs are no longer in the library");
+          }
+          const merged = await mergeLocalLuts({
+            primaryId,
+            secondaryIds,
+            dedupThreshold,
+            sourceNames: [primaryName, ...secondaryNames],
+          });
+          await importLocalLutBytes(merged.fileName, merged.bytes);
+          set({
+            mergeResult: merged.response,
+            mergeDownload: { bytes: merged.bytes, filename: merged.fileName },
+            merging: false,
+          });
+          await useLocalLutLibraryStore.getState().load();
+          await get().fetchLutList();
+          return;
+        }
         const result = await mergeLuts({
           primary_name: primaryName,
           secondary_names: secondaryNames,
@@ -200,6 +268,20 @@ export const useLutManagerStore = create<LutManagerState & LutManagerActions>(
           merging: false,
           error: lutErrorToVisibleMessage(err),
         });
+      }
+    },
+
+    downloadMergeResult: async () => {
+      const { mergeDownload } = get();
+      if (!mergeDownload) return;
+      try {
+        await saveGeneratedFile(
+          new Blob([mergeDownload.bytes], { type: "application/octet-stream" }),
+          mergeDownload.filename,
+          "project",
+        );
+      } catch (err) {
+        set({ error: lutErrorToVisibleMessage(err) });
       }
     },
 

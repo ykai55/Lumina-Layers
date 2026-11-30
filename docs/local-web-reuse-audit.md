@@ -410,7 +410,7 @@ adapter leaves `warnings` empty instead of inventing backend warning codes.
 
 The overrides are still whole-file copies plus one pure helper module:
 
-- `runtime-overrides/pipeline-worker.js`: 2222 lines (kernel 1675)
+- `runtime-overrides/pipeline-worker.js`: 2388 lines (kernel 1675)
 - `runtime-overrides/mesh-worker.js`: 708 lines (kernel 521)
 - `runtime-overrides/mesh-roles.mjs`: 91 lines (extracted from the local
   mesh-worker override so recipe expansion and Air handling can be tested)
@@ -418,10 +418,10 @@ The overrides are still whole-file copies plus one pure helper module:
 They now have a recorded baseline and a reviewable hunk disposition. The
 kernel checkout remains unversioned, so the lock is the version:
 
-- `frontend/scripts/wasm-local.lock.json` records the SHA-256 of all 45 kernel
+- `frontend/scripts/wasm-local.lock.json` records the SHA-256 of all 48 kernel
   runtime files copied by `sync-wasm-local.mjs` (the 15 single files plus the
-  30 files in the four vendored directories), the three tracked overrides, the
-  23 copied Python bridge files/assets and the 69 generated outputs.
+  33 files in the five vendored directories), the three tracked overrides, the
+  25 copied Python bridge files/assets and the 85 generated outputs.
 - Kernel baseline for this revision:
   - `integration-app/pipeline-worker.js`: `6a05bd9c4a731d40016039ec849a853ac78805c9b22db3407867a1a0b1c0cf05`
   - `integration-app/mesh-worker.js`: `34616c26979d9d7ae4cbbc350bd07f54e3e646fc20aee37296611de794b1020b`
@@ -438,6 +438,19 @@ kernel checkout remains unversioned, so the lock is the version:
 - `frontend/scripts/__tests__/wasm-local-lock.test.mjs` runs the real script
   against temp kernel fixtures: a matching lock passes; changed kernel,
   tampered generated hash, and an unrecorded file in a locked directory fail.
+
+The offline runtime also vendors the Python packages used by the shared LUT
+merger and details parser. `colormath==3.0.0` is sdist-only on PyPI:
+`python -m pip wheel colormath==3.0.0 --no-deps --no-binary :all:` produces a
+pure-Python wheel with SHA-256
+`2eae5aee7d0736b43c6bcd9bb3248dca34f0b1d02c5b1a22aabf8335cf8bbbc9`.
+`networkx-3.4.2-py3-none-any.whl` has SHA-256
+`df5d4365b724cf81b8c6a7312509d0c22386097011ad1abe274afd5e9d3bbc5f`.
+Both live in the kernel's `integration-app/offline-runtime/vendor/python-packages/`
+directory and are hashed by the wasm-local lock. The worker loads networkx
+through `pyodide.loadPackage([local wheel URL])` and unpacks colormath into
+MEMFS at `/tmp/python-packages`, then adds it to `sys.path`; no runtime network
+or micropip call is used.
 
 Both override headers now list the local changes. `mesh-worker.js` reports
 real `build_ms`/`validate_ms` timings again (summed across print roles) instead
@@ -482,6 +495,9 @@ hunk starts from `diff -u <kernel> <override>`.
 | L1591 | Cleanup/search stage fields and null-safe LUT env | P |
 | L1634 | `lut` worker message handler | G |
 | L1655 | `fatcat-error` `requestKey` / `projectRole` | U |
+| L304 | Offline colormath/networkx wheel loader for the shared merger | G |
+| L1644 | `lut-op` bridge for info/merge/compare/details and the merged-file save | G |
+| L2324 | `lut-op` worker message handler | G |
 
 | Hunk | Change in `runtime-overrides/mesh-worker.js` | Disposition |
 |---|---|---|
@@ -507,8 +523,10 @@ Summary by disposition:
   Production compact ids and full material palette, FatCat
   `requestKey`/`projectRole`, and separate-backing roles/ZIP.
 - Browser glue: Python MEMFS/module loading, the Pyodide package list
-  (msgpack, SciPy/OpenBLAS), LUT bridge messages, filename handling, the
-  runtime handle/cache lifetime, and the `lut` worker message.
+  (msgpack, SciPy/OpenBLAS, the vendored networkx/colormath wheels), LUT
+  bridge and management-operation messages, filename handling, the runtime
+  handle/cache lifetime, the `lut` and `lut-op` worker messages, and the
+  merged-file save back to IndexedDB.
 - Local page contract: `LocalWasmInput` → worker config mapping, 4/5/6/8 LUT
   support gates, result fields (`cleanup`, `dynamicRange`, LUT catalog
   summary, `package`/`projects`, `viewerMeshes` roles), catalog report and

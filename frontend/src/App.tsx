@@ -26,6 +26,7 @@ import AnnouncementDialog from "./components/ui/AnnouncementDialog";
 import NativeMaterialSelectionDialog from "./components/ui/NativeMaterialSelectionDialog";
 import LocalWasmExportDialog from "./components/sections/LocalWasmExportDialog";
 import LocalPreviewPanel from "./wasmLocal/LocalPreviewPanel";
+import LocalLutNav from "./wasmLocal/LocalLutNav";
 import { LOCAL_ONLY } from "./wasmLocal/localMode";
 import { useLocalWasmUi } from "./wasmLocal/uiStore";
 import { I18nProvider, useI18n } from "./i18n/context";
@@ -545,6 +546,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
           </div>
         )}
       </header>
+      {LOCAL_ONLY && <LocalLutNav />}
       {!LOCAL_ONLY && !reproMode.enabled && <div inert={infoOpen} aria-hidden={infoOpen || undefined} className="shrink-0">
         <ProjectWorkspace className={headerPaddingXClass} style={
           headerNavAlignment === "left"
@@ -734,13 +736,21 @@ function AppReadiness() {
   );
 }
 
+const LOCAL_ONLY_TABS = [
+  "converter",
+  "lut-manager",
+  "lut-details",
+  "lut-compare",
+] as const;
+
 function LocalAppEntry() {
   const activeTab = useWidgetStore((s) => s.activeTab);
   const setActiveTab = useWidgetStore((s) => s.setActiveTab);
+  const localTab = (LOCAL_ONLY_TABS as readonly string[]).includes(activeTab);
   useEffect(() => {
-    if (activeTab !== "converter") setActiveTab("converter");
-  }, [activeTab, setActiveTab]);
-  if (activeTab !== "converter") return <LoadingSpinner />;
+    if (!localTab) setActiveTab("converter");
+  }, [localTab, setActiveTab]);
+  if (!localTab) return <LoadingSpinner />;
   return <AppContent connected={false} />;
 }
 

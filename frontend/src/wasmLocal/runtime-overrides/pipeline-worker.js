@@ -80,6 +80,7 @@ const state = {
   fatcatLoaded: false,
   fatcatModules: null,
   pythonModules: false,
+  lutPackages: false,
   runSerial: 0,
   scipyLoadMs: null,
   scipyImportColdMs: null,
@@ -220,8 +221,19 @@ async function ensurePyodide(run) {
 const PYTHON_MODULES = [
   ["python/api/structured_logging.py", "/tmp/python/api/structured_logging.py"],
   ["python/config.py", "/tmp/python/config.py"],
+  ["python/core/color_modes.py", "/tmp/python/core/color_modes.py"],
+  ["python/core/filament_display.py", "/tmp/python/core/filament_display.py"],
   ["python/core/isolated_pixel_cleanup.py", "/tmp/python/core/isolated_pixel_cleanup.py"],
   ["python/core/color_matching_hue_aware.py", "/tmp/python/core/color_matching_hue_aware.py"],
+  ["python/core/lut_board_preview.py", "/tmp/python/core/lut_board_preview.py"],
+  ["python/core/lut_card_layout.py", "/tmp/python/core/lut_card_layout.py"],
+  ["python/core/lut_merger.py", "/tmp/python/core/lut_merger.py"],
+  ["python/core/lut_details/__init__.py", "/tmp/python/core/lut_details/__init__.py"],
+  ["python/core/lut_details/aliases.py", "/tmp/python/core/lut_details/aliases.py"],
+  ["python/core/lut_details/catalog.py", "/tmp/python/core/lut_details/catalog.py"],
+  ["python/core/lut_details/identity.py", "/tmp/python/core/lut_details/identity.py"],
+  ["python/core/lut_details/parser.py", "/tmp/python/core/lut_details/parser.py"],
+  ["python/core/lut_details/service.py", "/tmp/python/core/lut_details/service.py"],
   ["python/core/native_reference.py", "/tmp/python/core/native_reference.py"],
   ["python/core/predictive_lut.py", "/tmp/python/core/predictive_lut.py"],
   ["python/core/recipe_order.py", "/tmp/python/core/recipe_order.py"],
@@ -242,6 +254,7 @@ const PYTHON_MODULES = [
 ];
 
 const PYTHON_ASSETS = [
+  ["python/assets/lut_details_aliases.json", "/tmp/python/assets/lut_details_aliases.json"],
   ["python/assets/smart_5color_stacks.npy", "/tmp/python/assets/smart_5color_stacks.npy"],
   ["python/assets/smart_6color_stacks.npy", "/tmp/python/assets/smart_6color_stacks.npy"],
   ["python/assets/smart_8color_stacks.npy", "/tmp/python/assets/smart_8color_stacks.npy"],
@@ -279,6 +292,37 @@ async function ensurePythonModules() {
     'import sys\nif "/tmp/python" not in sys.path: sys.path.insert(0, "/tmp/python")',
   );
   state.pythonModules = true;
+}
+
+// colormath 3.0.0 is sdist-only on PyPI; the offline runtime stores the
+// reviewed pure-Python wheel. networkx is loaded through Pyodide's local
+// package installer, colormath is unpacked into MEMFS and added to sys.path.
+const PYTHON_PACKAGES = "offline-runtime/vendor/python-packages/";
+const COLORMATH_WHEEL = `${PYTHON_PACKAGES}colormath-3.0.0-py3-none-any.whl`;
+const NETWORKX_WHEEL = `${PYTHON_PACKAGES}networkx-3.4.2-py3-none-any.whl`;
+
+async function ensureLutPackages() {
+  if (state.lutPackages) return;
+  const pyodide = state.pyodide;
+  progress("loading color-diff packages…");
+  await pyodide.loadPackage([assetUrl(NETWORKX_WHEEL)]);
+  const response = await fetch(assetUrl(COLORMATH_WHEEL));
+  if (!response.ok) {
+    throw new Error(`colormath wheel: HTTP ${response.status}`);
+  }
+  pyodide.FS.mkdirTree("/tmp/python-packages");
+  pyodide.FS.writeFile(
+    "/tmp/python-packages/colormath.whl",
+    new Uint8Array(await response.arrayBuffer()),
+  );
+  pyodide.runPython(`
+import sys, zipfile
+with zipfile.ZipFile("/tmp/python-packages/colormath.whl") as archive:
+    archive.extractall("/tmp/python-packages")
+if "/tmp/python-packages" not in sys.path:
+    sys.path.insert(0, "/tmp/python-packages")
+`);
+  state.lutPackages = true;
 }
 
 async function fetchJson(url) {
@@ -1597,6 +1641,55 @@ if result.get("ok"):
 json.dumps(result)
 `;
 
+const LUT_OP_PIPELINE = `
+import json
+from pathlib import Path
+
+from local_lut_bridge import (
+    local_lut_compare,
+    local_lut_details,
+    local_lut_info,
+    local_lut_merge,
+    local_lut_smoke,
+)
+
+op = LUT_OP
+files = json.loads(LUT_OP_FILES)
+options = json.loads(LUT_OP_OPTIONS)
+
+if op == "smoke":
+    result = local_lut_smoke()
+elif op == "info":
+    result = local_lut_info(files[0])
+elif op == "merge":
+    result = local_lut_merge(
+        files,
+        int(options["primary_index"]),
+        [int(index) for index in options["secondary_indices"]],
+        float(options["dedup_threshold"]),
+        options["output_dir"],
+        [str(name) for name in options.get("source_names", [])] or None,
+    )
+    if result.get("ok"):
+        result["file_path"] = str(
+            Path(options["output_dir"]) / result["response"]["filename"]
+        )
+elif op == "compare":
+    result = local_lut_compare(
+        files[0],
+        files[1],
+        int(options.get("top_n", 10)),
+        options.get("name_a"),
+        options.get("name_b"),
+    )
+elif op == "details":
+    result = local_lut_details(files[0], options.get("display_name"))
+else:
+    result = {"ok": False, "code": "unknown-op", "message": f"Unknown LUT operation: {op}"}
+
+json.dumps(result)
+`;
+
 function safeLutFileName(fileName) {
   const base = String(fileName || "local-lut.npy").split(/[\\/]/).pop() || "local-lut.npy";
   return base.replace(/[\u0000-\u001f]/g, "_").slice(-180) || "local-lut.npy";
@@ -1643,6 +1736,36 @@ async function loadLutThroughBridge(message) {
   if (rgb) transfer.push(rgb.buffer);
   if (stacks) transfer.push(stacks.buffer);
   return { result: { ...result, rgb, stacks }, transfer };
+}
+
+async function loadLutOperationThroughBridge(message) {
+  await ensurePyodide({});
+  await ensurePythonModules();
+  await ensureLutPackages();
+  const pyodide = state.pyodide;
+  const outputDirectory = "/tmp/lut-op/out";
+  pyodide.FS.mkdirTree("/tmp/lut-op");
+  pyodide.FS.mkdirTree(outputDirectory);
+  const paths = [];
+  for (const file of message.files || []) {
+    const path = `/tmp/lut-op/${paths.length}-${safeLutFileName(file.fileName)}`;
+    pyodide.FS.writeFile(path, new Uint8Array(file.bytes));
+    paths.push(path);
+  }
+  pyodide.globals.set("LUT_OP", String(message.op || ""));
+  pyodide.globals.set("LUT_OP_FILES", JSON.stringify(paths));
+  pyodide.globals.set(
+    "LUT_OP_OPTIONS",
+    JSON.stringify({ ...(message.options || {}), output_dir: outputDirectory }),
+  );
+  const raw = await pyodide.runPythonAsync(LUT_OP_PIPELINE);
+  const result = JSON.parse(raw);
+  let fileBytes = null;
+  if (typeof result.file_path === "string") {
+    fileBytes = pyodide.FS.readFile(result.file_path).slice();
+    delete result.file_path;
+  }
+  return { result, fileBytes };
 }
 
 async function runPipeline(runId, mode, rawConfig) {
@@ -2190,6 +2313,30 @@ self.onmessage = (event) => {
       } catch (error) {
         self.postMessage({
           type: "lut-error",
+          requestId: message.requestId,
+          error: String(error && error.message ? error.message : error),
+          stack: error && error.stack ? String(error.stack) : null,
+        });
+      }
+    });
+    return;
+  }
+  if (message.type === "lut-op") {
+    chain = chain.then(async () => {
+      try {
+        const loaded = await loadLutOperationThroughBridge(message);
+        self.postMessage(
+          {
+            type: "lut-op-result",
+            requestId: message.requestId,
+            result: loaded.result,
+            fileBytes: loaded.fileBytes,
+          },
+          loaded.fileBytes ? [loaded.fileBytes.buffer] : [],
+        );
+      } catch (error) {
+        self.postMessage({
+          type: "lut-op-error",
           requestId: message.requestId,
           error: String(error && error.message ? error.message : error),
           stack: error && error.stack ? String(error.stack) : null,

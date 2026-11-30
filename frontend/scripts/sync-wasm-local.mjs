@@ -71,6 +71,7 @@ export const DIRECTORIES = [
   ["integration-app/vendor/fatcat", "vendor/fatcat"],
   ["integration-app/offline-runtime/vendor/licenses", "offline-runtime/vendor/licenses"],
   ["integration-app/offline-runtime/vendor/pyodide/v0.28.0", "offline-runtime/vendor/pyodide/v0.28.0"],
+  ["integration-app/offline-runtime/vendor/python-packages", "offline-runtime/vendor/python-packages"],
 ];
 
 // Tracked app-side patches for the kernel runtime. They are the source of
@@ -87,8 +88,19 @@ const OVERRIDES = [
 export const PYTHON_FILES = [
   [path.join(REPO, "api/structured_logging.py"), "python/api/structured_logging.py"],
   [path.join(REPO, "config.py"), "python/config.py"],
+  [path.join(REPO, "core/color_modes.py"), "python/core/color_modes.py"],
+  [path.join(REPO, "core/filament_display.py"), "python/core/filament_display.py"],
   [path.join(REPO, "core/isolated_pixel_cleanup.py"), "python/core/isolated_pixel_cleanup.py"],
   [path.join(REPO, "core/color_matching_hue_aware.py"), "python/core/color_matching_hue_aware.py"],
+  [path.join(REPO, "core/lut_board_preview.py"), "python/core/lut_board_preview.py"],
+  [path.join(REPO, "core/lut_card_layout.py"), "python/core/lut_card_layout.py"],
+  [path.join(REPO, "core/lut_merger.py"), "python/core/lut_merger.py"],
+  [path.join(REPO, "core/lut_details/__init__.py"), "python/core/lut_details/__init__.py"],
+  [path.join(REPO, "core/lut_details/aliases.py"), "python/core/lut_details/aliases.py"],
+  [path.join(REPO, "core/lut_details/catalog.py"), "python/core/lut_details/catalog.py"],
+  [path.join(REPO, "core/lut_details/identity.py"), "python/core/lut_details/identity.py"],
+  [path.join(REPO, "core/lut_details/parser.py"), "python/core/lut_details/parser.py"],
+  [path.join(REPO, "core/lut_details/service.py"), "python/core/lut_details/service.py"],
   [path.join(REPO, "core/native_reference.py"), "python/core/native_reference.py"],
   [path.join(REPO, "core/predictive_lut.py"), "python/core/predictive_lut.py"],
   [path.join(REPO, "core/recipe_order.py"), "python/core/recipe_order.py"],
@@ -111,6 +123,7 @@ export const PYTHON_FILES = [
 // LUT recipe assets stay in this repository; Pyodide reads them through
 // config.get_asset_path() from the copied python/assets directory.
 export const PYTHON_ASSETS = [
+  [path.join(REPO, "assets/lut_details_aliases.json"), "python/assets/lut_details_aliases.json"],
   [path.join(REPO, "assets/smart_5color_stacks.npy"), "python/assets/smart_5color_stacks.npy"],
   [path.join(REPO, "assets/smart_6color_stacks.npy"), "python/assets/smart_6color_stacks.npy"],
   [path.join(REPO, "assets/smart_8color_stacks.npy"), "python/assets/smart_8color_stacks.npy"],

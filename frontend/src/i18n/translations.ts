@@ -4173,6 +4173,10 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "文件",
     en: "File",
   },
+  lut_manager_download: {
+    zh: "下载合并文件",
+    en: "Download merged file",
+  },
   lut_manager_close_error: {
     zh: "关闭错误",
     en: "Close error",

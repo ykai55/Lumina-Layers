@@ -10,6 +10,12 @@ import {
 } from "../api/lut";
 import { lutErrorToVisibleMessage } from "./lutErrorMessages";
 import { workflowRuntime } from "../project/workflowRuntime";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
+import {
+  listLocalLutCatalog,
+  localLutDetailsCatalog,
+} from "../wasmLocal/localLutCatalog";
+import { fetchLocalLutDetails } from "../wasmLocal/localLutOperations";
 
 export interface FilteredLutDetailsCatalog {
   manufacturers: string[];
@@ -224,7 +230,15 @@ export const useLutDetailsStore = create<LutDetailsState & LutDetailsActions>(
       }));
 
       try {
-        const detail = await apiFetchLutDetails(lutName);
+        const localEntryId = LOCAL_ONLY
+          ? findItemByName(get().catalog, lutName)?.path
+          : undefined;
+        if (LOCAL_ONLY && !localEntryId) {
+          throw new Error("The selected local LUT is no longer in the library");
+        }
+        const detail = localEntryId
+          ? await fetchLocalLutDetails(localEntryId, lutName)
+          : await apiFetchLutDetails(lutName);
         const state = get();
         const isStaleRequest = requestId !== detailRequestId;
         const selectionChanged = target === "selected"
@@ -292,6 +306,41 @@ export const useLutDetailsStore = create<LutDetailsState & LutDetailsActions>(
         const requestId = ++catalogRequestId;
         set({ catalogLoading: true, error: null });
         try {
+          if (LOCAL_ONLY) {
+            const catalog = localLutDetailsCatalog(
+              await listLocalLutCatalog(),
+            );
+            if (requestId != catalogRequestId) {
+              return;
+            }
+            const current = get();
+            const { manufacturer, lutName } = resolveSelection(
+              catalog,
+              current.query,
+              current.selectedManufacturer,
+              current.selectedLutName,
+            );
+            set((state) => applyDerivedState(state, {
+              catalog,
+              catalogLoading: false,
+              selectedManufacturer: manufacturer,
+              selectedLutName: lutName,
+              error: null,
+              errorKind: null,
+            }));
+            const refreshed = get();
+            if (
+              refreshed.loadedLutName
+              && !findItemByName(catalog, refreshed.loadedLutName)
+            ) {
+              set((state) => applyDerivedState(state, {
+                loadedLutName: "",
+                detail: null,
+                detailLoading: false,
+              }));
+            }
+            return;
+          }
           const response = await apiFetchLutDetailsCatalog();
           if (requestId != catalogRequestId) {
             return;
