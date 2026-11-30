@@ -6,9 +6,9 @@ import { StatusBanner } from "../components/ui/panelPrimitives";
 import { useI18n } from "../i18n/context";
 import { useConverterStore } from "../stores/converter";
 import {
+  LOCAL_LUT_ERROR_KEYS,
   MAX_LOCAL_LUT_BYTES,
   localLutSupportsColorMode,
-  type LocalLutErrorCode,
 } from "./localLutTypes";
 import type { LocalLutEntry } from "./localLutStorage";
 import { useLocalLutLibraryStore } from "./localLutLibraryStore";
@@ -18,31 +18,6 @@ function formatBytes(bytes: number): string {
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
   return `${bytes} B`;
 }
-
-const ERROR_KEYS: Record<LocalLutErrorCode, string> = {
-  "unsupported-format": "local_lut_error_unsupported_format",
-  "file-too-large": "local_lut_error_too_large",
-  "read-failed": "local_lut_error_read",
-  "invalid-json": "local_lut_error_invalid_json",
-  "invalid-json-entries": "local_lut_error_invalid_json_entries",
-  "invalid-npy": "local_lut_error_invalid_npy",
-  "npy-order": "local_lut_error_npy_order",
-  "npy-dtype": "local_lut_error_npy_dtype",
-  "invalid-npz": "local_lut_error_invalid_npz",
-  "npz-missing-rgb": "local_lut_error_invalid_npz",
-  "lut-mode-unsupported": "local_lut_error_unsupported_mode",
-  "lut-layer-count": "local_lut_error_invalid_lut",
-  "lut-table-unsupported": "local_lut_error_invalid_lut",
-  "lut-recipes-missing": "local_lut_error_invalid_lut",
-  "lut-recipe-width": "local_lut_error_invalid_lut",
-  "lut-recipe-member": "local_lut_error_invalid_lut",
-  "lut-layer-order": "local_lut_error_invalid_lut",
-  "lut-palette": "local_lut_error_invalid_lut",
-  "lut-empty": "local_lut_error_invalid_lut",
-  "storage-unavailable": "local_lut_error_storage",
-  "storage-failed": "local_lut_error_storage",
-  "quota-exceeded": "local_lut_error_storage",
-};
 
 function Swatches({ entry }: { entry: LocalLutEntry }) {
   const { t } = useI18n();
@@ -124,7 +99,7 @@ export default function LocalLutLibrary() {
   };
 
   const errorText = error
-    ? t(ERROR_KEYS[error.code]).replace(
+    ? t(LOCAL_LUT_ERROR_KEYS[error.code]).replace(
         "{max}",
         formatBytes(MAX_LOCAL_LUT_BYTES),
       )

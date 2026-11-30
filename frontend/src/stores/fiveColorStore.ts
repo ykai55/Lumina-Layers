@@ -14,6 +14,15 @@ import {
   registerGeneratedArtifactInvalidator,
 } from "./generatedArtifactInvalidation";
 import { lutErrorToVisibleMessage } from "./lutErrorMessages";
+import { tRuntime } from "../i18n/runtime";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
+import { LOCAL_LUT_ERROR_KEYS, LocalLutError } from "../wasmLocal/localLutTypes";
+import {
+  fetchLocalBaseColors,
+  generateLocalRecipeSwatch,
+  matchLocalFiveColorByHex,
+  queryLocalFiveColor,
+} from "../wasmLocal/localFiveColor";
 
 // ========== Collected Recipe ==========
 
@@ -77,6 +86,9 @@ function hasBackendValidationPath(error: unknown): boolean {
 }
 
 function fiveColorErrorMessage(error: unknown, fallbackKey: string): string {
+  if (LOCAL_ONLY && error instanceof LocalLutError) {
+    return tRuntime(LOCAL_LUT_ERROR_KEYS[error.code]);
+  }
   if (!error || typeof error !== "object") {
     return fallbackKey;
   }
@@ -85,6 +97,12 @@ function fiveColorErrorMessage(error: unknown, fallbackKey: string): string {
     return fallbackKey;
   }
   return lutErrorToVisibleMessage(error, fallbackKey);
+}
+
+function revokeSwatchDownloadUrl(url: string | null): void {
+  if (LOCAL_ONLY && url?.startsWith("blob:")) {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function fiveColorSwatchErrorMessage(error: unknown): string {
@@ -229,6 +247,7 @@ export const useFiveColorStore = create<FiveColorState & FiveColorActions>()(
         invalidateQueryRequests();
         matchColorRequestSequence += 1;
         const hasLutChanged = get().lutName !== lutName;
+        revokeSwatchDownloadUrl(get().swatchDownloadUrl);
         set({
           lutName,
           baseColors: [],
@@ -244,7 +263,9 @@ export const useFiveColorStore = create<FiveColorState & FiveColorActions>()(
           error: null,
         });
         try {
-          const response = await fetchBaseColors(lutName);
+          const response = LOCAL_ONLY
+            ? await fetchLocalBaseColors(lutName)
+            : await fetchBaseColors(lutName);
           if (requestId !== baseColorsRequestSequence || get().lutName !== lutName) {
             return;
           }
@@ -335,10 +356,13 @@ export const useFiveColorStore = create<FiveColorState & FiveColorActions>()(
           queryResult: null,
         });
         try {
-          const response = await queryFiveColor({
+          const request = {
             lut_name: lutName,
             selected_indices: selectedIndices,
-          });
+          };
+          const response = LOCAL_ONLY
+            ? await queryLocalFiveColor(request)
+            : await queryFiveColor(request);
           const current = get();
           if (
             requestId !== queryRequestSequence ||
@@ -412,11 +436,14 @@ export const useFiveColorStore = create<FiveColorState & FiveColorActions>()(
         }
         set({ isLoading: true, error: null, queryResult: null });
         try {
-          const response = await matchFiveColorByHex({
+          const request = {
             lut_name: lutName,
             target_hex: normalizedHex,
             neighborhood_radius: 2,
-          });
+          };
+          const response = LOCAL_ONLY
+            ? await matchLocalFiveColorByHex(request)
+            : await matchFiveColorByHex(request);
           if (requestId !== matchColorRequestSequence || get().lutName !== lutName) {
             return;
           }
@@ -492,6 +519,7 @@ export const useFiveColorStore = create<FiveColorState & FiveColorActions>()(
       },
 
       clearCollection: () => {
+        revokeSwatchDownloadUrl(get().swatchDownloadUrl);
         set({
           collectedRecipes: [],
           swatchDownloadUrl: null,
@@ -543,6 +571,7 @@ export const useFiveColorStore = create<FiveColorState & FiveColorActions>()(
             )
           );
         };
+        revokeSwatchDownloadUrl(get().swatchDownloadUrl);
         set({
           isGeneratingSwatch: true,
           error: null,
@@ -550,6 +579,31 @@ export const useFiveColorStore = create<FiveColorState & FiveColorActions>()(
           swatchPreviewUrl: null,
         });
         try {
+          if (LOCAL_ONLY) {
+            const local = await generateLocalRecipeSwatch({
+              lut_name: lutName,
+              recipes: collectedRecipes.map((r) => ({
+                selected_indices: r.selectedIndices,
+                result_hex: r.resultHex,
+                base_color_names: r.baseColorNames,
+                base_color_hexes: r.baseColorHexes,
+              })),
+              block_size_mm: swatchBlockSize,
+              gap_mm: swatchGap,
+              cols: swatchCols,
+              structure_mode: swatchStructureMode,
+            });
+            if (!isCurrentRequest()) return;
+            const downloadUrl = URL.createObjectURL(
+              new Blob([local.bytes], { type: "model/3mf" }),
+            );
+            set({
+              swatchDownloadUrl: downloadUrl,
+              swatchPreviewUrl: local.previewUrl,
+              isGeneratingSwatch: false,
+            });
+            return;
+          }
           const response = await generateRecipeSwatch({
             lut_name: lutName,
             recipes: collectedRecipes.map((r) => ({
@@ -646,6 +700,7 @@ export const useFiveColorStore = create<FiveColorState & FiveColorActions>()(
 registerGeneratedArtifactInvalidator(({ preservePreviews, source }) => {
   if (source === "defaults" && workflowRuntime("five-color")?.settings) return;
   swatchRequestSequence += 1;
+  revokeSwatchDownloadUrl(useFiveColorStore.getState().swatchDownloadUrl);
   useFiveColorStore.setState({
     isGeneratingSwatch: false,
     swatchDownloadUrl: null,

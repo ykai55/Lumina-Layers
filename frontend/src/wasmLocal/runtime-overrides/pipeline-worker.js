@@ -225,6 +225,7 @@ const PYTHON_MODULES = [
   ["python/core/filament_display.py", "/tmp/python/core/filament_display.py"],
   ["python/core/isolated_pixel_cleanup.py", "/tmp/python/core/isolated_pixel_cleanup.py"],
   ["python/core/color_matching_hue_aware.py", "/tmp/python/core/color_matching_hue_aware.py"],
+  ["python/core/five_color_combination.py", "/tmp/python/core/five_color_combination.py"],
   ["python/core/lut_board_preview.py", "/tmp/python/core/lut_board_preview.py"],
   ["python/core/lut_card_layout.py", "/tmp/python/core/lut_card_layout.py"],
   ["python/core/lut_merger.py", "/tmp/python/core/lut_merger.py"],
@@ -247,8 +248,11 @@ const PYTHON_MODULES = [
   ["python/core/pipeline/processing_ops/median_filter.py", "/tmp/python/core/pipeline/processing_ops/median_filter.py"],
   ["python/core/pipeline/processing_ops/raster_quantize.py", "/tmp/python/core/pipeline/processing_ops/raster_quantize.py"],
   ["python/core/pipeline/processing_ops/raster_scale.py", "/tmp/python/core/pipeline/processing_ops/raster_scale.py"],
+  ["python/core/pipeline/preview_color_utils.py", "/tmp/python/core/pipeline/preview_color_utils.py"],
+  ["python/core/recipe_swatch.py", "/tmp/python/core/recipe_swatch.py"],
   ["python/utils/lut_manager.py", "/tmp/python/utils/lut_manager.py"],
   ["python/local_algorithms.py", "/tmp/python/local_algorithms.py"],
+  ["python/local_five_color.py", "/tmp/python/local_five_color.py"],
   ["python/local_lut_bridge.py", "/tmp/python/local_lut_bridge.py"],
   ["python/local_pipeline.py", "/tmp/python/local_pipeline.py"],
 ];
@@ -1645,6 +1649,13 @@ const LUT_OP_PIPELINE = `
 import json
 from pathlib import Path
 
+from local_five_color import (
+    LocalFiveColorError,
+    local_five_color_base_colors,
+    local_five_color_match,
+    local_five_color_query,
+    local_five_color_swatch,
+)
 from local_lut_bridge import (
     local_lut_compare,
     local_lut_details,
@@ -1657,35 +1668,71 @@ op = LUT_OP
 files = json.loads(LUT_OP_FILES)
 options = json.loads(LUT_OP_OPTIONS)
 
-if op == "smoke":
-    result = local_lut_smoke()
-elif op == "info":
-    result = local_lut_info(files[0])
-elif op == "merge":
-    result = local_lut_merge(
-        files,
-        int(options["primary_index"]),
-        [int(index) for index in options["secondary_indices"]],
-        float(options["dedup_threshold"]),
-        options["output_dir"],
-        [str(name) for name in options.get("source_names", [])] or None,
-    )
-    if result.get("ok"):
-        result["file_path"] = str(
-            Path(options["output_dir"]) / result["response"]["filename"]
+try:
+    if op == "smoke":
+        result = local_lut_smoke()
+    elif op == "info":
+        result = local_lut_info(files[0])
+    elif op == "merge":
+        result = local_lut_merge(
+            files,
+            int(options["primary_index"]),
+            [int(index) for index in options["secondary_indices"]],
+            float(options["dedup_threshold"]),
+            options["output_dir"],
+            [str(name) for name in options.get("source_names", [])] or None,
         )
-elif op == "compare":
-    result = local_lut_compare(
-        files[0],
-        files[1],
-        int(options.get("top_n", 10)),
-        options.get("name_a"),
-        options.get("name_b"),
-    )
-elif op == "details":
-    result = local_lut_details(files[0], options.get("display_name"))
-else:
-    result = {"ok": False, "code": "unknown-op", "message": f"Unknown LUT operation: {op}"}
+        if result.get("ok"):
+            result["file_path"] = str(
+                Path(options["output_dir"]) / result["response"]["filename"]
+            )
+    elif op == "compare":
+        result = local_lut_compare(
+            files[0],
+            files[1],
+            int(options.get("top_n", 10)),
+            options.get("name_a"),
+            options.get("name_b"),
+        )
+    elif op == "details":
+        result = local_lut_details(files[0], options.get("display_name"))
+    elif op == "five-base":
+        result = local_five_color_base_colors(
+            files[0],
+            str(options.get("display_name", "")),
+            options.get("handle"),
+        )
+    elif op == "five-query":
+        result = local_five_color_query(
+            files[0],
+            str(options.get("display_name", "")),
+            [int(index) for index in options.get("selected_indices", [])],
+            options.get("handle"),
+        )
+    elif op == "five-match":
+        result = local_five_color_match(
+            files[0],
+            str(options.get("display_name", "")),
+            str(options.get("target_hex", "")),
+            int(options.get("neighborhood_radius", 2)),
+            options.get("handle"),
+        )
+    elif op == "five-swatch":
+        result = local_five_color_swatch(
+            files[0],
+            str(options.get("display_name", "")),
+            list(options.get("recipes", [])),
+            float(options.get("block_size_mm", 15.0)),
+            float(options.get("gap_mm", 2.0)),
+            int(options.get("cols", 0)),
+            str(options.get("structure_mode", "Single-sided")),
+            options["output_dir"],
+            options.get("handle"),
+        )
+    else:
+        result = {"ok": False, "code": "unknown-op", "message": f"Unknown LUT operation: {op}"}
+except LocalFiveColorError as exc:
+    result = {"ok": False, "code": exc.code, "message": str(exc)}
 
 json.dumps(result)
 `;

@@ -3,6 +3,8 @@ import * as fc from "fast-check";
 import { useFiveColorStore } from "../stores/fiveColorStore";
 import type { FiveColorState } from "../stores/fiveColorStore";
 
+vi.mock("../wasmLocal/localMode", () => ({ LOCAL_ONLY: false }));
+
 // Mock the API module
 vi.mock("../api/fiveColor", () => ({
   fetchBaseColors: vi.fn(),

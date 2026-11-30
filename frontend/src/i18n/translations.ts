@@ -13255,6 +13255,10 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "LUT 的 RGB 或配方数据不一致，无法用于本地生成。",
     en: "The LUT RGB or recipe data is inconsistent and cannot be used for local generation.",
   },
+  local_lut_error_not_found: {
+    zh: "所选 LUT 已不在浏览器本地库中，请重新选择。",
+    en: "The selected LUT is no longer in the browser-local library. Select it again.",
+  },
   local_lut_error_too_large: {
     zh: "LUT 文件超过本地库的 {max} 上限。",
     en: "LUT file exceeds the local library limit of {max}.",

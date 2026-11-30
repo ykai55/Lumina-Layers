@@ -36,9 +36,45 @@ export type LocalLutErrorCode =
   | "lut-layer-order"
   | "lut-palette"
   | "lut-empty"
+  | "lut-not-found"
   | "storage-unavailable"
   | "storage-failed"
   | "quota-exceeded";
+
+export const LOCAL_LUT_ERROR_KEYS: Record<LocalLutErrorCode, string> = {
+  "unsupported-format": "local_lut_error_unsupported_format",
+  "file-too-large": "local_lut_error_too_large",
+  "read-failed": "local_lut_error_read",
+  "invalid-json": "local_lut_error_invalid_json",
+  "invalid-json-entries": "local_lut_error_invalid_json_entries",
+  "invalid-npy": "local_lut_error_invalid_npy",
+  "npy-order": "local_lut_error_npy_order",
+  "npy-dtype": "local_lut_error_npy_dtype",
+  "invalid-npz": "local_lut_error_invalid_npz",
+  "npz-missing-rgb": "local_lut_error_invalid_npz",
+  "lut-mode-unsupported": "local_lut_error_unsupported_mode",
+  "lut-layer-count": "local_lut_error_invalid_lut",
+  "lut-table-unsupported": "local_lut_error_invalid_lut",
+  "lut-recipes-missing": "local_lut_error_invalid_lut",
+  "lut-recipe-width": "local_lut_error_invalid_lut",
+  "lut-recipe-member": "local_lut_error_invalid_lut",
+  "lut-layer-order": "local_lut_error_invalid_lut",
+  "lut-palette": "local_lut_error_invalid_lut",
+  "lut-empty": "local_lut_error_invalid_lut",
+  "lut-not-found": "local_lut_error_not_found",
+  "storage-unavailable": "local_lut_error_storage",
+  "storage-failed": "local_lut_error_storage",
+  "quota-exceeded": "local_lut_error_storage",
+};
+
+export function localLutErrorCode(
+  value: unknown,
+  fallback: LocalLutErrorCode = "read-failed",
+): LocalLutErrorCode {
+  return typeof value === "string" && value in LOCAL_LUT_ERROR_KEYS
+    ? (value as LocalLutErrorCode)
+    : fallback;
+}
 
 export class LocalLutError extends Error {
   readonly code: LocalLutErrorCode;

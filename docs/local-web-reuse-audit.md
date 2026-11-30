@@ -235,6 +235,8 @@ Five-color local path:
   `_match_colors_to_db`; existing callers are untouched.
 - `sync-wasm-local.mjs` copies `config.py`, `core/native_reference.py`,
   `core/predictive_lut.py`, `core/recipe_order.py`,
+  `core/five_color_combination.py`, `core/recipe_swatch.py`,
+  `core/pipeline/preview_color_utils.py`,
   `core/pipeline/processing_ops/lut_color_matcher.py`,
   `core/pipeline/processing_ops/raster_scale.py`,
   `core/pipeline/processing_ops/raster_quantize.py`,
@@ -245,6 +247,34 @@ Five-color local path:
   the bridge modules and `assets/smart_6color_stacks.npy` /
   `assets/smart_8color_stacks.npy` into the generated runtime. Assets live under `python/assets/`, so
   `config.get_asset_path()` resolves them from `/tmp/python/assets/`.
+
+Five-color query bridge:
+
+- `localFiveColor.ts` resolves the existing Five-Color Query dropdown against
+  the browser-local library display names, reads the original bytes from
+  IndexedDB and sends the same `lut-op` files/options transport used by merge,
+  compare and details. No `/api/five-color/*` path remains in `LOCAL_ONLY`.
+- `local_five_color.py` mirrors the router's `_load_engine`: NPZ through
+  `StackLUTLoader.load_npz_file`, keyed JSON/MSGPACK through
+  `LUTManager.load_lut_with_metadata`, NPY through `StackLUTLoader.load_lut_rgb`
+  plus the bundled 5/6/8-color stack assets. Base colors, palette names,
+  combinations, `query`, `match_color`, card coordinates and neighborhoods are
+  returned in the router's response shapes. Engines are cached by a SHA-256
+  content handle with no local size cap; a missing handle (worker restart)
+  reloads from the bytes.
+- Recipe swatches validate each selected recipe through the same engine,
+  derive base names/hexes/material types like the router, and call the new
+  browser-safe `core/recipe_swatch.build_recipe_swatch_geometry`. That builder
+  uses the same palette, grid, layer, mirror and legend plan as
+  `generate_recipe_swatch`; only the packaging differs: the local bridge writes
+  a core 3MF archive, while the backend exporter composes FatCat native project
+  metadata through trimesh. Local swatches therefore carry no slicer project
+  settings. The full geometry path still requires the native FatCat writer.
+- The bridge parity test uses the 8c, 4c JSON and 5-Color Extended fixtures.
+  The 5-Color Extended LUT loads its base colors but exposes no manual
+  combinations because the shared engine rejects its Air recipe rows, exactly
+  as the backend router does. Unsupported modes fail with the localized
+  `local_lut_*` errors.
 - Only browser glue is new: IndexedDB bytes, MEMFS files, typed-array transfer,
   UI metadata/error mapping, worker lifecycle. `localLutTypes.ts` owns
   `MAX_LOCAL_LUT_BYTES`, the error codes and the local runtime types.
@@ -353,9 +383,10 @@ Remaining differences (verified):
   remaps stay backend-only; `inspectLocalWasm` rejects them.
 - SVG: the local path rejects SVG input; the backend rasterizer/vector engine
   is still not in the browser pipeline.
-- Predictive matching and the five-of-eight color-combination query remain
-  backend-only; the 5-Color Extended 2468 LUT apply and Hue protection are
-  local.
+- Predictive matching remains backend-only. The five-of-eight
+  color-combination query, the 5-Color Extended 2468 LUT apply and Hue
+  protection are local; the query's swatch download is a core 3MF without
+  native slicer project metadata.
 - Crop/rotate, outline/cloisonné/coating/loop, model surface, relief, puzzle,
   large format and separate material-archive sources remain outside the local
   subset.
@@ -592,8 +623,9 @@ After A8 upstreaming: `runtime-overrides/pipeline-worker.js`,
 - `/home/kai/src/lumina-wasm-kernel` is not a Git worktree. The sync script
   verifies its locked baseline before copying; update the lock only after the
   override review described above.
-- The five-of-eight color-combination query remains backend-only; the local
-  5-Color Extended LUT apply path itself is done and does not use
+- The five-of-eight color-combination query reads the same IndexedDB LUT bytes
+  as local apply through `local_five_color.py`; its local swatch download is a
+  core 3MF and the local 5-Color Extended apply path does not use
   `core.calibration`.
 - LUT matching, Precise color matching and Hue protection all read the bridge
   cache's filtered RGB rows, Lab table and KDTree; keep those tables aligned

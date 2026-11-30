@@ -26,10 +26,11 @@ function sortedEntries(entries: LocalLutEntry[]): LocalLutEntry[] {
   );
 }
 
-export async function listLocalLutCatalog(): Promise<LocalLutCatalogEntry[]> {
-  const entries = sortedEntries(await listLocalLuts());
+export function localLutCatalogFromEntries(
+  input: LocalLutEntry[],
+): LocalLutCatalogEntry[] {
   const counts = new Map<string, number>();
-  return entries.map((entry) => {
+  return sortedEntries(input).map((entry) => {
     const seen = (counts.get(entry.name) ?? 0) + 1;
     counts.set(entry.name, seen);
     return {
@@ -37,6 +38,10 @@ export async function listLocalLutCatalog(): Promise<LocalLutCatalogEntry[]> {
       displayName: seen === 1 ? entry.name : `${entry.name} (${seen})`,
     };
   });
+}
+
+export async function listLocalLutCatalog(): Promise<LocalLutCatalogEntry[]> {
+  return localLutCatalogFromEntries(await listLocalLuts());
 }
 
 export function localLutInfo(entry: LocalLutCatalogEntry): LutInfo {

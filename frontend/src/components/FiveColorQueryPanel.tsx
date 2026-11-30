@@ -17,6 +17,9 @@ import {
 import Dropdown from "./ui/Dropdown"
 import { useWorkspaceMode } from "../hooks/useWorkspaceMode"
 import { useI18n } from "../i18n/context"
+import { LOCAL_ONLY } from "../wasmLocal/localMode"
+import { localLutCatalogFromEntries } from "../wasmLocal/localLutCatalog"
+import { useLocalLutLibraryStore } from "../wasmLocal/localLutLibraryStore"
 import FiveColorCanvas from "./FiveColorCanvas"
 import Button from "./ui/Button"
 import { UI_COLOR_TOKENS } from "../theme/uiTokens"
@@ -27,6 +30,11 @@ import {
 } from "./ui/panelPrimitives"
 
 const RAW_STATUS_CODE_ERROR = /^Request failed with status code \d{3}$/i
+const LOCAL_RESOURCE_URL = /^(blob:|data:)/i
+
+function resolveResourceUrl(url: string): string {
+  return LOCAL_RESOURCE_URL.test(url) ? url : buildApiResourceUrl(url)
+}
 
 export default function FiveColorQueryPanel() {
   const { t } = useI18n()
@@ -44,14 +52,27 @@ export default function FiveColorQueryPanel() {
   } = useFiveColorStore()
 
   const catalogLuts = useConverterStore((s) => s.lutList)
-  const lutList = lutName && !catalogLuts.includes(lutName) ? [...catalogLuts, lutName] : catalogLuts
+  const localLutItems = useLocalLutLibraryStore((s) => s.items)
+  const loadLocalLutItems = useLocalLutLibraryStore((s) => s.load)
+  const localLutNames = useMemo(
+    () => LOCAL_ONLY
+      ? localLutCatalogFromEntries(localLutItems).map((entry) => entry.displayName)
+      : [],
+    [localLutItems],
+  )
+  const availableLuts = LOCAL_ONLY ? localLutNames : catalogLuts
+  const lutList = lutName && !availableLuts.includes(lutName) ? [...availableLuts, lutName] : availableLuts
   const fetchLutList = useConverterStore((s) => s.fetchLutList)
   const [isDownloadingSwatch, setIsDownloadingSwatch] = useState(false)
   const [swatchDownloadError, setSwatchDownloadError] = useState<string | null>(null)
 
   useEffect(() => {
+    if (LOCAL_ONLY) {
+      void loadLocalLutItems()
+      return
+    }
     if (lutList.length === 0) void fetchLutList()
-  }, [fetchLutList, lutList.length])
+  }, [fetchLutList, localLutNames.length, lutList.length, loadLocalLutItems])
 
   const handleLutChange = (name: string) => {
     if (name) {
@@ -106,7 +127,7 @@ export default function FiveColorQueryPanel() {
     setSwatchDownloadError(null)
     let objectUrl: string | null = null
     try {
-      const blob = await downloadResourceBlob(buildApiResourceUrl(swatchDownloadUrl))
+      const blob = await downloadResourceBlob(resolveResourceUrl(swatchDownloadUrl))
       objectUrl = URL.createObjectURL(blob)
       const anchor = document.createElement("a")
       anchor.href = objectUrl
@@ -470,7 +491,7 @@ export default function FiveColorQueryPanel() {
                   {swatchPreviewUrl && (
                     <div className="rounded-xl border border-slate-200/80 overflow-hidden shadow-sm dark:border-slate-700/80">
                       <img
-                        src={buildApiResourceUrl(swatchPreviewUrl)}
+                        src={resolveResourceUrl(swatchPreviewUrl)}
                         alt={t("five_color_swatch_legend_alt")}
                         className="w-full h-auto"
                       />

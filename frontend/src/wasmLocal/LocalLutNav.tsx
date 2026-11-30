@@ -7,6 +7,7 @@ const LOCAL_TABS: Array<{ id: TabId; labelKey: string }> = [
   { id: "lut-manager", labelKey: "tab.lutManager" },
   { id: "lut-details", labelKey: "tab.lutDetails" },
   { id: "lut-compare", labelKey: "tab.lutCompare" },
+  { id: "five-color", labelKey: "tab.fiveColor" },
 ];
 
 /** Browser-local navigation for the converter and the local LUT tools. */

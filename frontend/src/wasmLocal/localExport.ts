@@ -1507,7 +1507,16 @@ export function requestLocalLutBridge(
 
 /** Run one shared-Python LUT management operation in the pipeline worker. */
 export function requestLocalLutOperation(
-  op: "smoke" | "info" | "merge" | "compare" | "details",
+  op:
+    | "smoke"
+    | "info"
+    | "merge"
+    | "compare"
+    | "details"
+    | "five-base"
+    | "five-query"
+    | "five-match"
+    | "five-swatch",
   files: LocalLutOperationFile[],
   options: Record<string, unknown> = {},
 ): Promise<LocalLutOperationResponse> {

@@ -7,6 +7,8 @@ import { useConverterStore } from "../stores/converter";
 import { translations } from "../i18n/translations";
 import type { FiveColorCardCoordinate, FiveColorNeighborhoodCell } from "../api/types";
 
+vi.mock("../wasmLocal/localMode", () => ({ LOCAL_ONLY: false }));
+
 vi.mock("../components/FiveColorCanvas", () => ({
   default: () => <div data-testid="five-color-canvas" />,
 }));

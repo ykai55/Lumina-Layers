@@ -47,7 +47,7 @@ session does not infer status from the old "current state" wording.
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
-| P1-9 LUT management + five-color | Partial: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/5/6/8-color LUT apply, including 5-Color Extended (2468) with six-layer air-padded recipes, run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; Precise color matching (LUT-constrained quantization) and Hue protection use the same shared `LuminaImageProcessor` call as the backend, with the controls persisted in `.lum` and batch manifests. LUT Manager merge, LUT Compare and LUT Details run against the browser-local library through the shared `LUTMerger`/`LUTManager` in Pyodide, and merged LUTs are saved back to IndexedDB as self-describing files. The five-of-eight color-combination query remains open. |
+| P1-9 LUT management + five-color | Done: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/5/6/8-color LUT apply, including 5-Color Extended (2468) with six-layer air-padded recipes, run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; Precise color matching (LUT-constrained quantization) and Hue protection use the same shared `LuminaImageProcessor` call as the backend, with the controls persisted in `.lum` and batch manifests. LUT Manager merge, LUT Compare and LUT Details run against the browser-local library through the shared `LUTMerger`/`LUTManager` in Pyodide, and merged LUTs are saved back to IndexedDB as self-describing files. The existing Five-Color Query tab now loads base colors, queries recipe indices, matches a target hex and generates recipe swatches from the selected local LUT through the shared `ColorQueryEngine`/`core/recipe_swatch.py` in Pyodide, with the same response shapes as `/api/five-color/*`. Local swatch downloads are core 3MF files; the backend's native FatCat project-metadata writer is not available in Pyodide. |
 | P1-10 Orca/other targets + custom templates | Open |
 | P2-11 geometry ports | Open |
 | P2-12 vector input | Open |
@@ -56,12 +56,11 @@ session does not infer status from the old "current state" wording.
 | P2-15 local editing | Open |
 | P3 cloud/workshop/external | Open |
 
-Next queue: P1-9 LUT/five-color (4/5/6/8-color local LUT parsing, recipes,
-exact matching, precise LUT-constrained matching, Hue protection, merge,
-compare and details are done through Pyodide on the shared high-fidelity raster
-grid; the five-of-eight color-combination query is next), P1-10 Orca and custom
-templates, then P2 geometry/vector/calibration/editing. The 30-layer and
-6x8/8x7 questions remain in P1-6 as exact-vs-sampled catalog decisions.
+Next queue: P1-10 Orca and custom templates, then P2
+geometry/vector/calibration/editing. P1-9 LUT management and the five-color
+query are complete through Pyodide on the shared high-fidelity raster grid.
+The 30-layer and 6x8/8x7 questions remain in P1-6 as exact-vs-sampled catalog
+decisions.
 
 ## Architecture reuse correction queue
 
@@ -97,12 +96,12 @@ Rules for every correction and every later feature:
 | A8 worker overrides | `pipeline-worker.js`/`mesh-worker.js` are tracked copies with local patches; `wasm-local.lock.json` pins the kernel/override/generated hashes and `--check` verifies a temp copy | Audit against the kernel source; keep only patches that cannot live in shared modules | P1 | Partial: lock/check, headers and hunk audit done; upstreaming remains |
 
 A4 parsing, recipe reconstruction, resolution, quantization, exact matching,
-Precise color matching and Hue protection are done, and the P1-9 merge,
-compare and details paths now use the shared Python merger and details parser;
-the five-of-eight color-combination query remains. The frontend-only A5/A6
-reuse corrections are done. A8 now has a kernel lock, a `--check` mode and a
-per-hunk disposition; its remaining work is to upstream the shared blocks. The
-next queue is that A8 upstreaming plus the remaining A4 differences listed in
+Precise color matching, Hue protection and the five-of-eight color-combination
+query are done, and the P1-9 merge, compare and details paths use the shared
+Python merger and details parser. The frontend-only A5/A6 reuse corrections
+are done. A8 now has a kernel lock, a `--check` mode and a per-hunk
+disposition; its remaining work is to upstream the shared blocks. The next
+queue is that A8 upstreaming plus the remaining A4 differences listed in
 [local-web-reuse-audit.md](local-web-reuse-audit.md).
 
 ## 1. Input and conversion core
@@ -130,7 +129,7 @@ next queue is that A8 upstreaming plus the remaining A4 differences listed in
 | Material cloud sync / community | Backend registry | External only | HTTP | Material registry / GitHub |
 | LUT library, manager, merge, compare, details | The local page imports, lists, deletes and applies 4/5/6/8-color LUTs from IndexedDB; parsing and recipes come from `utils/lut_manager.py` in Pyodide, and only the original bytes plus UI metadata stay in IndexedDB. LUT Manager merge, LUT Compare and LUT Details use the shared `LUTMerger`/`LUTManager`/`core.lut_details` in Pyodide; merged files are saved back to IndexedDB and offered for download | Local now | JS + IndexedDB + Pyodide | None for local files; cloud sync is separate |
 | LUT cloud sync | Backend registry | External only | HTTP | LUT registry / GitHub |
-| Five-color query, matching and swatches | UI is local; 5-Color Extended LUT apply is local through A4, while the separate five-of-eight color-combination query still uses backend `core/five_color_combination.py` | Partial: LUT apply local, combination query needs port | Python/NumPy + LUT; Pyodide possible | None |
+| Five-color query, matching and swatches | The existing tab resolves the selected browser-local LUT from IndexedDB and runs `core/five_color_combination.py` in Pyodide for base colors, recipe queries and hex matches; recipe swatches use the shared `core/recipe_swatch.py` layout and legend, packaged as a core 3MF because the native FatCat exporter is not in Pyodide | Local now | Python/NumPy + LUT in Pyodide | None |
 | Material recipe, Stage A, color checker, extractor | Backend `/extractor` | Needs port | Python/OpenCV | None |
 | Material gamut and solver cache | Backend/Python | Needs port | Python; IndexedDB cache possible | None |
 | 4-color RYBW/CMYW/BW | Local supports 4-color RYBW; CMYW/BW are not wired | Partial | Pyodide/JS | None |
@@ -389,7 +388,21 @@ optional enhancements, not prerequisites.
      target grid and the shared `quantize_high_fidelity_raster` +
      `count_visible_rgb` palette order; the parity fixture matches the backend
      processor palette, LUT indices, recipes and material matrix.
-   - Open: the five-of-eight color-combination query.
+   - Done: the existing Five-Color Query tab resolves the selected local LUT
+     by its library display name, reads the original bytes from IndexedDB and
+     sends them to the pipeline worker. `local_five_color.py` loads the LUT
+     with the same `ColorQueryEngine` rules as the backend router and caches
+     the engine by a content handle for follow-up base, query, match and
+     swatch calls. Base colors, combinations, query results, hex matches,
+     card coordinates and neighborhoods match the backend router for the 8c,
+     4c JSON and 5-Color Extended fixtures. The swatch path validates each
+     recipe through the engine, derives names, hexes and material types like
+     the router, and calls the shared `core/recipe_swatch.py` layout and
+     legend. Its download is a core 3MF written by the local bridge; the
+     backend's FatCat project metadata and native 3MF writer are not available
+     in Pyodide, so local swatches carry no slicer-project settings. Unsupported
+     or missing local LUTs surface the same localized local-LUT errors as the
+     local library, and no `/api/five-color/*` request is made.
 10. **Local Orca/other 3MF targets and custom templates**
     - Extend FatCat/3MF metadata beyond BambuStudio.
     - Add browser-side template parsing and merging.

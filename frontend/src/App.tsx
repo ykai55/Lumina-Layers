@@ -741,6 +741,7 @@ const LOCAL_ONLY_TABS = [
   "lut-manager",
   "lut-details",
   "lut-compare",
+  "five-color",
 ] as const;
 
 function LocalAppEntry() {

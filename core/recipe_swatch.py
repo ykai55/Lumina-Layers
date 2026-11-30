@@ -60,20 +60,29 @@ class RecipeSwatchItem:
     material_types: list[str | None] | None = None
 
 
+@dataclass(frozen=True)
+class RecipeSwatchMesh:
+    """One material's triangle mesh in a browser-safe swatch geometry."""
+    name: str
+    positions: np.ndarray
+    indices: np.ndarray
+    color_hex: str
+
+
+BoxSpec = tuple[float, float, float, float, float, float]
+
+
 def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
     """Convert '#RRGGBB' to (R, G, B) tuple."""
     h = hex_color.lstrip("#")
     return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
 
 
-def _build_box_mesh(
+def _box_vertices_faces(
     x0: float, y0: float, z0: float,
     x1: float, y1: float, z1: float,
-):
-    """Create an axis-aligned box trimesh.
-    创建一个轴对齐的长方体 trimesh。
-    """
-    trimesh = _get_trimesh()
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the eight vertices and twelve triangles of an axis-aligned box."""
     vertices = np.array([
         [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
         [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
@@ -86,6 +95,18 @@ def _build_box_mesh(
         [0, 4, 7], [0, 7, 3],  # left
         [1, 2, 6], [1, 6, 5],  # right
     ], dtype=np.int64)
+    return vertices, faces
+
+
+def _build_box_mesh(
+    x0: float, y0: float, z0: float,
+    x1: float, y1: float, z1: float,
+):
+    """Create an axis-aligned box trimesh.
+    创建一个轴对齐的长方体 trimesh。
+    """
+    trimesh = _get_trimesh()
+    vertices, faces = _box_vertices_faces(x0, y0, z0, x1, y1, z1)
     return trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
 
 
@@ -193,7 +214,7 @@ def _generate_legend_image(
 # ---------------------------------------------------------------------------
 
 def _add_white_grid(
-    material_meshes: dict[str, list],
+    material_boxes: dict[str, list[BoxSpec]],
     rows: int, cols: int,
     block_size_mm: float, gap_mm: float,
     board_w: float, board_h: float,
@@ -208,25 +229,25 @@ def _add_white_grid(
         backing_z0/backing_z1: Range for the solid base plate.
     """
     # Solid base plate
-    material_meshes[_GRID_MATERIAL_NAME].append(
-        _build_box_mesh(0, 0, backing_z0, board_w, board_h, backing_z1)
+    material_boxes[_GRID_MATERIAL_NAME].append(
+        (0, 0, backing_z0, board_w, board_h, backing_z1)
     )
     # Horizontal bars
     for r in range(rows + 1):
         bar_y = r * (block_size_mm + gap_mm)
-        material_meshes[_GRID_MATERIAL_NAME].append(
-            _build_box_mesh(0, bar_y, z_base, board_w, bar_y + gap_mm, z_top)
+        material_boxes[_GRID_MATERIAL_NAME].append(
+            (0, bar_y, z_base, board_w, bar_y + gap_mm, z_top)
         )
     # Vertical bars
     for c in range(cols + 1):
         bar_x = c * (block_size_mm + gap_mm)
-        material_meshes[_GRID_MATERIAL_NAME].append(
-            _build_box_mesh(bar_x, 0, z_base, bar_x + gap_mm, board_h, z_top)
+        material_boxes[_GRID_MATERIAL_NAME].append(
+            (bar_x, 0, z_base, bar_x + gap_mm, board_h, z_top)
         )
 
 
 def _fill_empty_cells_white(
-    material_meshes: dict[str, list],
+    material_boxes: dict[str, list[BoxSpec]],
     n_recipes: int, total_cells: int,
     cols: int,
     block_size_mm: float, gap_mm: float,
@@ -240,13 +261,13 @@ def _fill_empty_cells_white(
         r = cell_idx // cols
         cx = gap_mm + c * (block_size_mm + gap_mm)
         cy = gap_mm + r * (block_size_mm + gap_mm)
-        material_meshes[_GRID_MATERIAL_NAME].append(
-            _build_box_mesh(cx, cy, z0, cx + block_size_mm, cy + block_size_mm, z1)
+        material_boxes[_GRID_MATERIAL_NAME].append(
+            (cx, cy, z0, cx + block_size_mm, cy + block_size_mm, z1)
         )
 
 
 def _add_color_layers(
-    material_meshes: dict[str, list],
+    material_boxes: dict[str, list[BoxSpec]],
     recipes: list[RecipeSwatchItem],
     cols: int,
     block_size_mm: float, gap_mm: float,
@@ -275,12 +296,112 @@ def _add_color_layers(
                 inv_i = layer_i
             z_bot = z_start + inv_i * layer_h
             z_top = z_bot + layer_h
-            material_meshes[color_name].append(
-                _build_box_mesh(
-                    cell_x, cell_y, z_bot,
-                    cell_x + block_size_mm, cell_y + block_size_mm, z_top,
-                )
+            material_boxes[color_name].append(
+                (cell_x, cell_y, z_bot, cell_x + block_size_mm, cell_y + block_size_mm, z_top)
             )
+
+
+def _build_swatch_boxes(
+    recipes: list[RecipeSwatchItem],
+    block_size_mm: float,
+    gap_mm: float,
+    cols: int,
+    structure_mode: str,
+) -> tuple[
+    dict[str, tuple[int, int, int]],
+    list[str],
+    dict[str, list[BoxSpec]],
+    int,
+    int,
+    int,
+    float,
+    bool,
+]:
+    """Plan the material palette and box geometry shared by both exporters."""
+    layer_h = PrinterConfig.LAYER_HEIGHT
+    color_layers = max(PrinterConfig.COLOR_LAYERS, max(len(recipe.selected_indices) for recipe in recipes))
+    backing_mm = PrinterConfig.BACKING_MM
+    backing_layers = int(backing_mm / layer_h)
+    color_h = color_layers * layer_h
+    backing_h = backing_layers * layer_h
+
+    is_double = "双面" in structure_mode or "Double" in structure_mode
+
+    # --- Material palette ---
+    material_map: dict[str, tuple[int, int, int]] = {
+        _GRID_MATERIAL_NAME: _hex_to_rgb(_GRID_MATERIAL_HEX),
+    }
+    for recipe in recipes:
+        for idx in recipe.selected_indices:
+            if idx < len(recipe.base_color_names):
+                name = recipe.base_color_names[idx]
+                hex_c = recipe.base_color_hexes[idx] if idx < len(recipe.base_color_hexes) else "#808080"
+                if name not in material_map:
+                    material_map[name] = _hex_to_rgb(hex_c)
+
+    slot_names = list(material_map.keys())
+
+    # --- Grid layout ---
+    n = len(recipes)
+    if cols <= 0:
+        cols = min(n, max(1, int(math.ceil(math.sqrt(n)))))
+    else:
+        cols = min(cols, n)
+    rows = int(math.ceil(n / cols))
+    total_cells = rows * cols
+
+    board_w = gap_mm + cols * (block_size_mm + gap_mm)
+    board_h = gap_mm + rows * (block_size_mm + gap_mm)
+
+    material_boxes: dict[str, list[BoxSpec]] = {name: [] for name in slot_names}
+
+    if is_double:
+        # Double-sided: bottom colors | backing | top colors (reversed)
+        z_total = 2 * color_h + backing_h
+        _add_white_grid(
+            material_boxes, rows, cols, block_size_mm, gap_mm,
+            board_w, board_h,
+            z_base=0, z_top=z_total,
+            backing_z0=color_h, backing_z1=color_h + backing_h,
+        )
+        _fill_empty_cells_white(
+            material_boxes, n, total_cells, cols,
+            block_size_mm, gap_mm, z0=0, z1=color_h,
+        )
+        _fill_empty_cells_white(
+            material_boxes, n, total_cells, cols,
+            block_size_mm, gap_mm, z0=color_h + backing_h, z1=z_total,
+        )
+        _add_color_layers(
+            material_boxes, recipes, cols,
+            block_size_mm, gap_mm, layer_h,
+            z_start=0, num_layers=color_layers, reverse=False,
+        )
+        _add_color_layers(
+            material_boxes, recipes, cols,
+            block_size_mm, gap_mm, layer_h,
+            z_start=color_h + backing_h, num_layers=color_layers, reverse=True,
+        )
+    else:
+        # Single-sided: bottom colors | white backing on top
+        z_total = color_h + backing_h
+        _add_white_grid(
+            material_boxes, rows, cols, block_size_mm, gap_mm,
+            board_w, board_h,
+            z_base=0, z_top=z_total,
+            backing_z0=color_h, backing_z1=z_total,
+        )
+        _fill_empty_cells_white(
+            material_boxes, n, total_cells, cols,
+            block_size_mm, gap_mm, z0=0, z1=color_h,
+        )
+        _add_color_layers(
+            material_boxes, recipes, cols,
+            block_size_mm, gap_mm, layer_h,
+            z_start=0, num_layers=color_layers, reverse=False,
+        )
+
+    return material_map, slot_names, material_boxes, cols, rows, color_layers, board_w, is_double
 
 
 def generate_recipe_swatch(
@@ -330,18 +451,24 @@ def generate_recipe_swatch(
     from utils.bambu_3mf_writer import export_scene_with_bambu_metadata
 
     layer_h = PrinterConfig.LAYER_HEIGHT
-    color_layers = max(PrinterConfig.COLOR_LAYERS, max(len(recipe.selected_indices) for recipe in recipes))
-    backing_mm = PrinterConfig.BACKING_MM
-    backing_layers = int(backing_mm / layer_h)
-    color_h = color_layers * layer_h
-    backing_h = backing_layers * layer_h
+    (
+        material_map,
+        slot_names,
+        material_boxes,
+        cols,
+        rows,
+        color_layers,
+        board_w,
+        is_double,
+    ) = _build_swatch_boxes(
+        recipes,
+        block_size_mm,
+        gap_mm,
+        cols,
+        structure_mode,
+    )
 
-    is_double = "双面" in structure_mode or "Double" in structure_mode
-
-    # --- Material palette ---
-    material_map: dict[str, tuple[int, int, int]] = {
-        _GRID_MATERIAL_NAME: _hex_to_rgb(_GRID_MATERIAL_HEX),
-    }
+    # --- Material types ---
     material_types: dict[str, str | None] = {_GRID_MATERIAL_NAME: "PLA Basic"}
     for recipe in recipes:
         for idx in recipe.selected_indices:
@@ -352,26 +479,12 @@ def generate_recipe_swatch(
                     if recipe.material_types is not None and idx < len(recipe.material_types)
                     else None
                 )
-                hex_c = recipe.base_color_hexes[idx] if idx < len(recipe.base_color_hexes) else "#808080"
-                if name not in material_map:
-                    material_map[name] = _hex_to_rgb(hex_c)
 
-    slot_names = list(material_map.keys())
     preview_colors = {i: (*material_map[name], 255) for i, name in enumerate(slot_names)}
     slot_index_of = {name: i for i, name in enumerate(slot_names)}
 
-    # --- Grid layout ---
     n = len(recipes)
-    if cols <= 0:
-        cols = min(n, max(1, int(math.ceil(math.sqrt(n)))))
-    else:
-        cols = min(cols, n)
-    rows = int(math.ceil(n / cols))
-    total_cells = rows * cols
-
-    board_w = gap_mm + cols * (block_size_mm + gap_mm)
     board_h = gap_mm + rows * (block_size_mm + gap_mm)
-
     mode_label = "double-sided" if is_double else "single-sided"
     _log.info(
         f"Generating {n} swatches in {rows}x{cols} grid, "
@@ -380,62 +493,10 @@ def generate_recipe_swatch(
     )
 
     # --- Build meshes ---
-    material_meshes: dict[str, list] = {name: [] for name in slot_names}
-
-    if is_double:
-        # Double-sided: bottom colors | backing | top colors (reversed)
-        # Z layout:
-        #   [0, color_h)             bottom color layers
-        #   [color_h, color_h+backing_h)  white backing
-        #   [color_h+backing_h, 2*color_h+backing_h)  top color layers (reversed)
-        z_total = 2 * color_h + backing_h
-
-        _add_white_grid(
-            material_meshes, rows, cols, block_size_mm, gap_mm,
-            board_w, board_h,
-            z_base=0, z_top=z_total,
-            backing_z0=color_h, backing_z1=color_h + backing_h,
-        )
-        _fill_empty_cells_white(
-            material_meshes, n, total_cells, cols,
-            block_size_mm, gap_mm, z0=0, z1=color_h,
-        )
-        _fill_empty_cells_white(
-            material_meshes, n, total_cells, cols,
-            block_size_mm, gap_mm, z0=color_h + backing_h, z1=z_total,
-        )
-        _add_color_layers(
-            material_meshes, recipes, cols,
-            block_size_mm, gap_mm, layer_h,
-            z_start=0, num_layers=color_layers, reverse=False,
-        )
-        _add_color_layers(
-            material_meshes, recipes, cols,
-            block_size_mm, gap_mm, layer_h,
-            z_start=color_h + backing_h, num_layers=color_layers, reverse=True,
-        )
-    else:
-        # Single-sided: bottom colors | white backing on top
-        # Z layout:
-        #   [0, color_h)             color layers (viewing face = bottom)
-        #   [color_h, color_h+backing_h)  white backing
-        z_total = color_h + backing_h
-
-        _add_white_grid(
-            material_meshes, rows, cols, block_size_mm, gap_mm,
-            board_w, board_h,
-            z_base=0, z_top=z_total,
-            backing_z0=color_h, backing_z1=z_total,
-        )
-        _fill_empty_cells_white(
-            material_meshes, n, total_cells, cols,
-            block_size_mm, gap_mm, z0=0, z1=color_h,
-        )
-        _add_color_layers(
-            material_meshes, recipes, cols,
-            block_size_mm, gap_mm, layer_h,
-            z_start=0, num_layers=color_layers, reverse=False,
-        )
+    material_meshes: dict[str, list] = {
+        name: [_build_box_mesh(*spec) for spec in material_boxes[name]]
+        for name in slot_names
+    }
 
     # --- Assemble scene ---
     scene = trimesh.Scene()
@@ -508,3 +569,70 @@ def generate_recipe_swatch(
 
     _log.info(f"Exported: {output_path}")
     return output_path, legend_img, f"Generated {n} recipe swatch(es)"
+
+
+def build_recipe_swatch_geometry(
+    recipes: list[RecipeSwatchItem],
+    block_size_mm: float = 15.0,
+    gap_mm: float = 2.0,
+    cols: int = 0,
+    structure_mode: str = "Single-sided",
+) -> tuple[list[RecipeSwatchMesh], Optional[Image.Image], str]:
+    """Return the swatch material meshes without importing trimesh.
+
+    The browser-local path uses the same layout plan as
+    :func:`generate_recipe_swatch`, then packages the resulting triangles
+    with its own core-3MF writer because the native FatCat exporter is not
+    available in Pyodide.
+    """
+    if not recipes:
+        return [], None, "No recipes provided"
+
+    (
+        material_map,
+        slot_names,
+        material_boxes,
+        cols,
+        rows,
+        _color_layers,
+        board_w,
+        is_double,
+    ) = _build_swatch_boxes(
+        recipes,
+        block_size_mm,
+        gap_mm,
+        cols,
+        structure_mode,
+    )
+
+    meshes: list[RecipeSwatchMesh] = []
+    for name in slot_names:
+        specs = material_boxes[name]
+        if not specs:
+            continue
+        vertex_chunks: list[np.ndarray] = []
+        face_chunks: list[np.ndarray] = []
+        offset = 0
+        for spec in specs:
+            vertices, faces = _box_vertices_faces(*spec)
+            vertex_chunks.append(vertices)
+            face_chunks.append(faces + offset)
+            offset += len(vertices)
+        positions = np.concatenate(vertex_chunks, axis=0)
+        indices = np.concatenate(face_chunks, axis=0)
+        if not is_double:
+            positions[:, 0] = -positions[:, 0] + board_w
+        meshes.append(
+            RecipeSwatchMesh(
+                name=name,
+                positions=positions,
+                indices=indices,
+                color_hex="#{:02X}{:02X}{:02X}".format(*material_map[name]),
+            )
+        )
+
+    if not meshes:
+        return [], None, "No valid meshes generated"
+
+    legend_img = _generate_legend_image(recipes, cols, rows)
+    return meshes, legend_img, f"Generated {len(recipes)} recipe swatch(es)"

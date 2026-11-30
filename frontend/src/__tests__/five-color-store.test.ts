@@ -3,6 +3,8 @@ import {
   useFiveColorStore,
   type CollectedRecipe,
 } from "../stores/fiveColorStore";
+
+vi.mock("../wasmLocal/localMode", () => ({ LOCAL_ONLY: false }));
 import { useSettingsStore, DEFAULT_SETTINGS } from "../stores/settingsStore";
 import type { FiveColorCardCoordinate } from "../api/types";
 import { tRuntime } from "../i18n/runtime";
