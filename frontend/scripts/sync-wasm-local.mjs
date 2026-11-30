@@ -51,7 +51,6 @@ const USAGE = `usage: node scripts/sync-wasm-local.mjs [--check | --update-lock]
 export const FILES = [
   ["integration-app/pipeline-worker.js", "pipeline-worker.js"],
   ["integration-app/mesh-worker.js", "mesh-worker.js"],
-  ["integration-app/mesher.mjs", "mesher.mjs"],
   ["integration-app/threemf.mjs", "threemf.mjs"],
   ["integration-app/zip.mjs", "zip.mjs"],
   ["integration-app/vendor/fflate.js", "vendor/fflate.js"],
@@ -87,7 +86,6 @@ const RUNTIME_EXCLUDES = new Set([
 // truth for the local LUT and separate-backing changes and overlay the kernel
 // copies after the seed files are copied.
 const OVERRIDES = [
-  ["src/wasmLocal/runtime-overrides/mesh-roles.mjs", "mesh-roles.mjs"],
   ["src/wasmLocal/runtime-overrides/mesh-worker.js", "mesh-worker.js"],
   ["src/wasmLocal/runtime-overrides/pipeline-worker.js", "pipeline-worker.js"],
 ];
@@ -100,6 +98,10 @@ export const PYTHON_FILES = [
   [path.join(REPO, "core/color_modes.py"), "python/core/color_modes.py"],
   [path.join(REPO, "core/filament_display.py"), "python/core/filament_display.py"],
   [path.join(REPO, "core/isolated_pixel_cleanup.py"), "python/core/isolated_pixel_cleanup.py"],
+  [path.join(REPO, "core/layered_meshing.py"), "python/core/layered_meshing.py"],
+  [path.join(REPO, "core/layered_z.py"), "python/core/layered_z.py"],
+  [path.join(REPO, "core/layer_stack_meshing.py"), "python/core/layer_stack_meshing.py"],
+  [path.join(REPO, "core/mesh_export_parts.py"), "python/core/mesh_export_parts.py"],
   [path.join(REPO, "core/color_matching_hue_aware.py"), "python/core/color_matching_hue_aware.py"],
   [path.join(REPO, "core/custom_3mf_templates.py"), "python/core/custom_3mf_templates.py"],
   [path.join(REPO, "core/errors.py"), "python/core/errors.py"],
@@ -146,6 +148,7 @@ export const PYTHON_FILES = [
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_fatcat.py"), "python/local_fatcat.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_five_color.py"), "python/local_five_color.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_lut_bridge.py"), "python/local_lut_bridge.py"],
+  [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_mesh.py"), "python/local_mesh.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_pipeline.py"), "python/local_pipeline.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_template.py"), "python/local_template.py"],
 ];

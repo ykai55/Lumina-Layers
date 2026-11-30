@@ -1,9 +1,12 @@
 /*
- * Mesh + 3MF worker for the integration page.
+ * Mesh + 3MF worker for the local browser path.
  *
  * Upstream kernel baseline: integration-app/mesh-worker.js in
  * lumina-wasm-kernel, pinned by scripts/wasm-local.lock.json. This tracked
  * whole-file override carries:
+ *   - the shared Pyodide mesh bridge: the browser sends palette labels and
+ *     recipes, and core.layer_stack_meshing builds every material surface with
+ *     the backend's core.layered_meshing implementation
  *   - requestKey/projectRole Production routing so two plate projects can ask
  *     FatCat for separate metadata
  *   - separate backing: model/backing role split, combined vs ZIP output,
@@ -11,28 +14,128 @@
  *   - Production facts with compact part ids (viewer order + 1), assembly id
  *     equal to the used object count + 1, and the full selected palette
  *   - the local page contract: role-tagged viewerMeshes, package/projects
- *     stats, per-role progress copy and real build/validate timings
- *   - recipe expansion and per-layer labels live in the tracked pure module
- *     `mesh-roles.mjs`, including -1 (Air) recipe members
+ *     stats, per-role progress copy and real mesh/write timings
  *
- * Everything else is the kernel worker. Keep this list and the hunk table in
- * docs/local-web-reuse-audit.md A8 in sync when a change moves upstream.
+ * A recipe member of -1 is Air. The shared Python mesher keeps that cell empty
+ * in that layer while its neighbours keep their geometry.
  *
- * Module worker so it can import the dependency-free ES modules copied from
- * mesh-prototype.  The pipeline worker resolves the project catalog into 48
- * cap-5 recipes already in the page's material order (top-to-bottom), so this
- * worker only expands the target-resolution palette labels into the color layers plus
- * the backing layer and writes the 3MF. A recipe member of -1 is Air and stays
- * empty in that layer while its neighbours keep their geometry.
+ * This is a classic worker so Pyodide can use importScripts for its runtime.
+ * The writer modules are ES modules and are loaded with dynamic import().
  */
-import { meshLayers, validateMesh } from "./mesher.mjs";
-import { buildRoleModel } from "./mesh-roles.mjs";
-import { write3mf } from "./threemf.mjs";
-import { loadN3mf } from "./vendor/neroued/n3mf-client.mjs";
-import { unzipSync, zipSync } from "./vendor/fflate.js";
+"use strict";
 
+const ASSET_BASE = new URL("./", self.location.href).href;
+
+function assetUrl(path) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(path)) return path;
+  return new URL(String(path).replace(/^\/+/, ""), ASSET_BASE).href;
+}
+
+const PYODIDE_INDEX = assetUrl("offline-runtime/vendor/pyodide/v0.28.0/");
+const TRIMESH_WHEEL = assetUrl(
+  "offline-runtime/vendor/python-packages/trimesh-5.2.2-py3-none-any.whl",
+);
+const SHARED_PYTHON_MODULES = [
+  "python/core/layered_meshing.py",
+  "python/core/layered_z.py",
+  "python/core/mesh_export_parts.py",
+  "python/core/layer_stack_meshing.py",
+  "python/local_mesh.py",
+];
+
+let runtime = null;
+let runtimePromise = null;
+let pyodidePromise = null;
 let n3mfPromise = null;
 const productionPending = new Map();
+
+function now() {
+  return performance.now();
+}
+
+function progress(text) {
+  self.postMessage({ type: "mesh-progress", text });
+}
+
+async function fetchBytes(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+async function fetchText(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  return response.text();
+}
+
+/**
+ * Load the writer modules once. Dynamic import keeps the worker classic while
+ * the shared runtime modules stay ordinary ES modules on disk.
+ */
+async function ensureRuntime() {
+  if (!runtimePromise) {
+    runtimePromise = (async () => {
+      const [threemf, n3mfClient, fflate] = await Promise.all([
+        import(assetUrl("threemf.mjs")),
+        import(assetUrl("vendor/neroued/n3mf-client.mjs")),
+        import(assetUrl("vendor/fflate.js")),
+      ]);
+      runtime = {
+        write3mf: threemf.write3mf,
+        loadN3mf: n3mfClient.loadN3mf,
+        unzipSync: fflate.unzipSync,
+        zipSync: fflate.zipSync,
+      };
+      return runtime;
+    })();
+  }
+  return runtimePromise;
+}
+
+/**
+ * Load Pyodide, NumPy, SciPy and the vendored pure-Python trimesh wheel, then
+ * place the shared core modules on sys.path. No package is fetched from the
+ * network: the Pyodide index and the wheel live under the offline runtime.
+ */
+async function ensurePyodide() {
+  if (!pyodidePromise) {
+    pyodidePromise = (async () => {
+      progress("loading Pyodide 0.28.0…");
+      importScripts(`${PYODIDE_INDEX}pyodide.js`);
+      const pyodide = await loadPyodide({ indexURL: PYODIDE_INDEX });
+      progress("loading numpy + scipy…");
+      await pyodide.loadPackage(["numpy", "scipy"]);
+      progress("loading trimesh…");
+      const wheel = await fetchBytes(TRIMESH_WHEEL);
+      pyodide.FS.mkdirTree("/tmp/python-packages");
+      pyodide.FS.writeFile("/tmp/python-packages/trimesh.whl", wheel);
+      pyodide.runPython(`
+import sys, zipfile
+with zipfile.ZipFile("/tmp/python-packages/trimesh.whl") as archive:
+    archive.extractall("/tmp/python-packages")
+if "/tmp/python-packages" not in sys.path:
+    sys.path.insert(0, "/tmp/python-packages")
+`);
+      progress("loading shared mesh modules…");
+      const modules = await Promise.all(
+        SHARED_PYTHON_MODULES.map(async (relative) => {
+          const text = await fetchText(assetUrl(relative));
+          return [`/tmp/${relative}`, text];
+        }),
+      );
+      for (const [target, text] of modules) {
+        pyodide.FS.mkdirTree(target.slice(0, target.lastIndexOf("/")));
+        pyodide.FS.writeFile(target, text);
+      }
+      pyodide.runPython(
+        'import sys\nif "/tmp/python" not in sys.path: sys.path.insert(0, "/tmp/python")',
+      );
+      return pyodide;
+    })();
+  }
+  return pyodidePromise;
+}
 
 function escapeXml(value) {
   return String(value)
@@ -43,6 +146,7 @@ function escapeXml(value) {
 }
 
 function patchProductionRoot(archive, rootModel) {
+  const { unzipSync, zipSync } = runtime;
   const files = unzipSync(archive);
   const rootName = "3D/3dmodel.model";
   const decoder = new TextDecoder();
@@ -117,7 +221,10 @@ function parseColor(hex) {
 }
 
 async function ensureN3mf() {
-  if (!n3mfPromise) n3mfPromise = loadN3mf();
+  if (!n3mfPromise) {
+    await ensureRuntime();
+    n3mfPromise = runtime.loadN3mf();
+  }
   return n3mfPromise;
 }
 
@@ -177,14 +284,6 @@ async function writeNeroued(viewerMeshes, materials, offsetX, offsetY, options =
   };
 }
 
-function now() {
-  return performance.now();
-}
-
-function progress(text) {
-  self.postMessage({ type: "mesh-progress", text });
-}
-
 function validateMeshMessage(message) {
   const {
     width,
@@ -220,20 +319,111 @@ function shiftRoleMeshZ(part, dz) {
   part.mesh.bbox.max[2] += dz;
 }
 
+function readFloat32Array(pyodide, path) {
+  const bytes = pyodide.FS.readFile(path).slice();
+  if (bytes.byteLength % 4 !== 0) {
+    throw new Error(`mesh vertex file is not float32 aligned: ${path}`);
+  }
+  return new Float32Array(bytes.buffer.slice(0, bytes.byteLength));
+}
+
+function readUint32Array(pyodide, path) {
+  const bytes = pyodide.FS.readFile(path).slice();
+  if (bytes.byteLength % 4 !== 0) {
+    throw new Error(`mesh face file is not uint32 aligned: ${path}`);
+  }
+  return new Uint32Array(bytes.buffer.slice(0, bytes.byteLength));
+}
+
+/**
+ * Run the shared Python mesher for one print role. The worker writes the label
+ * grid and request to MEMFS, then reads back one vertices/faces pair per
+ * material. Python owns Air, backing and role semantics; JS only moves arrays.
+ */
+async function runSharedMesher(message, role) {
+  const pyodide = await ensurePyodide();
+  const token = `${message.runId}-${role}-${Date.now()}-${Math.random()
+    .toString(16)
+    .slice(2)}`.replace(/[^A-Za-z0-9_.-]/g, "_");
+  const directory = `/tmp/lumina-mesh/${token}`;
+  const outputDirectory = `${directory}/out`;
+  pyodide.FS.mkdirTree(outputDirectory);
+  const labelsPath = `${directory}/labels.i16`;
+  const requestPath = `${directory}/request.json`;
+  pyodide.FS.writeFile(
+    labelsPath,
+    new Uint8Array(
+      message.labels.buffer,
+      message.labels.byteOffset,
+      message.labels.byteLength,
+    ),
+  );
+  const request = {
+    width: message.width,
+    height: message.height,
+    target_count: message.targetCount,
+    color_layers: message.colorLayers,
+    backing_layers: message.backingLayers,
+    backing_material: message.backingMaterial,
+    material_count: message.materials.length,
+    pixel_scale_mm: message.pixelScaleMm,
+    layer_height_mm: message.layerHeightMm,
+    roles: [role],
+    palette_recipes: Array.from(message.paletteRecipes),
+  };
+  pyodide.FS.writeFile(requestPath, JSON.stringify(request));
+  const started = now();
+  let raw;
+  try {
+    pyodide.globals.set("MESH_REQUEST_PATH", requestPath);
+    pyodide.globals.set("MESH_LABELS_PATH", labelsPath);
+    pyodide.globals.set("MESH_OUTPUT_DIR", outputDirectory);
+    raw = pyodide.runPython(`
+import json
+from local_mesh import run_local_mesh
+json.dumps(run_local_mesh(MESH_REQUEST_PATH, MESH_LABELS_PATH, MESH_OUTPUT_DIR))
+`);
+  } finally {
+    pyodide.globals.delete("MESH_REQUEST_PATH");
+    pyodide.globals.delete("MESH_LABELS_PATH");
+    pyodide.globals.delete("MESH_OUTPUT_DIR");
+  }
+  const elapsedMs = now() - started;
+  const payload = JSON.parse(raw);
+  const result = payload.roles[0];
+  const materialResults = result.materials.map((item) => {
+    const positions = readFloat32Array(pyodide, item.vertex_path);
+    const indices = readUint32Array(pyodide, item.face_path);
+    if (positions.length !== item.vertex_count * 3) {
+      throw new Error(`shared mesher returned ${positions.length / 3} vertices, expected ${item.vertex_count}`);
+    }
+    if (indices.length !== item.triangle_count * 3) {
+      throw new Error(`shared mesher returned ${indices.length / 3} triangles, expected ${item.triangle_count}`);
+    }
+    return { ...item, positions, indices };
+  });
+  for (const file of pyodide.FS.readdir(outputDirectory)) {
+    if (file === "." || file === "..") continue;
+    pyodide.FS.unlink(`${outputDirectory}/${file}`);
+  }
+  pyodide.FS.rmdir(outputDirectory);
+  pyodide.FS.unlink(requestPath);
+  pyodide.FS.unlink(labelsPath);
+  pyodide.FS.rmdir(directory);
+  return { ...result, materials: materialResults, elapsedMs };
+}
+
 /**
  * Mesh one print role and validate every surface. Returns role-tagged parts so
  * a later step can merge them into one project or write two plates.
  */
-function meshRole(message, role) {
-  const buildStart = now();
-  const model = buildRoleModel(message, role);
-  const buildMs = now() - buildStart;
-  const expected = expectedVolumes(model);
-  const meshStart = now();
-  const result = meshLayers(model);
-  const meshMs = now() - meshStart;
+async function meshRole(message, role) {
+  const started = now();
+  const result = await runSharedMesher(message, role);
+  const meshMs = now() - started;
+  const materials = message.materials.map((material, id) => ({ id, ...material }));
+  const expectedByMaterial = new Map();
   const parts = [];
-  const validateStart = now();
   let totalVolume = 0;
   let totalVertices = 0;
   let totalTriangles = 0;
@@ -241,36 +431,63 @@ function meshRole(message, role) {
   let allWindingConsistent = true;
   let boundaryEdges = 0;
   let nonManifoldEdges = 0;
-  for (const mesh of result.meshes) {
-    const validation = validateMesh(mesh);
-    totalVolume += validation.volume;
-    totalVertices += validation.vertexCount;
-    totalTriangles += validation.triangleCount;
-    allWatertight = allWatertight && validation.watertight;
-    allWindingConsistent = allWindingConsistent && validation.windingConsistent !== false;
-    boundaryEdges += validation.boundaryEdges;
-    nonManifoldEdges += validation.nonManifoldEdges;
-    parts.push({
+  let components = 0;
+  let splitEdges = 0;
+  for (const item of result.materials) {
+    const material = materials[item.material_id];
+    if (!material) {
+      throw new Error(`shared mesher returned material ${item.material_id} outside the palette`);
+    }
+    const expectedVolume = Number(item.expected_volume_mm3);
+    const volume = Number(item.volume_mm3);
+    expectedByMaterial.set(item.material_id, expectedVolume);
+    totalVolume += volume;
+    totalVertices += item.vertex_count;
+    totalTriangles += item.triangle_count;
+    allWatertight = allWatertight && item.watertight === true;
+    allWindingConsistent = allWindingConsistent && item.winding_consistent !== false;
+    if (!item.watertight) boundaryEdges += 1;
+    if (!item.winding_consistent) nonManifoldEdges += 1;
+    components += Number(item.component_count) || 0;
+    splitEdges += Number(item.source_contact_normalized_edge_count) || 0;
+    const part = {
       role,
-      name: role === "backing" ? "Backing" : mesh.material.name,
-      mesh,
-      validation: {
-        ...validation,
-        expectedVolume: expected.byMaterial.get(mesh.material.id) ?? 0,
-        volumeError: validation.volume - (expected.byMaterial.get(mesh.material.id) ?? 0),
+      name: role === "backing" ? "Backing" : material.name,
+      mesh: {
+        material,
+        positions: item.positions,
+        indices: item.indices,
+        vertexCount: item.vertex_count,
+        triangleCount: item.triangle_count,
+        bbox: {
+          min: item.bounds_min,
+          max: item.bounds_max,
+        },
       },
-    });
+      validation: {
+        watertight: item.watertight,
+        windingConsistent: item.winding_consistent,
+        volume,
+        vertexCount: item.vertex_count,
+        triangleCount: item.triangle_count,
+        expectedVolume,
+        volumeError: volume - expectedVolume,
+        boundaryEdges: item.watertight ? 0 : 1,
+        nonManifoldEdges: item.winding_consistent ? 0 : 1,
+        edgeCount: 0,
+        degenerateTriangles: 0,
+      },
+    };
+    parts.push(part);
   }
-  const validateMs = now() - validateStart;
   return {
     role,
-    model,
-    result,
     parts,
-    expected,
-    buildMs,
+    expected: { total: Number(result.expected_volume_mm3), byMaterial: expectedByMaterial },
+    zEdges: result.z_edges,
+    buildMs: 0,
     meshMs,
-    validateMs,
+    validateMs: 0,
     totalVolume,
     totalVertices,
     totalTriangles,
@@ -278,6 +495,9 @@ function meshRole(message, role) {
     allWindingConsistent,
     boundaryEdges,
     nonManifoldEdges,
+    components,
+    splitEdges,
+    unresolvedEdges: 0,
   };
 }
 
@@ -339,23 +559,6 @@ function packProject(role, parts, materials, bedWidth, bedDepth) {
     totalVolume: parts.reduce((sum, part) => sum + part.validation.volume, 0),
     allWatertight: parts.every((part) => part.validation.watertight),
   };
-}
-
-function expectedVolumes(model) {
-  const { layers, pixelScaleMm, layerHeightMm } = model;
-  const cellArea = pixelScaleMm * pixelScaleMm;
-  const byMaterial = new Map();
-  let total = 0;
-  for (const layer of layers) {
-    const depth = layer.z1 - layer.z0;
-    for (const label of layer.labels) {
-      if (label < 0) continue;
-      const volume = depth * cellArea * layerHeightMm;
-      total += volume;
-      byMaterial.set(label, (byMaterial.get(label) ?? 0) + volume);
-    }
-  }
-  return { total, byMaterial };
 }
 
 function aggregateBbox(meshes) {
@@ -505,7 +708,7 @@ async function writeProjectArchive(message, project, bedWidth, bedDepth) {
   if (!archive) {
     progress(`mesh: writing ${project.role} core 3MF with custom JS fallback (ZIP + deflate)…`);
     const writeStart = now();
-    archive = await write3mf({
+    archive = await runtime.write3mf({
       meshes: project.parts.map((part) => part.mesh),
       materials: project.materials,
       title: `${message.title}-${project.role}`,
@@ -532,6 +735,7 @@ async function writeProjectArchive(message, project, bedWidth, bedDepth) {
 async function handle(message) {
   const started = now();
   validateMeshMessage(message);
+  await ensureRuntime();
 
   // Without separate backing the colour and backing layers stay one model and
   // merge by material exactly as before. Separate backing splits the print
@@ -548,8 +752,8 @@ async function handle(message) {
   if (splitRoles) {
     const colorHeightMm =
       (Number(message.colorLayers) || 5) * (Number(message.layerHeightMm) || 0.08);
-    const colorRole = meshRole(message, "model");
-    const backingRole = meshRole(message, "backing");
+    const colorRole = await meshRole(message, "model");
+    const backingRole = await meshRole(message, "backing");
     // Same-project output keeps the backing above the colour stack in one
     // plate; separate projects each start at the build plate.
     if (!packageZip) {
@@ -557,7 +761,7 @@ async function handle(message) {
     }
     roles = [colorRole, backingRole];
   } else {
-    roles = [meshRole(message, "combined")];
+    roles = [await meshRole(message, "combined")];
   }
   const buildMs = roles.reduce((sum, role) => sum + role.buildMs, 0);
   const meshMs = roles.reduce((sum, role) => sum + role.meshMs, 0);
@@ -565,7 +769,7 @@ async function handle(message) {
 
   const bedWidth = 256;
   const bedDepth = 256;
-  const materials = roles[0].model.materials;
+  const materials = message.materials.map((material, id) => ({ id, ...material }));
   const allParts = roles.flatMap((role) => role.parts);
   let projects;
   if (packageZip) {
@@ -603,7 +807,7 @@ async function handle(message) {
     progress("mesh: packaging model + backing projects into one ZIP…");
     const entries = {};
     for (const item of written) entries[item.project.plateName] = item.archive;
-    archive = zipSync(entries, { level: 6 });
+    archive = runtime.zipSync(entries, { level: 6 });
     packageKind = "zip";
   } else {
     archive = written[0].archive;
@@ -642,9 +846,9 @@ async function handle(message) {
     backingLayers: message.backingLayers,
     backingMaterial: message.backingMaterial,
     layers: Number(message.colorLayers) + Number(message.backingLayers),
-    components: roles.reduce((sum, role) => sum + role.result.stats.componentCount, 0),
-    splitEdges: roles.reduce((sum, role) => sum + role.result.stats.splitEdges, 0),
-    unresolvedEdges: roles.reduce((sum, role) => sum + role.result.stats.unresolvedEdges, 0),
+    components: roles.reduce((sum, role) => sum + role.components, 0),
+    splitEdges: roles.reduce((sum, role) => sum + role.splitEdges, 0),
+    unresolvedEdges: roles.reduce((sum, role) => sum + role.unresolvedEdges, 0),
     totalVertices: roles.reduce((sum, role) => sum + role.totalVertices, 0),
     totalTriangles: roles.reduce((sum, role) => sum + role.totalTriangles, 0),
     allWatertight,

@@ -1514,7 +1514,9 @@ function wirePipelineWorker(): void {
 
 function wireMeshWorker(): void {
   if (meshWorker) return;
-  meshWorker = new Worker(MESH_WORKER_URL, { type: "module" });
+  // The mesh worker is classic so Pyodide can initialize with importScripts;
+  // its writer modules are loaded with dynamic import().
+  meshWorker = new Worker(MESH_WORKER_URL);
   meshWorker.onmessage = onMeshMessage;
   meshWorker.onerror = (event) => {
     if (active) fail(active, new Error(event.message || "mesh worker failed to load"));

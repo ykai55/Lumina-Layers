@@ -1186,7 +1186,9 @@ def _mesh_arrays_from_patches(
         edge_axis,
     )
 
-    edge_base_offsets = np.empty(len(base_counts_by_edge) + 1, dtype=np.int64)
+    # The wasm32 NumPy build requires reduceat indices to match the int32
+    # operand, while native builds use intp directly.
+    edge_base_offsets = np.empty(len(base_counts_by_edge) + 1, dtype=np.intp)
     edge_base_offsets[0] = 0
     np.cumsum(base_counts_by_edge, out=edge_base_offsets[1:])
     extra_by_edge = np.add.reduceat(

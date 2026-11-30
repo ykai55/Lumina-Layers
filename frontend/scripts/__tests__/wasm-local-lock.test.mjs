@@ -62,9 +62,9 @@ describe("wasm-local lock check", () => {
 
     const lock = await readLock(fixture.lock);
     expect(Object.keys(lock.kernel)).toHaveLength(FILES.length + DIRECTORIES.length);
-    expect(Object.keys(lock.overrides)).toHaveLength(3);
-    // The third override (mesh-roles.mjs) is not a kernel file; the Python
-    // bridge files and LUT assets are copied from this repository.
+    expect(Object.keys(lock.overrides)).toHaveLength(2);
+    // The overrides are not kernel files; the Python bridge files and LUT
+    // assets are copied from this repository.
     expect(Object.keys(lock.generated)).toHaveLength(
       FILES.length +
         DIRECTORIES.length +
@@ -81,12 +81,12 @@ describe("wasm-local lock check", () => {
   it("fails when a kernel file changes after the lock was written", async () => {
     const fixture = await createFixture();
     expect((await runSync(["--update-lock"], fixture)).code).toBe(0);
-    await writeFile(path.join(fixture.kernel, "integration-app/mesher.mjs"), "changed\n");
+    await writeFile(path.join(fixture.kernel, "integration-app/pipeline-worker.js"), "changed\n");
 
     const check = await runSync(["--check"], fixture);
     expect(check.code).toBe(1);
     expect(check.stderr).toContain("wasm-local kernel baseline changed");
-    expect(check.stderr).toContain("integration-app/mesher.mjs");
+    expect(check.stderr).toContain("integration-app/pipeline-worker.js");
     expect(check.stderr).toContain("--update-lock");
   });
 

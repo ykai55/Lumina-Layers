@@ -102,10 +102,10 @@ query are done, and the P1-9 merge, compare and details paths use the shared
 Python merger and details parser. The frontend-only A5/A6 reuse corrections
 are done. A8 now has a kernel lock, a `--check` mode and a per-hunk
 disposition; its remaining work is to upstream the shared blocks. The audit
-also records A10–A14 in the kernel runtime copied by `sync-wasm-local`: the JS
-layer mesher (A10), the FatCat/3MF composition (A11, done for target, request
-and model composition), and smaller LUT/five-color loader and fallback-writer
-duplications (A12–A14). A9 is done: the dynamic candidate catalog now uses the
+also records A10–A14 in the kernel runtime copied by `sync-wasm-local`: the
+shared Python layer mesher now runs in Pyodide (A10 done), the FatCat/3MF
+composition (A11, done for target, request and model composition), and smaller
+LUT/five-color loader and fallback-writer duplications (A12–A14). A9 is done: the dynamic candidate catalog now uses the
 shared `core/material_candidate_universe.py` path, including 6×8/8×7 sampling
 and the 30-layer ceiling. P1-10 is now partial: OrcaSlicer works for the Bambu
 Lab registry subset and browser-local custom 3MF templates work end to end;
@@ -124,7 +124,7 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 | Width, height, aspect, pixel density | Works in the local page | Local now | JS + Pyodide | None |
 | `.lum` project import | Browser parser and LOCAL_ONLY import of the primary image, embedded materials, dimensions, colour layers and Bambu device; parser lives in `frontend/src/wasmLocal` | Local now | JS + fflate | None |
 | `.lum` project export/save | LOCAL_ONLY writes the supported converter subset as a content-addressed `.lum` ZIP, reusing an imported material archive or building one from the offline catalog; revision history and the project workspace remain backend `/projects` | Local now (export only) | JS + fflate + Web Crypto | Local backend for revisions |
-| Production 3MF export | Works for the local four-, six-, and eight-material paths | Local now | Rust/WASM `neroued-3mf` + Pyodide FatCat + JS mesher | None |
+| Production 3MF export | Works for the local four-, six-, and eight-material paths | Local now | Rust/WASM `neroued-3mf` + Pyodide FatCat + shared Python mesher | None |
 | Custom 3MF template / project embed | Browser-local template library imports, selects and applies project 3MF settings through the shared FatCat template policy; `.lum` exports embed the template settings | Local now | IndexedDB + Pyodide FatCat | None; the local `.lum` envelope is not accepted by the hybrid workspace |
 | Slicer detection, open, GUI slicing | Backend/Electron and external applications | External only | BambuStudio / OrcaSlicer | External application |
 
@@ -153,7 +153,7 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 |---|---|---|---|---|
 | 5–10 layers, 0.08 mm, 1.2 mm backing | Works in the local page (4-color 5–10, 6-color 5–7, 8-color 5–6) | Local now | Pyodide/JS | None |
 | Dynamic layer count, 30-layer unlock | Backend; worker accepts min/max but the local app hardcodes the range | Local possible, not wired | Pyodide/JS | None |
-| Single-sided / double-sided structure, separate backing | Local is fixed single-sided. Separate backing splits the colour and backing print roles and supports both outputs: one 3MF with a distinct `Backing` object, or a ZIP with `plate_1_model.3mf` + `plate_2_backing.3mf` | Local now | JS mesher + Rust/WASM + FatCat | None |
+| Single-sided / double-sided structure, separate backing | Local is fixed single-sided. Separate backing splits the colour and backing print roles and supports both outputs: one 3MF with a distinct `Backing` object, or a ZIP with `plate_1_model.3mf` + `plate_2_backing.3mf` | Local now | Shared Python mesher + Rust/WASM + FatCat | None |
 | Backing infill density | Local writes `sparse_infill_density` and a 100% protected layer range; 100% default; 4/6/8 verified | Local now | JS/FatCat 3MF | None |
 | Relief / height map | Backend `core/vector_engine` | Needs port | Python + shapely/trimesh/cv2 | None |
 | Outline, cloisonné, coating, keychain loop, fridge magnets | Backend geometry | Needs port | Python + shapely/trimesh/native | None |
@@ -288,7 +288,7 @@ optional enhancements, not prerequisites.
      backend's persisted solver cache, so it is not claimed as pixel-identical
      backend parity.
    - Separate backing is wired for the fixed single-sided local structure. The
-     local mesher splits geometry by print role before it groups by material,
+     shared Python mesher splits geometry by print role before it groups by material,
      so a material used in both the colour stack and the backing yields one
      colour object and a distinct `Backing` object. `same_project` keeps one
      3MF; `separate_project` writes `plate_1_model.3mf` and

@@ -209,10 +209,11 @@ Five-color local path:
   5 for the standard modes) instead of the material-layer UI value, and keeps
   the LUT's five slots as the palette. `.lum` import/export writes and
   re-establishes the six-layer LUT project.
-- `mesh-roles.mjs` is the tracked pure recipe-expansion module used by
-  `mesh-worker.js`. It maps a `-1` recipe member to an empty layer while the
-  layers above and below keep their geometry; the shared mesher then emits no
-  surface for that cell/layer and every component stays watertight.
+- `core/layer_stack_meshing.py` is the shared recipe-expansion and per-material
+  mesh entry point used by both the backend and the Pyodide mesh worker. It
+  maps a `-1` recipe member to an empty layer while the layers above and below
+  keep their geometry; the shared mesher then emits no surface for that
+  cell/layer and every component stays watertight.
 - Node tests cover the bridge RGB/recipe hashes against `load_lut`, the shared
   matcher for 200 centres, the five-color palette, air-recipe previews and an
   air member meshed with valid surrounding layers.
@@ -439,20 +440,18 @@ adapter leaves `warnings` empty instead of inventing backend warning codes.
 
 ## A8 — worker overrides
 
-The overrides are still whole-file copies plus one pure helper module:
+The overrides are still whole-file copies:
 
-- `runtime-overrides/pipeline-worker.js`: 2388 lines (kernel 1675)
-- `runtime-overrides/mesh-worker.js`: 708 lines (kernel 521)
-- `runtime-overrides/mesh-roles.mjs`: 91 lines (extracted from the local
-  mesh-worker override so recipe expansion and Air handling can be tested)
+- `runtime-overrides/pipeline-worker.js`: 2169 lines (kernel 1675)
+- `runtime-overrides/mesh-worker.js`: 927 lines (kernel 521)
 
 They now have a recorded baseline and a reviewable hunk disposition. The
 kernel checkout remains unversioned, so the lock is the version:
 
 - `frontend/scripts/wasm-local.lock.json` records the SHA-256 of all 48 kernel
-  runtime files copied by `sync-wasm-local.mjs` (the 15 single files plus the
-  33 files in the five vendored directories), the three tracked overrides, the
-  25 copied Python bridge files/assets and the 85 generated outputs.
+  runtime files copied by `sync-wasm-local.mjs` (the 13 single files plus the
+  files in the five vendored directories), the two tracked overrides, the 63
+  copied Python bridge files/assets and the 107 generated outputs.
 - Kernel baseline for this revision:
   - `integration-app/pipeline-worker.js`: `6a05bd9c4a731d40016039ec849a853ac78805c9b22db3407867a1a0b1c0cf05`
   - `integration-app/mesh-worker.js`: `34616c26979d9d7ae4cbbc350bd07f54e3e646fc20aee37296611de794b1020b`
@@ -477,17 +476,20 @@ pure-Python wheel with SHA-256
 `2eae5aee7d0736b43c6bcd9bb3248dca34f0b1d02c5b1a22aabf8335cf8bbbc9`.
 `networkx-3.4.2-py3-none-any.whl` has SHA-256
 `df5d4365b724cf81b8c6a7312509d0c22386097011ad1abe274afd5e9d3bbc5f`.
-Both live in the kernel's `integration-app/offline-runtime/vendor/python-packages/`
-directory and are hashed by the wasm-local lock. The worker loads networkx
-through `pyodide.loadPackage([local wheel URL])` and unpacks colormath into
+`trimesh-5.2.2-py3-none-any.whl` (the backend version) has SHA-256
+`579ab2cf8e4eef32d15b2915843f16dac87c8142530c833309c28c3e54dee7c9`.
+All three live in the kernel's
+`integration-app/offline-runtime/vendor/python-packages/` directory and are
+hashed by the wasm-local lock. The worker loads networkx through
+`pyodide.loadPackage([local wheel URL])` and unpacks colormath and trimesh into
 MEMFS at `/tmp/python-packages`, then adds it to `sys.path`; no runtime network
 or micropip call is used.
 
 Both override headers now list the local changes. `mesh-worker.js` reports
-real `build_ms`/`validate_ms` timings again (summed across print roles) instead
-of zeros; `write3mf_ms` and `worker_total_ms` were already real. `localExport`
-consumes `worker_total_ms` and `write3mf_ms`; the other two are diagnostic
-fields in the stage message.
+real `mesh_ms`/`write3mf_ms` timings (summed across print roles);
+`build_ms`/`validate_ms` stay zero because the shared Python mesher builds and
+validates in one call. `localExport` consumes `worker_total_ms` and
+`write3mf_ms`; the others are diagnostic fields in the stage message.
 
 ### Hunk disposition
 
@@ -535,7 +537,7 @@ hunk starts from `diff -u <kernel> <override>`.
 | L1 | Override header and local-change list | Keep |
 | L57 | `requestProductionParts` `requestKey` / `projectRole` | U |
 | L139 | `buildModel` renamed to `validateMeshMessage` | R |
-| L150 | `buildRoleModel` moved to tracked `mesh-roles.mjs`; -1 Air recipe members | U plus local Air contract |
+| L150 | Recipe/role expansion moved to the shared `core/layer_stack_meshing.py`; -1 Air recipe members | U plus local Air contract |
 | L193 | Palette return removed; `shiftRoleMeshZ` added | U (separate backing) and R |
 | L257 | `meshRole` returns role-tagged parts and validations | U plus P viewer contract |
 | L304 | `packProject`; compact `part_id`; full palette in facts | U (ids/materials) plus P `viewerMeshes` |
@@ -824,7 +826,7 @@ implementations found there.
 
 | ID | Local implementation | Reuse target | Blocker / note | Priority |
 |---|---|---|---|---|
-| A10 mesher | `integration-app/mesher.mjs` (1,155 lines) builds layer-stack meshes in JS | `core/layered_meshing.py` (2,229 lines), `core/mesh_export_parts.py` | Backend uses trimesh, scipy.ndimage/sparse and optional numba. Decide between extracting the pure rectangle/split algorithm into a shared module, compiling the backend mesher to WASM, or explicitly keeping a browser mesher as a product boundary. | P1 |
+| A10 mesher | `core/layer_stack_meshing.py` expands palette labels/recipes and roles; the Pyodide mesh worker calls it and hands the per-material arrays to neroued | `core/layered_meshing.py` (2,229 lines), `core/mesh_export_parts.py`, `core/layered_z.py` | Done: the shared mesher runs in Pyodide with the vendored trimesh 5.2.2 wheel plus the existing NumPy/SciPy Pyodide packages; `mesher.mjs` and `mesh-roles.mjs` are no longer synced. | Done |
 | A11 FatCat/3MF project composition | `frontend/src/wasmLocal/localExport.ts` builds only the product facts/process/layer ranges; `python-bridge/local_fatcat.py` calls the shared adapter for target, project, model and layer-range composition, including user project templates. The kernel `fatcat_compose.py`, `tower_adapter.py`, `make_thumbnails.py` and `wipe_tower_placement.py` are excluded from the local runtime. | `utils/fatcat_metadata.py`, `utils/slicer_3mf_support.py`, `core/custom_3mf_templates.py`, `core/template_material_mapping.py`, `core/wipe_tower_placement.py`, `core/machine_registry.py` | Target/request/composition and user templates shared. OrcaSlicer works for the Orca Bambu Lab registry subset; other Orca machine families remain open. | Done for Orca targets and custom templates |
 | A12 LUT metadata helpers | `local_lut_bridge.py` `_channel_count_for_mode`, `_reconcile_npy_color_mode`, `_slot_definition`, `_swatches` | `utils/lut_manager.py` color-mode inference and `config.ColorSystem` slots/palette | Mostly small metadata mapping; move shared decisions into the manager/config instead of keeping a second mode/slot table. | P2 |
 | A13 five-color runtime loading | `local_five_color.py` duplicates NPZ/keyed-JSON loading and engine setup (about 600 lines) | `api/routers/five_color.py` loader/engine setup, `core/five_color_combination.py` | The query engine and swatch layout are already shared; extract the LUT-to-engine loader so the router and the browser use one implementation. | P2 |
@@ -841,8 +843,47 @@ A9 is done: 6×8 and 8×7 now use the shared sampled catalog, and the local
 layer ceiling is the backend's 30-layer dynamic limit. A11 is done for
 BambuStudio and OrcaSlicer target/request/model composition and for user
 custom templates; P1-10 remains open for other OrcaSlicer machine families.
-A10 needs a separate decision because the backend mesher depends on
-trimesh/numba and cannot be copied into Pyodide as-is.
+A10 is done. The browser worker no longer contains a layer-stack mesher. It
+writes the label grid and palette recipes to MEMFS and calls the shared
+`core.layer_stack_meshing.build_palette_role_meshes`; that function expands
+Air cells, the backing footprint and combined/model/backing roles, then calls
+`core.layered_meshing.build_labeled_surface_mesh` for every material. The
+worker reads the resulting vertices/faces back into typed arrays for the
+existing neroued writer. The only new browser file is the thin
+`python-bridge/local_mesh.py` array/metadata adapter. `mesher.mjs` and
+`mesh-roles.mjs` are removed from the synced runtime, `sync-wasm-local.mjs`
+and the lock; the separate `lumina-wasm-kernel` benchmark app keeps its own
+old mesher and is not part of the product runtime.
+
+A10 feasibility and parity:
+
+- The Pyodide worker unpacks the pure-Python `trimesh-5.2.2` wheel into
+  `/tmp/python-packages` and imports `core.layered_meshing` offline. A
+  minimal build returned 8 vertices / 12 faces, bounds
+  `[[0,0,0],[1,2,1]]`, volume 2, watertight and winding-consistent.
+- `tests/test_layer_stack_meshing_unit.py` covers 4/6/8 materials, 5-color
+  six-layer Air, transparent labels, 11-layer Z boundaries and separate
+  backing. `frontend/src/wasmLocal/__tests__/localMeshShared.test.ts` runs the
+  same `local_mesh` bridge through CPython and checks the raw array sizes.
+- Chromium 156 CDP on a fresh static port (`18997`, no API proxy) ran the real
+  mesh worker for 41×29 fixtures. Browser and CPython results were exactly
+  equal for every fixture: four 47,656 V / 72,748 T / 19.0240 mm³, six
+  47,664 / 72,760, eight 47,568 / 71,352, 5-color 54,848 / 83,536 /
+  19.7432 mm³, transparent 44,156 / 67,416 / 17.6160 mm³, 11-layer
+  104,640 / 156,960 / 24.7312 mm³. All were watertight and
+  winding-consistent.
+- The UI on the same port generated 4/6/8-material Production 3MF files, the
+  5-color six-layer LUT, a transparent image, and a separate-backing ZIP;
+  every archive passed a structural/trimesh validator with the expected
+  object count, material names, bounds, volume and watertight leaves. The
+  5-color file had five objects, 48 × 60 × 1.68 mm bounds and 4701.40 mm³.
+  The separate-backing ZIP had `plate_1_model.3mf` (4 objects) and
+  `plate_2_backing.3mf` (1 object). The runs made zero `/api`, `/health`,
+  `/convert` or `/extractor` requests, and the dark theme stayed active.
+- The fixed-layer UI still caps at 10 layers; the 11-layer case is exercised
+  through the shared worker contract and the direct CDP fixture. No
+  role/backing case is missing from the shared API; the UI cap is a product
+  control, not a mesher gap.
 
 ## Recommended order
 
