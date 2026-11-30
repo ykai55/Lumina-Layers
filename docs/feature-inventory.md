@@ -94,6 +94,7 @@ Rules for every correction and every later feature:
 | A6 batch UI/results | The local batch queue maps its manifest through `localBatchResult.ts` to the shared `BatchResponse` and renders `BatchResultSummary`; only queue/progress/cancel and object URLs stay local | Reuse existing batch components/types for rows/results; keep only the browser queue/ZIP transport | P1 | Done |
 | A7 browser-only infra | Service Worker, IndexedDB LUT storage, ZIP download, static device table, preview panel chrome | Keep: no equivalent backend module; document the boundary | Keep | Accepted |
 | A8 worker overrides | `pipeline-worker.js`/`mesh-worker.js` are tracked copies with local patches; `wasm-local.lock.json` pins the kernel/override/generated hashes and `--check` verifies a temp copy | Audit against the kernel source; keep only patches that cannot live in shared modules | P1 | Partial: lock/check, headers and hunk audit done; upstreaming remains |
+| A9 dynamic candidate catalog | The pipeline worker calls `local_catalog.build_catalog()`, which uses `core/material_candidate_universe.py` for exact-or-sampled recipes, Lab-cell selection, full-stack prediction and packed-RGB deduplication; `catalog_builder.py` is no longer copied | Reuse the shared pure candidate universe in Pyodide; keep archive/MEMFS/worker transport as browser glue | P0 | Done |
 
 A4 parsing, recipe reconstruction, resolution, quantization, exact matching,
 Precise color matching, Hue protection and the five-of-eight color-combination
@@ -101,12 +102,12 @@ query are done, and the P1-9 merge, compare and details paths use the shared
 Python merger and details parser. The frontend-only A5/A6 reuse corrections
 are done. A8 now has a kernel lock, a `--check` mode and a per-hunk
 disposition; its remaining work is to upstream the shared blocks. The audit
-also records A9–A14 in the kernel runtime copied by `sync-wasm-local`: the
-dynamic candidate catalog builder (A9, which owns the local `candidate_budget`),
-the JS layer mesher (A10), the Bambu-only FatCat/3MF composition (A11, the
-P1-10 blocker), and smaller LUT/five-color loader and fallback-writer
-duplications (A12–A14). Resolve A9 before any 6×8/8×7 or 30-layer work and A11
-before P1-10. Details and reuse targets are in
+also records A10–A14 in the kernel runtime copied by `sync-wasm-local`: the JS
+layer mesher (A10), the Bambu-only FatCat/3MF composition (A11, the P1-10
+blocker), and smaller LUT/five-color loader and fallback-writer duplications
+(A12–A14). A9 is done: the dynamic candidate catalog now uses the shared
+`core/material_candidate_universe.py` path, including 6×8/8×7 sampling and the
+30-layer ceiling. Keep A11 before P1-10. Details and reuse targets are in
 [local-web-reuse-audit.md](local-web-reuse-audit.md).
 
 ## 1. Input and conversion core

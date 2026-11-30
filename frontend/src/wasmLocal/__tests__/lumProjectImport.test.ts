@@ -298,7 +298,6 @@ describe("inspectLocalLumProject", () => {
 
   it.each([
     ["unsupported material count", { directories: SIX_DIRECTORIES.slice(0, 5) }, "local_project_issue_materials"],
-    ["layer cap", { directories: SIX_DIRECTORIES, layerCount: 8 }, "local_project_issue_layers"],
     ["quantize colors", { quantizeColors: 256 }, "local_project_issue_quantize"],
     ["layer height", { layerHeight: 0.12 }, "local_project_issue_layer_height"],
     ["backing thickness", { spacerThick: 1.6 }, "local_project_issue_backing"],
@@ -312,6 +311,13 @@ describe("inspectLocalLumProject", () => {
     const inspected = await inspectLocalLumProject(project);
     expect(inspected.plan).toBeNull();
     expect(issueKeys(inspected.issues)).toContain(expectedKey);
+  });
+
+  it("accepts a six-material project at eight layers with the shared catalog", async () => {
+    const project = await readFixture({ directories: SIX_DIRECTORIES, layerCount: 8 });
+    const inspected = await inspectLocalLumProject(project);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan?.colorLayers).toBe(8);
   });
 
   it("reports a material archive missing Stage A data", async () => {

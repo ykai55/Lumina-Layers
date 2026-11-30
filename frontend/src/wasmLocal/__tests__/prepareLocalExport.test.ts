@@ -141,7 +141,7 @@ describe("inspectLocalWasm", () => {
     expect(plan.pixelScaleMm).toBeCloseTo(0.1);
     expect(plan.materialCount).toBe(4);
     expect(plan.colorMode).toBe(ColorMode.FOUR_COLOR_RYBW);
-    expect(plan.maxColorLayers).toBe(10);
+    expect(plan.maxColorLayers).toBe(30);
     expect(plan.machineUid).toBe("bambu-lab:x2d");
     expect(plan.nozzleUid).toBe("nozzle:0.4mm");
     expect(plan.buildPlateUid).toBe("plate:textured-pei");
@@ -355,31 +355,30 @@ describe("inspectLocalWasm", () => {
     expect(plan.issues).toEqual([]);
     expect(plan.materialCount).toBe(6);
     expect(plan.colorMode).toBe(ColorMode.SIX_COLOR);
-    expect(plan.maxColorLayers).toBe(7);
+    expect(plan.maxColorLayers).toBe(30);
     expect(plan.colorLayers).toBe(5);
   });
 
-  it.each([6, 7])("accepts six materials at %i layers", (layers) => {
+  it.each([6, 7, 8])("accepts six materials at %i layers", (layers) => {
     const plan = inspectLocalWasm(
       state({ selectedMaterialDirNames: sixMaterials(), materialLayerCount: layers }),
       settings(),
     );
     expect(plan.available).toBe(true);
     expect(plan.issues).toEqual([]);
-    expect(plan.maxColorLayers).toBe(7);
+    expect(plan.maxColorLayers).toBe(30);
     expect(plan.colorLayers).toBe(layers);
   });
 
-  it("rejects six materials above the seven-layer exact envelope", () => {
+  it("accepts six materials at eight layers with the shared sampled catalog", () => {
     const plan = inspectLocalWasm(
       state({ selectedMaterialDirNames: sixMaterials(), materialLayerCount: 8 }),
       settings(),
     );
-    expect(plan.available).toBe(false);
-    expect(plan.issues).toContainEqual({
-      key: "local_wasm_issue_layer_cap",
-      detail: "6x8",
-    });
+    expect(plan.available).toBe(true);
+    expect(plan.issues).toEqual([]);
+    expect(plan.maxColorLayers).toBe(30);
+    expect(plan.colorLayers).toBe(8);
   });
 
   it("accepts eight materials at five layers and derives the eight-color mode", () => {
@@ -391,7 +390,7 @@ describe("inspectLocalWasm", () => {
     expect(plan.issues).toEqual([]);
     expect(plan.materialCount).toBe(8);
     expect(plan.colorMode).toBe(ColorMode.EIGHT_COLOR);
-    expect(plan.maxColorLayers).toBe(6);
+    expect(plan.maxColorLayers).toBe(30);
     expect(plan.colorLayers).toBe(5);
   });
 
@@ -402,33 +401,41 @@ describe("inspectLocalWasm", () => {
     );
     expect(plan.available).toBe(true);
     expect(plan.issues).toEqual([]);
-    expect(plan.maxColorLayers).toBe(6);
+    expect(plan.maxColorLayers).toBe(30);
     expect(plan.colorLayers).toBe(6);
   });
 
-  it("rejects eight materials above the six-layer exact envelope", () => {
+  it("accepts eight materials at seven layers with the shared sampled catalog", () => {
     const plan = inspectLocalWasm(
       state({ selectedMaterialDirNames: eightMaterials(), materialLayerCount: 7 }),
       settings(),
     );
-    expect(plan.available).toBe(false);
+    expect(plan.available).toBe(true);
+    expect(plan.issues).toEqual([]);
     expect(plan.colorMode).toBe(ColorMode.EIGHT_COLOR);
-    expect(plan.issues).toContainEqual({
-      key: "local_wasm_issue_layer_cap",
-      detail: "8x7",
-    });
+    expect(plan.maxColorLayers).toBe(30);
+    expect(plan.colorLayers).toBe(7);
   });
 
-  it("refuses to build worker input for 6x8 and 8x7", async () => {
-    await expect(buildLocalWasmInput(
-      state({ selectedMaterialDirNames: sixMaterials(), materialLayerCount: 8 }),
-      settings(),
-    )).rejects.toThrow("local_wasm_issue_layer_cap");
-
-    await expect(buildLocalWasmInput(
-      state({ selectedMaterialDirNames: eightMaterials(), materialLayerCount: 7 }),
-      settings(),
-    )).rejects.toThrow("local_wasm_issue_layer_cap");
+  it("builds worker input for 6x8 and 8x7", async () => {
+    for (const [directories, layers] of [
+      [sixMaterials(), 8],
+      [eightMaterials(), 7],
+    ] as const) {
+      const converter = state({
+        selectedMaterialDirNames: directories,
+        materialLayerCount: layers,
+      });
+      converter.projectMaterialArchiveFile = new File(
+        [new Uint8Array([1, 2, 3])],
+        "materials.zip",
+        { type: "application/zip" },
+      );
+      converter.projectSourceKey = converterSourceKey(converter);
+      const { plan, input } = await buildLocalWasmInput(converter, settings());
+      expect(plan.colorLayers).toBe(layers);
+      expect(input.colorLayers).toBe(layers);
+    }
   });
 
   it.each([5, 7])("rejects %i materials with an actionable material-count issue", (count) => {
@@ -489,10 +496,10 @@ describe("inspectLocalWasm", () => {
     expect(plan.backingMm).toBeCloseTo(1.84);
   });
 
-  it("keeps the four-material ten-layer ceiling", () => {
+  it("accepts four materials at ten layers", () => {
     const plan = inspectLocalWasm(state({ materialLayerCount: 10 }), settings());
     expect(plan.available).toBe(true);
-    expect(plan.maxColorLayers).toBe(10);
+    expect(plan.maxColorLayers).toBe(30);
     expect(plan.colorLayers).toBe(10);
     expect(plan.backingMm).toBeCloseTo(2);
   });
@@ -538,28 +545,31 @@ describe("inspectLocalWasm", () => {
 
 describe("localMaxColorLayers", () => {
   it("exposes the validated exact layer ceiling per material count", () => {
-    expect(localMaxColorLayers(4)).toBe(10);
-    expect(localMaxColorLayers(6)).toBe(7);
-    expect(localMaxColorLayers(8)).toBe(6);
+    expect(localMaxColorLayers(4)).toBe(30);
+    expect(localMaxColorLayers(6)).toBe(30);
+    expect(localMaxColorLayers(8)).toBe(30);
     expect(localMaxColorLayers(5)).toBeNull();
     expect(localMaxColorLayers(7)).toBeNull();
   });
 });
 
 describe("localConverterStatePatch", () => {
-  it("clamps a persisted layer count to the material-count ceiling", () => {
+  it("clamps only above the shared 30-layer ceiling", () => {
+    const high = localConverterStatePatch(state({ materialLayerCount: 31 }));
+    expect(high.materialLayerCount).toBe(30);
+
     const sixPlan = localConverterStatePatch(
       state({ selectedMaterialDirNames: sixMaterials(), materialLayerCount: 9 }),
     );
-    expect(sixPlan.materialLayerCount).toBe(7);
+    expect(sixPlan.materialLayerCount).toBeUndefined();
 
     const eightPlan = localConverterStatePatch(
       state({ selectedMaterialDirNames: eightMaterials(), materialLayerCount: 8 }),
     );
-    expect(eightPlan.materialLayerCount).toBe(6);
+    expect(eightPlan.materialLayerCount).toBeUndefined();
 
     const fourPlan = localConverterStatePatch(state({ materialLayerCount: 11 }));
-    expect(fourPlan.materialLayerCount).toBe(10);
+    expect(fourPlan.materialLayerCount).toBeUndefined();
   });
 
   it("keeps persisted layer counts inside the envelope", () => {

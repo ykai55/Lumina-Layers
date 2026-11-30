@@ -2,6 +2,7 @@ import { StructureMode } from "../api/types";
 import type { ConverterState } from "../stores/converter/types";
 import { converterSourceKey } from "../stores/converter/project";
 import {
+  LOCAL_MAX_COLOR_LAYERS,
   clampLocalQuantizeColors,
   localColorModeForMaterialCount,
   localMaxColorLayers,
@@ -52,7 +53,7 @@ export function localConverterStatePatch(
     patch.materialDynamicLayerCountEnabled = false;
   }
   const layers = Number(state.materialLayerCount);
-  const maxLayers = localMaxColorLayers(materialCount) ?? 10;
+  const maxLayers = localMaxColorLayers(materialCount) ?? LOCAL_MAX_COLOR_LAYERS;
   if (!Number.isInteger(layers) || layers < 5) {
     patch.materialLayerCount = Math.min(5, maxLayers);
   } else if (layers > maxLayers) {

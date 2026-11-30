@@ -16,6 +16,7 @@ import {
 import { resolveColorMatchingWeights } from "../stores/converter/sources";
 import type { LocalWasmInput } from "./localExport";
 import {
+  LOCAL_MAX_COLOR_LAYERS,
   clampLocalQuantizeColors,
   localColorModeForMaterialCount,
   localMaxColorLayers,
@@ -189,7 +190,7 @@ export function inspectLocalWasm(
   const maxColorLayers =
     source === "local-lut"
       ? localLutColorLayers(state.color_mode)
-      : localMaxColorLayers(materialCount) ?? 10;
+      : localMaxColorLayers(materialCount) ?? LOCAL_MAX_COLOR_LAYERS;
   const colorLayers =
     source === "local-lut"
       ? localLutColorLayers(state.color_mode)

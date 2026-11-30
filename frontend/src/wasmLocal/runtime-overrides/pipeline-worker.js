@@ -18,9 +18,9 @@
  * Everything else is the kernel worker. Keep this list and the hunk table in
  * docs/local-web-reuse-audit.md A8 in sync when a change moves upstream.
  *
- * Classic worker: Pyodide + NumPy + OpenCV + Pillow + SciPy, the project's dynamic
- * candidate catalog (built on demand with catalog_builder.py), the Rust WASM
- * CIEDE2000 search, and both label sets needed by the page:
+ * Classic worker: Pyodide + NumPy + OpenCV + Pillow + SciPy, the project's
+ * shared dynamic candidate catalog (core.material_candidate_universe through
+ * local_catalog.py), the Rust WASM CIEDE2000 search, and both label sets:
  *   - target-resolution labels for the mesh, on the shared 10 px/mm grid
  *   - a display-only downsample of those labels for the interactive preview
  *
@@ -70,7 +70,6 @@ const state = {
   savedCatalog: null,
   projectCatalogs: new Map(),
   catalogBuffers: null,
-  catalogBuilderText: null,
   imageBytes: null,
   imageKey: null,
   materialsBytes: null,
@@ -235,6 +234,12 @@ const PYTHON_MODULES = [
   ["python/core/lut_details/identity.py", "/tmp/python/core/lut_details/identity.py"],
   ["python/core/lut_details/parser.py", "/tmp/python/core/lut_details/parser.py"],
   ["python/core/lut_details/service.py", "/tmp/python/core/lut_details/service.py"],
+  ["python/core/material_archive_params.py", "/tmp/python/core/material_archive_params.py"],
+  ["python/core/material_candidate_sampling.py", "/tmp/python/core/material_candidate_sampling.py"],
+  ["python/core/material_candidate_universe.py", "/tmp/python/core/material_candidate_universe.py"],
+  ["python/core/material_color_solver.py", "/tmp/python/core/material_color_solver.py"],
+  ["python/core/material_layer_dp.py", "/tmp/python/core/material_layer_dp.py"],
+  ["python/core/material_palette_order.py", "/tmp/python/core/material_palette_order.py"],
   ["python/core/native_reference.py", "/tmp/python/core/native_reference.py"],
   ["python/core/predictive_lut.py", "/tmp/python/core/predictive_lut.py"],
   ["python/core/recipe_order.py", "/tmp/python/core/recipe_order.py"],
@@ -252,6 +257,7 @@ const PYTHON_MODULES = [
   ["python/core/recipe_swatch.py", "/tmp/python/core/recipe_swatch.py"],
   ["python/utils/lut_manager.py", "/tmp/python/utils/lut_manager.py"],
   ["python/local_algorithms.py", "/tmp/python/local_algorithms.py"],
+  ["python/local_catalog.py", "/tmp/python/local_catalog.py"],
   ["python/local_five_color.py", "/tmp/python/local_five_color.py"],
   ["python/local_lut_bridge.py", "/tmp/python/local_lut_bridge.py"],
   ["python/local_pipeline.py", "/tmp/python/local_pipeline.py"],
@@ -379,18 +385,6 @@ async function ensureAssets(run) {
   }
 }
 
-async function ensureCatalogBuilder() {
-  if (state.catalogBuilderText) {
-    state.pyodide.FS.writeFile("/tmp/catalog_builder.py", state.catalogBuilderText);
-    return;
-  }
-  progress("loading catalog builder…");
-  const response = await fetch(assetUrl("catalog_builder.py"));
-  if (!response.ok) throw new Error(`catalog_builder.py: HTTP ${response.status}`);
-  state.catalogBuilderText = await response.text();
-  state.pyodide.FS.writeFile("/tmp/catalog_builder.py", state.catalogBuilderText);
-}
-
 async function ensureMaterials(config, run) {
   if (config.materialsBytes) {
     const started = now();
@@ -461,224 +455,31 @@ async function ensureImage(config, run) {
 }
 
 const CATALOG_PIPELINE = `
-import sys, json, time, zipfile, shutil, os, hashlib, traceback
-import numpy as np
-sys.path.insert(0, "/tmp")
-import catalog_builder as cb
+import json
+from local_catalog import build_catalog
 
-cfg = json.loads(CATALOG_CONFIG)
-saved_hash = str(SAVED_DESCRIPTOR_HASH or "")
-meta = {"ok": False, "source": "project", "saved_descriptor_hash": saved_hash}
-try:
-    _CATALOG_CACHE
-except NameError:
-    _CATALOG_CACHE = {}
-
-
-def catalog_key(manifest):
-    canonical = [manifest["materials"][int(index)] for index in manifest["dynamic_order"]]
-    descriptors = []
-    for material in canonical:
-        descriptors.append({
-            "directory_name": str(material["directory_name"]),
-            "name": str(material["name"]),
-            "E": [round(float(value), 6) for value in material["E"]],
-            "k": [round(float(value), 6) for value in material["k"]],
-            "C0_white": [round(float(value), 6) for value in material["C0_white"]],
-        })
-    payload = {
-        "materials": descriptors,
-        "min_layers": int(manifest["min_layers"]),
-        "max_layers": int(manifest["max_layers"]),
-        "layer_height_mm": round(float(manifest["layer_height_mm"]), 6),
-        "substrate": str(manifest["substrate"]),
-        "backing_index": int(manifest["backing_index"]),
-        "candidate_budget": int(manifest["candidate_budget"]),
-    }
-    return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
-
-
-if cfg.get("catalog_source", "project") == "project":
-    try:
-        if not os.path.exists("/tmp/lumina_materials.zip"):
-            raise RuntimeError("materials.zip is missing for catalog build")
-        root = "/tmp/lumina_materials"
-        shutil.rmtree(root, ignore_errors=True)
-        with zipfile.ZipFile("/tmp/lumina_materials.zip") as archive:
-            archive.extractall(root)
-        materials_root = os.path.join(root, "materials")
-        if not os.path.isdir(materials_root):
-            materials_root = root
-        materials = cb.load_material_package(materials_root)
-
-        selected = cfg.get("selected_material_directories") or []
-        order_matched = False
-        if selected:
-            by_dir = {material.directory_name: material for material in materials}
-            ordered = [by_dir[name] for name in selected if name in by_dir]
-            if len(ordered) == len(materials):
-                materials = ordered
-                order_matched = True
-
-        manifest = cb.build_manifest(
-            materials,
-            min_layers=int(cfg["min_layers"]),
-            max_layers=int(cfg["max_layers"]),
-            layer_height_mm=float(cfg["layer_height_mm"]),
-            substrate="white",
-            backing_index=cfg.get("backing_index"),
-            candidate_budget=int(cfg.get("candidate_budget", 1048576)),
-        )
-        manifest["lab_mode"] = "opencv"
-        key = catalog_key(manifest)
-        canonical = [manifest["materials"][int(index)] for index in manifest["dynamic_order"]]
-        meta.update({
-            "key": key,
-            "descriptor_hash": key,
-            "descriptor_match_saved": key == saved_hash if saved_hash else None,
-            "rows": None,
-            "dynamic_order": [int(value) for value in manifest["dynamic_order"]],
-            "enum_to_dynamic": [int(value) for value in manifest["enum_to_dynamic"]],
-            "backing_index_canonical": int(manifest["backing_index"]),
-            "backing_index_user": int(manifest["dynamic_order"][int(manifest["backing_index"])]),
-            "min_layers": int(manifest["min_layers"]),
-            "max_layers": int(manifest["max_layers"]),
-            "recipes_width": int(manifest["max_layers"]),
-            "layer_height_mm": float(manifest["layer_height_mm"]),
-            "candidate_budget": int(manifest["candidate_budget"]),
-            "material_order_matched": bool(order_matched),
-            "materials": [material.descriptor() for material in materials],
-            "material_palette": [
-                {
-                    "directory_name": material.directory_name,
-                    "name": material.name,
-                    "estimated_rgb": (
-                        [int(value) for value in material.estimated_rgb]
-                        if material.estimated_rgb is not None
-                        else None
-                    ),
-                }
-                for material in materials
-            ],
-            "canonical_materials": [
-                {
-                    "directory_name": material["directory_name"],
-                    "name": material["name"],
-                    "E": material["E"],
-                    "k": material["k"],
-                    "C0_white": material["C0_white"],
-                }
-                for material in canonical
-            ],
-        })
-
-        cached = _CATALOG_CACHE.get(key)
-        if cached is not None:
-            meta.update(cached)
-            meta["cache_hit"] = True
-            meta["ok"] = True
-        else:
-            started = time.perf_counter()
-            result, timings = cb.build_from_manifest(manifest, lab_mode="opencv")
-            build_seconds = time.perf_counter() - started
-            out_dir = os.path.join("/tmp/integration_catalog", key)
-            os.makedirs(out_dir, exist_ok=True)
-            paths = {
-                "srgb": os.path.join(out_dir, "candidate_srgb.u8"),
-                "lab": os.path.join(out_dir, "candidate_lab.f64"),
-                "recipes": os.path.join(out_dir, "candidate_recipes.i32"),
-                "min_counts": os.path.join(out_dir, "min_counts.i16"),
-                "reachable": os.path.join(out_dir, "max_reachable.u8"),
-            }
-            result.score_srgb.astype(np.uint8).tofile(paths["srgb"])
-            result.score_lab.astype("<f8").tofile(paths["lab"])
-            result.print_recipes.astype("<i4").tofile(paths["recipes"])
-            result.minimum_actual_layer_counts.astype("<i2").tofile(paths["min_counts"])
-            result.max_layer_reachable.astype(np.uint8).tofile(paths["reachable"])
-            rows = int(result.score_srgb.shape[0])
-            array_sha256 = {
-                "score_srgb": hashlib.sha256(result.score_srgb.tobytes()).hexdigest(),
-                "score_lab": hashlib.sha256(result.score_lab.tobytes()).hexdigest(),
-                "print_recipes_canonical": hashlib.sha256(result.print_recipes.tobytes()).hexdigest(),
-                "minimum_actual_layer_counts": hashlib.sha256(
-                    result.minimum_actual_layer_counts.tobytes()
-                ).hexdigest(),
-                "max_layer_reachable": hashlib.sha256(
-                    result.max_layer_reachable.astype(np.uint8).tobytes()
-                ).hexdigest(),
-            }
-            digest = hashlib.sha256()
-            digest.update(str(rows).encode("ascii"))
-            for array in (
-                result.score_srgb,
-                result.score_lab,
-                result.print_recipes,
-                result.minimum_actual_layer_counts,
-                result.max_layer_reachable.astype(np.uint8),
-            ):
-                digest.update(np.ascontiguousarray(array).tobytes())
-            cached = {
-                "rows": rows,
-                "rows_before_dedup": int(result.metadata["candidate_count_before_dedup"]),
-                "array_sha256": array_sha256,
-                "catalog_hash": digest.hexdigest(),
-                "build_seconds": build_seconds,
-                "layers": timings.layers,
-                "dedup_seconds": timings.dedup_seconds,
-                "lab_seconds": timings.lab_seconds,
-                "output_dir": out_dir,
-                "paths": paths,
-                "recipes_width": int(result.print_recipes.shape[1]),
-                "source": "project",
-            }
-            _CATALOG_CACHE[key] = cached
-            meta.update(cached)
-            meta["cache_hit"] = False
-            meta["ok"] = True
-            del result, timings
-    except Exception as error:
-        meta.update({
-            "ok": False,
-            "source": "project",
-            "fallback": "saved",
-            "reason": f"{type(error).__name__}: {error}",
-            "traceback": traceback.format_exc()[-4000:],
-        })
-else:
-    meta.update({
-        "ok": True,
-        "source": "saved",
-        "key": "saved:43345",
-        "descriptor_hash": saved_hash,
-        "descriptor_match_saved": None,
-        "cache_hit": True,
-    })
-
-__catalog_meta_json = json.dumps(meta)
+__catalog_meta_json = build_catalog(
+    "/tmp/lumina_materials.zip",
+    CATALOG_CONFIG,
+    "/tmp/integration_catalog",
+)
 __catalog_meta_json
 `;
 
 async function buildProjectCatalog(config, run) {
   const pyodide = state.pyodide;
-  await ensureCatalogBuilder();
   if (!state.materialsBytes) throw new Error("project materials are missing");
   pyodide.FS.writeFile("/tmp/lumina_materials.zip", state.materialsBytes);
   pyodide.globals.set("CATALOG_CONFIG", JSON.stringify({
-    catalog_source: "project",
     selected_material_directories: config.selectedMaterialDirectories,
     min_layers: config.minCap,
     max_layers: config.maxCap,
     layer_height_mm: config.project?.settings?.layerHeightMm || 0.08,
+    substrate: "white",
     backing_index: config.backingIndex,
-    candidate_budget: 1048576,
+    saved_descriptor_hash: state.savedCatalogInfo?.descriptor_hash || "",
   }));
-  pyodide.globals.set(
-    "SAVED_DESCRIPTOR_HASH",
-    state.savedCatalogInfo?.descriptor_hash || "",
-  );
-  progress("catalog: building project catalog (Beer-Lambert + OpenCV Lab)…");
+  progress("catalog: building shared dynamic candidate catalog…");
   const heapBefore = pyodide._module ? pyodide._module.HEAPU8.length : null;
   const started = now();
   const raw = await pyodide.runPythonAsync(CATALOG_PIPELINE);

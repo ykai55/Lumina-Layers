@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import core.material_candidate_universe as universe
 import core.material_dynamic_catalog_cache as catalog_cache
 import core.material_dynamic_solver as dynamic_solver
 import core.material_lut_provider as material_provider
@@ -408,7 +409,7 @@ def test_dynamic_build_reduces_prediction_blocks_in_source_order(
     def loader(_materials, layer_count, *_args):
         return runtimes[layer_count], 8
 
-    forward = dynamic_solver.forward_batch_model
+    forward = universe.forward_batch_model
     recipes = np.array([[0] * 6, [0] + [1] * 5, [0] * 6, [0] * 6, [1] * 6, [0] * 6])
     from core.material_color_solver import linear_to_srgb_uint8
 
@@ -422,7 +423,7 @@ def test_dynamic_build_reduces_prediction_blocks_in_source_order(
         return forward(block, *args)
 
     monkeypatch.setattr(dynamic_solver, "_CATALOG_BUILD_BLOCK_ROWS", 2, raising=False)
-    monkeypatch.setattr(dynamic_solver, "forward_batch_model", bounded_forward)
+    monkeypatch.setattr(universe, "forward_batch_model", bounded_forward)
     result, before_count, _layers = dynamic_solver._build_dynamic_candidate_catalog_from_runtimes(
         materials, 0, 0.08, "white", config, loader,
     )

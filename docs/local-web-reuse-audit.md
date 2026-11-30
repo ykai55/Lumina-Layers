@@ -1,4 +1,4 @@
-# Local Web Reuse Audit (A2–A6, A8)
+# Local Web Reuse Audit (A2–A6, A8–A9)
 
 Date: 2026-11-30. Read-only audit against `c16c2b6`. A1 (3D viewer reuse) is
 handled separately and is in progress.
@@ -585,7 +585,106 @@ Summary by disposition:
 No patch-application system was added: the lock makes the whole-file override
 reproducible, and the hunk table makes it reviewable.
 
-## Remaining runtime reimplementations (A9–A14)
+## A9 — dynamic candidate catalog
+
+Status: Done on `ykai55/fix/local-candidate-catalog`.
+
+The browser no longer owns a candidate-catalog implementation. The pipeline
+worker extracts `materials.zip`, calls `local_catalog.build_catalog()`, and
+that bridge calls the shared pure module
+`core/material_candidate_universe.py`. The kernel
+`integration-app/catalog_builder.py` is no longer copied by
+`sync-wasm-local.mjs`; the generated runtime has no `catalog_builder.py`
+entry, and the worker has no `ensureCatalogBuilder` fetch or
+`catalogBuilderText` state.
+
+Backend path (identical for desktop conversion and the browser bridge):
+
+1. `core.material_dynamic_solver.load_or_build_persistent_dynamic_catalog`
+   builds the cache key and calls
+   `_build_dynamic_candidate_catalog_from_runtimes`.
+2. Each layer is loaded by
+   `core.material_lut_provider.load_dynamic_candidate_runtime` with
+   `MaterialCandidateCacheConfig.persisted_for_budget(per_layer_budget)`.
+   Fixed-layer local generation uses a one-layer span, so
+   `per_layer_budget = PREVIEW_SAFE_CANDIDATE_BUDGET = 1_048_576`; wide
+   dynamic ranges share the same base budget through
+   `dynamic_per_layer_candidate_budget`.
+3. `build_material_candidate_runtime` sorts the palette with
+   `canonical_palette_order` (six-decimal optical fingerprint) and
+   `select_candidate_recipes` produces the rows:
+   - `M ** N <= budget`: the complete little-endian recipe space in
+     `_recipe_space_chunk` order;
+   - otherwise: pinned uniform rows plus pair-ramp anchors, then
+     deterministic SciPy Sobol chunks. Seed is `0` by default; each chunk uses
+     `seed + chunk_index`, `batch_recipe_count = 524_288`, and the preview
+     budget's evaluated-candidate multiplier is `8`. A 64³ Lab-cell selector
+     replaces duplicate-cell rows while keeping pinned anchors; layer counts
+     at or above `layer_dp_min_layer_count = 11` use the shared layer DP.
+4. The dynamic catalog uses `dynamic_material_canonical_order`
+   (case-folded directory/name plus optical fingerprint). Runtime recipes are
+   mapped from optical enumeration order through
+   `canonical_palette_order`, padded at the bottom with the backing index to
+   `max_layer_count`, simulated with `forward_batch_model`, converted with
+   `linear_to_srgb_uint8`, and deduplicated by packed 24-bit RGB in ascending
+   layer order. `max_layer_reachable`, `minimum_actual_layer_counts`,
+   `source_indices`, and OpenCV float32 `rgb_to_lab` values follow the existing
+   builder. `load_or_build_persistent_dynamic_catalog` remaps recipes to user
+   order for callers.
+
+Pyodide-safe versus backend-only:
+
+- Shared and imported by the browser: palette descriptors/orders, exact recipe
+  chunks, ramp anchors, low-discrepancy sampling, affine forward prediction,
+  Lab-cell selection, packed-RGB deduplication, catalog rows, and the layer DP.
+  They use NumPy, SciPy QMC and OpenCV only.
+- Backend-only and not imported by the bridge: the persistent catalog cache
+  (`material_dynamic_catalog_cache`), candidate-runtime disk load/save,
+  thread-pool worker selection, worker diagnostics/logging, inverse
+  refinement, and the KDTree lookup runtime. The bridge passes
+  `worker_count=1` so Pyodide never starts a thread pool; chunk order and all
+  output arrays are independent of that count.
+
+Deleted local code:
+
+- `integration-app/catalog_builder.py` (743 lines) is no longer part of the
+  runtime.
+- The worker's embedded Python catalog pipeline, `ensureCatalogBuilder`,
+  hardcoded `candidate_budget: 1048576`, and its own enumeration, Beer-Lambert
+  prediction, packed-RGB deduplication and dynamic-order helpers.
+- The per-material `LOCAL_MAX_COLOR_LAYERS` map (4→10, 6→7, 8→6) and its UI
+  copy. The local ceiling is now the backend dynamic-catalog limit (30), and
+  6×8/8×7 use the shared sampled universe instead of being rejected.
+
+Parity evidence:
+
+- `tests/test_material_candidate_universe_unit.py` freezes the pre-refactor
+  SHA-256 of runtime recipes, predicted sRGB/Lab, pin masks, catalog recipes,
+  Lab, counts, reachability and source indices for 4×10 (exact) and 6×8/8×7
+  (sampled at the full 1,048,576 budget).
+- `frontend/src/wasmLocal/__tests__/localCatalog.test.ts` runs the real
+  `local_catalog.build_catalog` bridge in CPython and compares rows, colors,
+  Lab, recipes, counts, reachability, dynamic order and `enum_to_dynamic` with
+  the backend dynamic catalog for the four-material fixture and synthetic
+  6×8/8×7 palettes.
+- SciPy 1.14.1 (the pinned Pyodide wheel) and SciPy 1.18.1 (the backend venv)
+  produce identical sampled recipe streams for every 6×8/8×7 chunk seed used
+  by the 1,048,576 budget, so the sampled rows do not depend on the host SciPy
+  version.
+- Chromium 156 CDP on a fresh static port (`18991`, no API proxy): 4×5, 6×5,
+  8×5, 4×10, 6×8 and 8×7 material generation completed in the dark theme; both
+  2D and 3D views rendered; every downloaded Production 3MF had the expected
+  material component count and bounding box. No `/api`, `/health`, `/convert`
+  or `/extractor` request was observed. Measured total times were 6.94/6.93/
+  6.95 s for 4/6/8×5, 7.77 s for 4×10, and 14.82/14.37 s for 6×8/8×7 (6×8
+  pipeline 12.57 s, 8×7 pipeline 12.22 s). These are measurements, not
+  limits.
+
+Remaining A9 boundary: the browser bridge still owns archive extraction,
+MEMFS paths, array hashing and the worker metadata contract; those are
+browser-only infrastructure, not candidate logic.
+
+## Remaining runtime reimplementations (A10–A14)
 
 The A1–A8 audit covered the app-side `wasmLocal` modules and the two tracked
 worker overrides. It did not cover the kernel runtime that `sync-wasm-local`
@@ -595,7 +694,6 @@ implementations found there.
 
 | ID | Local implementation | Reuse target | Blocker / note | Priority |
 |---|---|---|---|---|
-| A9 catalog builder | `integration-app/catalog_builder.py` (743 lines) reimplements the backend dynamic candidate catalog and owns `DEFAULT_CANDIDATE_BUDGET = 1_048_576` | `core/material_candidate_cache.py`, `core/material_dynamic_solver.py`, `core/material_candidate_sampling.py`, `core/material_color_solver.py` | Backend modules use numba/thread pools/disk caches; extract the pure NumPy catalog/sampling path and share it. Until then 6×8, 8×7 and the 30-layer dynamic solve stay local-policy decisions. | P0 |
 | A10 mesher | `integration-app/mesher.mjs` (1,155 lines) builds layer-stack meshes in JS | `core/layered_meshing.py` (2,229 lines), `core/mesh_export_parts.py` | Backend uses trimesh, scipy.ndimage/sparse and optional numba. Decide between extracting the pure rectangle/split algorithm into a shared module, compiling the backend mesher to WASM, or explicitly keeping a browser mesher as a product boundary. | P1 |
 | A11 FatCat/3MF project composition | `frontend/src/wasmLocal/localExport.ts` builds the project/model request; `integration-app/vendor/fatcat/fatcat_compose.py` composes metadata with hardcoded `BambuStudio` / `02.09.01.70` | `utils/fatcat_metadata.py`, `utils/bambu_3mf_writer.py`, `utils/merged_bambu_3mf_writer.py`, `core/custom_3mf_templates.py` | The Pyodide FatCat wheel has multi-slicer target data, but the local composer is Bambu-only. This is the main blocker for P1-10 Orca targets and custom templates. | P0 for P1-10 |
 | A12 LUT metadata helpers | `local_lut_bridge.py` `_channel_count_for_mode`, `_reconcile_npy_color_mode`, `_slot_definition`, `_swatches` | `utils/lut_manager.py` color-mode inference and `config.ColorSystem` slots/palette | Mostly small metadata mapping; move shared decisions into the manager/config instead of keeping a second mode/slot table. | P2 |
@@ -609,9 +707,10 @@ What is **not** a reimplementation:
 - `local_five_color.py` queries call `ColorQueryEngine` and `core/recipe_swatch.py`.
 - IndexedDB, Service Worker, browser ZIP, canvas/GLB and worker transport are browser-only infrastructure.
 
-Recommended order change: resolve A9 before any 6×8/8×7/30-layer work, and
-resolve A11 before P1-10. A10 needs a separate decision because the backend
-mesher depends on trimesh/numba and cannot be copied into Pyodide as-is.
+A9 is done: 6×8 and 8×7 now use the shared sampled catalog, and the local
+layer ceiling is the backend's 30-layer dynamic limit. Keep A11 before P1-10.
+A10 needs a separate decision because the backend mesher depends on
+trimesh/numba and cannot be copied into Pyodide as-is.
 
 ## Recommended order
 
@@ -624,7 +723,9 @@ mesher depends on trimesh/numba and cannot be copied into Pyodide as-is.
    worker K-Means with the shared pipeline.
 4. A8 lock/check and hunk audit done; shrink the overrides as the upstream
    blocks land.
-5. Resume P1-9 five-color/merge/compare only after A4 is stable.
+5. ~~A9 dynamic candidate catalog~~ — done. 6×8/8×7 use the shared sampled
+   universe and the local layer ceiling is 30.
+6. Resume P1-9 five-color/merge/compare only after A4 is stable.
 
 ## Files that can be deleted after the corresponding bridge
 
@@ -637,6 +738,13 @@ After A4 (done): `localLutParser.ts`, `localLutApply.ts`,
 After A2/A3: the cleanup and dynamic-range blocks in the worker override and
 their source-slice tests are deleted (done on
 `ykai55/fix/local-pyodide-bridges`).
+
+After A9 (done): `integration-app/catalog_builder.py` is deleted from the
+kernel runtime source and the generated public tree; the worker's embedded
+catalog pipeline is gone. There is no local replacement module. The only new
+files are the shared `core/material_palette_order.py`,
+`core/material_candidate_universe.py`, `core/material_archive_params.py` and
+the thin browser bridge `python-bridge/local_catalog.py`.
 
 After A8 upstreaming: `runtime-overrides/pipeline-worker.js`,
 `runtime-overrides/mesh-worker.js`, and the whole-file `OVERRIDES` logic in
@@ -660,3 +768,10 @@ After A8 upstreaming: `runtime-overrides/pipeline-worker.js`,
   when the LUT loading path changes.
 - The browser path runs the shared K-Means quantizer through Pyodide, including
   the LUT-constrained branch; there is no local K-Means fork.
+- The candidate bridge must keep the backend seed (`0`), `batch_recipe_count`
+  (`524_288`), pool multiplier and dynamic order. `execution_rows` and the
+  worker count may change without changing bytes; changing the chunk size
+  changes the seeded Sobol stream.
+- `core/material_palette_order.py` is the single source for material
+  descriptors, optical order and dynamic order. Do not reintroduce local
+  hashing or recipe-column ordering in the worker or bridge.

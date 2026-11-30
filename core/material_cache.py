@@ -46,6 +46,13 @@ from scipy.spatial.distance import cdist
 
 from config import MATERIALS_DIR
 from api.structured_logging import get_logger
+from core.material_palette_order import (
+    canonical_palette_order,
+    describe_material,
+    describe_palette,
+    legacy_material_enumeration_key as _legacy_material_enumeration_key,
+    pack_srgb as _pack_srgb,
+)
 from core.material_color_solver import (
     ALLOWED_LAYER_HEIGHTS_MM,
     DEFAULT_SUGGEST_MIN_SPACING,
@@ -149,8 +156,6 @@ CACHE_SCHEMA_VERSION: str = "2.0"
 CACHE_SOLVER_VERSION: str = "continuous-lab-v2"
 CACHE_SUBDIR: str = "_solver_cache"
 
-_PARAMETER_DECIMALS: int = 6
-
 _CHUNK_TARGET_BYTES: int = 64 * 1024 * 1024
 """Local temporary-array target for one build chunk."""
 
@@ -170,83 +175,6 @@ def _is_exact_mode_eligible(num_materials: int, layer_count: int) -> bool:
     if num_materials ** layer_count > EXACT_MODE_MAX_COMBINATIONS:
         return False
     return True
-
-
-# ---------------------------------------------------------------------------
-# Effective material descriptors
-# ---------------------------------------------------------------------------
-
-
-def describe_material(mat: MaterialParams) -> dict[str, Any]:
-    """Describe stable identity and effective Beer-Lambert parameters.
-    描述稳定耗材身份与有效 Beer-Lambert 参数。
-
-    Preserve the existing six-decimal cache equivalence for fitted parameters.
-    保留拟合参数现有的六位小数缓存等价规则。
-
-    Args:
-        mat: Material identity and optical parameters. 耗材身份与光学参数。
-
-    Returns:
-        dict[str, Any]: JSON-compatible effective descriptor.
-            可 JSON 序列化的有效参数描述。
-    """
-    return {
-        "directory_name": str(mat.directory_name),
-        "name": str(mat.name),
-        "E": [round(float(v), _PARAMETER_DECIMALS) for v in mat.E.tolist()],
-        "k": [round(float(v), _PARAMETER_DECIMALS) for v in mat.k.tolist()],
-        "C0_white": [
-            round(float(v), _PARAMETER_DECIMALS) for v in mat.C0_white.tolist()
-        ],
-    }
-
-
-def describe_palette(materials: list[MaterialParams]) -> list[dict[str, Any]]:
-    """Return directly comparable descriptors in established recipe order.
-    按既有配方顺序返回可直接比较的耗材描述。
-
-    Materials with equal optical parameters keep their original input order.
-    光学参数相同的耗材保持原输入顺序。
-
-    Args:
-        materials: Non-empty material palette. 非空耗材列表。
-
-    Returns:
-        list[dict[str, Any]]: Descriptors in canonical recipe-column order.
-            按规范配方列顺序排列的耗材描述。
-    """
-    if not materials:
-        raise ValueError("Cannot describe an empty palette")
-    return [describe_material(materials[i]) for i in canonical_palette_order(materials)]
-
-
-def _legacy_material_enumeration_key(mat: MaterialParams) -> str:
-    """Preserve the numerical algorithm's established material ordering only.
-
-    Bounded sampling and equal-color recipe choices depend on this historical
-    order. It is never a cache identity, filename, or equality check.
-    """
-    descriptor = describe_material(mat)
-    optical_parameters = {
-        field: descriptor[field] for field in ("E", "k", "C0_white")
-    }
-    serialized = json.dumps(optical_parameters, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
-
-
-def canonical_palette_order(materials: list[MaterialParams]) -> list[int]:
-    """Return the established enumeration and sampling order of material indices.
-    返回既有枚举与采样算法使用的耗材索引顺序。
-
-    Preserve historical optical-parameter ordering and stable input ties so
-    existing color results and physical recipes remain unchanged. Cache reuse
-    separately compares full material descriptors directly.
-    保留历史光学参数排序与输入顺序并列规则，使颜色结果和物理配方保持不变。
-    缓存复用另行直接比较完整耗材描述。
-    """
-    enumeration_keys = [_legacy_material_enumeration_key(material) for material in materials]
-    return sorted(range(len(materials)), key=lambda i: enumeration_keys[i])
 
 
 # ---------------------------------------------------------------------------
@@ -1655,11 +1583,6 @@ def _linear_to_lab(linear_rgb: np.ndarray) -> np.ndarray:
     srgb = linear_to_srgb_float(linear_rgb).astype(np.float32, copy=False)
     lab = cv2.cvtColor(srgb.reshape(-1, 1, 3), cv2.COLOR_RGB2LAB)
     return lab.reshape(-1, 3).astype(np.float64, copy=False)
-
-
-def _pack_srgb(srgb: np.ndarray) -> np.ndarray:
-    values = srgb.astype(np.uint64, copy=False)
-    return (values[:, 0] << 16) | (values[:, 1] << 8) | values[:, 2]
 
 
 def _groupby_argmin(

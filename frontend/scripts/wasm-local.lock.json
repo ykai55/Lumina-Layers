@@ -3,7 +3,6 @@
   "kernel": {
     "data/target_lab.f64": "408c6e17e108f048b23efd72b263a8d1b253cdf6b759b0361f5188660eeb921a",
     "data/target_srgb.u8": "c69820e82f41cacbe11756beffd935d857ca93533c774e0d71f682a263d69a60",
-    "integration-app/catalog_builder.py": "7b53e6c705f0d39f1dbbc53e40ffd58fd26b56475607044cc149c1a83155b9e5",
     "integration-app/mesh-worker.js": "34616c26979d9d7ae4cbbc350bd07f54e3e646fc20aee37296611de794b1020b",
     "integration-app/mesher.mjs": "a7b2c347e76e43abc6098e54e2812bae23a7070f05419fd9256560965b506d7b",
     "integration-app/offline-runtime/vendor/LICENSES.md": "2233e2069a2d077e2ce464bfb29057c608540156a6597e4134799580ad19fadf",
@@ -53,10 +52,9 @@
   "overrides": {
     "src/wasmLocal/runtime-overrides/mesh-roles.mjs": "cc64b27ed600c4b2dc131f85a61a4a718cff74c56c4420acd06909e809768045",
     "src/wasmLocal/runtime-overrides/mesh-worker.js": "b1f1564b1d054795f06846e2140a8514f6468491c50e4e74bee5ba8987205761",
-    "src/wasmLocal/runtime-overrides/pipeline-worker.js": "4cb7888058354c2600bf40b07ab6af355cf10f46ab6a440a417613aa4ce97b06"
+    "src/wasmLocal/runtime-overrides/pipeline-worker.js": "01a69bd41029346e080d417652101dde027f3a8dc472b32a4041d9fe4d7b062c"
   },
   "generated": {
-    "catalog_builder.py": "7b53e6c705f0d39f1dbbc53e40ffd58fd26b56475607044cc149c1a83155b9e5",
     "data/target_lab.f64": "408c6e17e108f048b23efd72b263a8d1b253cdf6b759b0361f5188660eeb921a",
     "data/target_srgb.u8": "c69820e82f41cacbe11756beffd935d857ca93533c774e0d71f682a263d69a60",
     "mesh-roles.mjs": "cc64b27ed600c4b2dc131f85a61a4a718cff74c56c4420acd06909e809768045",
@@ -86,7 +84,7 @@
     "offline-runtime/vendor/python-packages/colormath-3.0.0-py3-none-any.whl": "2eae5aee7d0736b43c6bcd9bb3248dca34f0b1d02c5b1a22aabf8335cf8bbbc9",
     "offline-runtime/vendor/python-packages/networkx-3.4.2-py3-none-any.whl": "df5d4365b724cf81b8c6a7312509d0c22386097011ad1abe274afd5e9d3bbc5f",
     "offline-runtime/vendor/python-packages/SHA256SUMS": "92d8ec369ad6613a358a16799177fc9694e3453343c003b38f09a596c1617f34",
-    "pipeline-worker.js": "4cb7888058354c2600bf40b07ab6af355cf10f46ab6a440a417613aa4ce97b06",
+    "pipeline-worker.js": "01a69bd41029346e080d417652101dde027f3a8dc472b32a4041d9fe4d7b062c",
     "python/api/structured_logging.py": "c9a786f87c3157ff3ff30cdddc8e4239901a442f09a57e1efd4b7fc3929a8157",
     "python/assets/lut_details_aliases.json": "bedb6d17f9c6b75b5cd0fe6f7b6057d38c6e853fd4844d5f41113deabbb28bcd",
     "python/assets/smart_5color_stacks.npy": "ec9866d9570a74a6c41477e77290f5eb1563d225dca6d71d4acaa0d374aba605",
@@ -107,6 +105,12 @@
     "python/core/lut_details/parser.py": "fd8907bdf9188702531083c5d293788347ee69c3883dc8c40258a1daeb892ac0",
     "python/core/lut_details/service.py": "569650e7b312431bcd3edfd6ced11d4725706cfe35ca9e00a618fb73d887add0",
     "python/core/lut_merger.py": "bed71010f62885adcc8a842bbda1ada56d9a9797494fd3d6ac2c7cc7b8991438",
+    "python/core/material_archive_params.py": "75a29b3d13d39540f76ed23fd0aa5d7f9ed45492c2315ee3dadc24933270fbc6",
+    "python/core/material_candidate_sampling.py": "25813cef1bb6581d6cdbd08aca7eabf5ac799970cdbf7b75015022536cb595a3",
+    "python/core/material_candidate_universe.py": "f4abbd88657b0dcdabca0282828723a5a304f87d23903d6adffc64ab4a295288",
+    "python/core/material_color_solver.py": "9a8bd822fd0fb3cb61a663e5477e1f8a0897424fe76fd36b134a43bb725f4a2d",
+    "python/core/material_layer_dp.py": "2c831bb574f2a311f7e11c57d5d923d014610a72dc7d27775efd1a810d49016e",
+    "python/core/material_palette_order.py": "29eabd61b059fcc5f782cfd4adbc00f71bf2161d2f7155d5847c1dfbce27b646",
     "python/core/native_reference.py": "5d5f65b7d7ebca0ba4e5d2f8cd6c5ec94e6d32522ca39315e75b04bc8eb90fb8",
     "python/core/pipeline/__init__.py": "1454d9f7621a0493d6e6712623abdd50ff6f326a6541e7293835cead0b79b7fc",
     "python/core/pipeline/preview_color_utils.py": "125385d791712a50f4e5990dcf45e963b615df8ae37823378fee8a3b602cc84e",
@@ -123,6 +127,7 @@
     "python/core/recipe_order.py": "ac302755f7a7e361bf20b11226eb72e748baa5b44047d61d6e1897962448d727",
     "python/core/recipe_swatch.py": "d82892ae295fa03b0c2fcefa1e002463e67e18345c05a307564d24d04343dff6",
     "python/local_algorithms.py": "9fbca29df836f36577a889bf04fe73b4b753618f92ad7c19970342d4eef6a80c",
+    "python/local_catalog.py": "f990ace7935ee508c15bb03505ba46b3cc72188f375e0988de28417bc269400f",
     "python/local_five_color.py": "133ddc61a73d3dc894eb8a64d4918b0fa2749c8267dfab9a4bd4fef055921c59",
     "python/local_lut_bridge.py": "14beae29622d3c95dfdf0fbba573660a19565de95ae45055a9aa0f5a6b41d573",
     "python/local_pipeline.py": "7adc9dfef5b91ea8225a2d1c55be75524f6b498dcb609e63a1e93729371c4eb6",

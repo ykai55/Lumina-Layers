@@ -23,9 +23,13 @@ import numpy as np
 
 from api.structured_logging import get_logger
 from api.worker_diagnostics import report_worker_stage
-from core.material_cache import (
-    _find_cache_record, _legacy_material_enumeration_key, _pack_srgb, describe_material,
-    default_cache_directory,
+from core.material_cache import _find_cache_record, default_cache_directory
+from core.material_palette_order import (
+    describe_material,
+    dynamic_material_canonical_order,
+    pack_srgb as _pack_srgb,
+    serialized_material as _serialized_material,
+    validate_materials as _validate_materials,
 )
 from core.material_candidate_cache import HYBRID_CANDIDATE_ALGORITHM_VERSION
 from core.material_color_solver import MaterialParams, rgb_to_lab
@@ -156,72 +160,10 @@ def _catalog_colors(catalog: DynamicCandidateCatalog) -> DynamicCatalogColors:
     )
 
 
-def _validate_materials(materials: list[MaterialParams]) -> None:
-    if not isinstance(materials, list) or not materials:
-        raise ValueError("materials must be a non-empty list")
-    if not all(isinstance(material, MaterialParams) for material in materials):
-        raise TypeError("materials must contain MaterialParams values")
-
-
-def _serialized_material(material: MaterialParams) -> str:
-    return json.dumps(describe_material(material), sort_keys=True, separators=(",", ":"))
-
-
 def _serialized_palette(materials: list[MaterialParams]) -> str:
     descriptors = [describe_material(materials[index])
                    for index in dynamic_material_canonical_order(materials)]
     return json.dumps(descriptors, sort_keys=True, separators=(",", ":"))
-
-
-def _legacy_dynamic_enumeration_key(material: MaterialParams) -> str:
-    """Preserve the historical dynamic recipe order, never cache identity.
-
-    Equal optical results retain the same physical material choice. Cache
-    records instead compare the complete saved descriptors directly.
-    """
-    payload = {
-        "directory_name": str(material.directory_name).strip().casefold(),
-        "name": str(material.name).strip().casefold(),
-        "optical_fingerprint": _legacy_material_enumeration_key(material),
-    }
-    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
-
-
-def dynamic_material_canonical_order(
-    materials: list[MaterialParams],
-) -> tuple[int, ...]:
-    """Return identity-safe canonical indices for dynamic catalog building.
-
-    返回用于动态目录构建的身份安全规范索引。
-
-    Args:
-        materials: Non-empty material palette in current user order. 当前用户
-            顺序的非空耗材列表。
-
-    Returns:
-        tuple[int, ...]: Original palette indices sorted by stable material
-            identity and optical properties. 按稳定耗材身份和光学参数排序后的
-            原始列表索引。
-
-    Raises:
-        TypeError: If an entry is not a ``MaterialParams`` instance. 列表项
-            不是 ``MaterialParams`` 实例。
-        ValueError: If ``materials`` is not a non-empty list or contains
-            duplicate material identities. ``materials`` 不是非空列表，或包含
-            重复耗材身份。
-    """
-
-    _validate_materials(materials)
-    identities = [
-        _serialized_material(material) for material in materials
-    ]
-    if len(identities) != len(set(identities)):
-        raise ValueError(
-            "dynamic material catalog does not support duplicate material identities"
-        )
-    enumeration_keys = [_legacy_dynamic_enumeration_key(material) for material in materials]
-    return tuple(sorted(range(len(materials)), key=lambda index: enumeration_keys[index]))
 
 
 def build_dynamic_catalog_cache_key(

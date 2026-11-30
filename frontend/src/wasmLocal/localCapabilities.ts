@@ -7,16 +7,12 @@ import { ColorMode } from "../api/types";
 export const LOCAL_MATERIAL_COUNTS = [4, 6, 8] as const;
 
 /**
- * Highest fixed colour-layer count validated for each supported material
- * count. 4x10 is the existing baseline ceiling; the exact catalogue envelope
- * is 6x7 and 8x6. The next step, 6x8 and 8x7, exceeds the current 1,048,576
- * per-layer candidate budget and stays rejected until that budget is raised.
+ * Highest fixed colour-layer count validated for the supported material
+ * counts. The browser uses the shared exact-or-sampled candidate universe, so
+ * the ceiling is the backend dynamic-catalog limit (30), not the old
+ * per-material exact-enumeration budget.
  */
-export const LOCAL_MAX_COLOR_LAYERS: Record<number, number> = {
-  4: 10,
-  6: 7,
-  8: 6,
-};
+export const LOCAL_MAX_COLOR_LAYERS = 30;
 
 /** The picker accepts up to 8 so every supported palette is reachable. */
 export const LOCAL_MAX_SELECTABLE_MATERIALS = 8;
@@ -106,7 +102,7 @@ export function clampLocalQuantizeColors(count: number): number {
 }
 
 export function localMaxColorLayers(count: number): number | null {
-  return localSupportsMaterialCount(count) ? LOCAL_MAX_COLOR_LAYERS[count] ?? null : null;
+  return localSupportsMaterialCount(count) ? LOCAL_MAX_COLOR_LAYERS : null;
 }
 
 /**

@@ -9,8 +9,6 @@ import json
 import os
 import time
 import uuid
-from collections import deque
-from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -26,53 +24,33 @@ from core.material_cache import (
     default_cache_directory,
     _find_cache_record,
 )
-from core.material_candidate_sampling import (
-    CandidateRecipeBatch,
-    _low_discrepancy_recipes,
-    _pair_ramp_recipes,
-    _recipe_space_chunk,
-    _safe_total_count,
-    _uniform_recipes,
-    _unique_rows_preserve_order,
+from core.material_candidate_universe import (
+    DEFAULT_PERSISTED_CANDIDATE_BUDGET,
+    LEGACY_PERSISTED_CANDIDATE_BUDGET,
+    MAX_PERSISTED_CANDIDATE_BUDGET,
+    PREVIEW_SAFE_CANDIDATE_BUDGET,
+    QUALITY_8M_CANDIDATE_BUDGET,
+    RECOMMENDED_PERSISTED_CANDIDATE_BUDGET,
+    candidate_pool_multiplier_for_budget as _candidate_pool_multiplier_for_budget,
+    recipe_dtype_for_material_count as _recipe_dtype_for_material_count,
+    select_candidate_recipes,
 )
 from core.material_color_solver import (
     ColorSuggestion,
     MaterialParams,
     _greedy_lab_spacing_dedup,
-    _compute_material_affines,
-    linear_to_srgb_uint8,
     rgb_to_lab,
 )
 from core.material_inverse_refinement import (
     MaterialInverseRefinementConfig,
     refine_material_matches,
 )
-from core.material_layer_dp import (
-    DEFAULT_STATE_CELL_LAB as _LAYER_DP_DEFAULT_CELL,
-    generate_layer_dp_recipes_cached,
-)
+from core.material_layer_dp import DEFAULT_STATE_CELL_LAB as _LAYER_DP_DEFAULT_CELL
 
 
-PREVIEW_SAFE_CANDIDATE_BUDGET = 1_048_576
-LEGACY_PERSISTED_CANDIDATE_BUDGET = 4_194_304
-QUALITY_8M_CANDIDATE_BUDGET = 8_388_608
-RECOMMENDED_PERSISTED_CANDIDATE_BUDGET = 33_554_432
-MAX_PERSISTED_CANDIDATE_BUDGET = 67_108_864
-DEFAULT_PERSISTED_CANDIDATE_BUDGET = RECOMMENDED_PERSISTED_CANDIDATE_BUDGET
 DEFAULT_CANDIDATE_BUILD_WORKERS = max(1, min(16, os.cpu_count() or 1))
 HYBRID_CANDIDATE_SCHEMA_VERSION = "3.0"
 HYBRID_CANDIDATE_ALGORITHM_VERSION = "hybrid-v3"
-
-
-def _candidate_pool_multiplier_for_budget(candidate_budget: int) -> int:
-    budget = int(candidate_budget)
-    if budget <= LEGACY_PERSISTED_CANDIDATE_BUDGET:
-        return 8
-    if budget <= QUALITY_8M_CANDIDATE_BUDGET:
-        return 4
-    if budget <= RECOMMENDED_PERSISTED_CANDIDATE_BUDGET:
-        return 2
-    return 1
 
 
 @dataclass(frozen=True)
@@ -205,29 +183,6 @@ class MaterialCandidateCacheConfig:
         )
 
 
-@dataclass(frozen=True)
-class CandidatePredictionBatch:
-    recipes: np.ndarray
-    achieved_srgb: np.ndarray
-    achieved_lab: np.ndarray
-
-
-@dataclass(frozen=True)
-class CandidateSelection:
-    recipes: np.ndarray
-    achieved_srgb: np.ndarray
-    achieved_lab: np.ndarray
-    pinned_mask: np.ndarray
-    worker_count: int
-    build_info: dict[str, Any] | None = None
-
-
-def _recipe_dtype_for_material_count(material_count: int) -> np.dtype:
-    if int(material_count) <= np.iinfo(np.uint8).max + 1:
-        return np.dtype(np.uint8)
-    return np.dtype(np.uint16)
-
-
 def _resolve_candidate_build_worker_count(worker_count: int | None = None) -> int:
     if worker_count is None:
         return DEFAULT_CANDIDATE_BUILD_WORKERS
@@ -321,295 +276,14 @@ def candidate_cache_file_path(
     return existing or directory / f"candidate-{uuid.uuid4().hex}.npz"
 
 
-def _substrate_linear(substrate: str) -> np.ndarray:
-    normalized = str(substrate).lower()
-    if normalized == "white":
-        return np.ones(3, dtype=np.float64)
-    if normalized == "black":
-        return np.zeros(3, dtype=np.float64)
-    raise ValueError("substrate must be 'white' or 'black'")
-
-
-def _predict_candidate_linear(
-    *,
-    recipes: np.ndarray,
-    materials: list[MaterialParams],
-    layer_height_mm: float,
-    substrate: str,
-    batch_recipe_count: int,
-) -> np.ndarray:
-    affines = _compute_material_affines(materials, float(layer_height_mm))
-    output = np.empty((recipes.shape[0], 3), dtype=np.float64)
-    substrate_rgb = _substrate_linear(substrate)
-
-    start = 0
-    while start < recipes.shape[0]:
-        end = min(start + int(batch_recipe_count), recipes.shape[0])
-        batch = recipes[start:end].astype(np.int64, copy=False)
-        colors = np.repeat(substrate_rgb[None, :], batch.shape[0], axis=0)
-        for layer_index in range(batch.shape[1]):
-            material_indices = batch[:, layer_index]
-            colors = (
-                affines.a[material_indices] * colors
-                + affines.b[material_indices]
-            )
-        output[start:end] = colors
-        start = end
-
-    return np.clip(output, 0.0, 1.0)
-
-
-def _predict_candidate_srgb_lab(
-    *,
-    recipes: np.ndarray,
-    materials: list[MaterialParams],
-    layer_height_mm: float,
-    substrate: str,
-    execution_rows: int | None = None,
-) -> tuple[np.ndarray, np.ndarray]:
-    affines = _compute_material_affines(materials, float(layer_height_mm))
-    substrate_rgb = _substrate_linear(substrate)
-    recipe_arr = np.asarray(recipes)
-    row_count = len(recipe_arr)
-    block_rows = max(1, int(execution_rows or row_count))
-    achieved_srgb = np.empty((row_count, 3), dtype=np.uint8)
-    achieved_lab = np.empty((row_count, 3), dtype=np.float32)
-    for start in range(0, row_count, block_rows):
-        end = min(start + block_rows, row_count)
-        block = recipe_arr[start:end]
-        colors = np.empty((len(block), 3), dtype=np.float64)
-        colors[:] = substrate_rgb
-        for material_indices in block.T:
-            colors = affines.a[material_indices] * colors + affines.b[material_indices]
-        np.clip(colors, 0.0, 1.0, out=colors)
-        achieved_srgb[start:end] = linear_to_srgb_uint8(colors)
-        achieved_lab[start:end] = rgb_to_lab(achieved_srgb[start:end])
-    return achieved_srgb, achieved_lab
-
-
-def _predict_recipe_batch(
-    *,
-    recipes: np.ndarray,
-    materials: list[MaterialParams],
-    layer_height_mm: float,
-    substrate: str,
-    recipe_dtype_name: str,
-    execution_rows: int | None = None,
-) -> CandidatePredictionBatch:
-    recipe_dtype = np.dtype(recipe_dtype_name)
-    recipe_arr = np.asarray(recipes, dtype=recipe_dtype)
-    achieved_srgb, achieved_lab = _predict_candidate_srgb_lab(
-        recipes=recipe_arr,
-        materials=materials,
-        layer_height_mm=float(layer_height_mm),
-        substrate=substrate,
-        execution_rows=execution_rows,
-    )
-    return CandidatePredictionBatch(
-        recipes=recipe_arr,
-        achieved_srgb=achieved_srgb,
-        achieved_lab=achieved_lab,
-    )
-
-
-def _predict_recipe_space_batch(
-    *,
-    material_count: int,
-    layer_count: int,
-    start: int,
-    count: int,
-    materials: list[MaterialParams],
-    layer_height_mm: float,
-    substrate: str,
-    recipe_dtype_name: str,
-) -> CandidatePredictionBatch:
-    recipe_dtype = np.dtype(recipe_dtype_name)
-    recipes = _recipe_space_chunk(
-        material_count,
-        layer_count,
-        start=int(start),
-        count=int(count),
-        dtype=recipe_dtype,
-    )
-    achieved_srgb, achieved_lab = _predict_candidate_srgb_lab(
-        recipes=recipes,
-        materials=materials,
-        layer_height_mm=float(layer_height_mm),
-        substrate=substrate,
-    )
-    return CandidatePredictionBatch(
-        recipes=recipes,
-        achieved_srgb=achieved_srgb,
-        achieved_lab=achieved_lab,
-    )
-
-
-def _predict_low_discrepancy_recipe_batch(
-    *,
-    material_count: int,
-    layer_count: int,
-    count: int,
-    seed: int,
-    materials: list[MaterialParams],
-    layer_height_mm: float,
-    substrate: str,
-    recipe_dtype_name: str,
-    execution_rows: int | None = None,
-) -> CandidatePredictionBatch:
-    recipe_dtype = np.dtype(recipe_dtype_name)
-    recipes = _low_discrepancy_recipes(
-        material_count=int(material_count),
-        layer_count=int(layer_count),
-        count=int(count),
-        seed=int(seed),
-        block_rows=execution_rows,
-    ).astype(recipe_dtype, copy=False)
-    achieved_srgb, achieved_lab = _predict_candidate_srgb_lab(
-        recipes=recipes,
-        materials=materials,
-        layer_height_mm=float(layer_height_mm),
-        substrate=substrate,
-        execution_rows=execution_rows,
-    )
-    return CandidatePredictionBatch(
-        recipes=recipes,
-        achieved_srgb=achieved_srgb,
-        achieved_lab=achieved_lab,
-    )
-
-
-def _anchor_candidate_recipes(
-    *,
-    material_count: int,
-    layer_count: int,
-    budget: int,
-    recipe_dtype: np.dtype,
-) -> np.ndarray:
-    pinned = _uniform_recipes(int(material_count), int(layer_count))[: int(budget)]
-    ramps = _pair_ramp_recipes(
-        material_count=int(material_count),
-        layer_count=int(layer_count),
-        limit=max(0, int(budget) - pinned.shape[0]),
-    )
-    anchors = _unique_rows_preserve_order(np.vstack([pinned, ramps]))[: int(budget)]
-    return anchors.astype(recipe_dtype, copy=False)
-
-
-def _chunk_counts(total_count: int, chunk_size: int) -> list[int]:
-    remaining = int(total_count)
-    counts: list[int] = []
-    while remaining > 0:
-        count = min(int(chunk_size), remaining)
-        counts.append(count)
-        remaining -= count
-    return counts
-
-
-def _lab_cell_keys(lab: np.ndarray, grid_resolution: int) -> np.ndarray:
-    grid = max(1, int(grid_resolution))
-    lab_arr = np.asarray(lab, dtype=np.float64)
-    l_idx = np.clip(np.floor(lab_arr[:, 0] / 100.0 * grid), 0, grid - 1)
-    a_idx = np.clip(np.floor((lab_arr[:, 1] + 128.0) / 255.0 * grid), 0, grid - 1)
-    b_idx = np.clip(np.floor((lab_arr[:, 2] + 128.0) / 255.0 * grid), 0, grid - 1)
-    return (
-        l_idx.astype(np.int64) * grid * grid
-        + a_idx.astype(np.int64) * grid
-        + b_idx.astype(np.int64)
-    )
-
-
-def _coverage_selected_recipes(
-    *,
-    initial: CandidateRecipeBatch,
-    materials: list[MaterialParams],
-    layer_height_mm: float,
-    substrate: str,
-    config: MaterialCandidateCacheConfig,
-) -> CandidateRecipeBatch:
-    budget = int(config.candidate_budget)
-    multiplier = max(1, int(config.candidate_pool_multiplier))
-    if (
-        multiplier <= 1
-        or initial.recipes.shape[0] == 0
-        or initial.recipes.shape[0] < budget
-    ):
-        return initial
-
-    selected = np.asarray(initial.recipes, dtype=np.uint16).copy()
-    pinned = np.asarray(initial.pinned_mask, dtype=bool).copy()
-    selected_linear = _predict_candidate_linear(
-        recipes=selected,
-        materials=materials,
-        layer_height_mm=float(layer_height_mm),
-        substrate=substrate,
-        batch_recipe_count=int(config.batch_recipe_count),
-    )
-    selected_lab = rgb_to_lab(linear_to_srgb_uint8(selected_linear)).astype(np.float32)
-    cell_keys = _lab_cell_keys(selected_lab, int(config.lab_grid_resolution))
-    cell_counts: dict[int, int] = {}
-    for key in cell_keys:
-        cell_counts[int(key)] = cell_counts.get(int(key), 0) + 1
-    seen_cells = set(cell_counts)
-    replace_cursor = selected.shape[0] - 1
-
-    def _replaceable_index() -> int | None:
-        nonlocal replace_cursor
-        count = selected.shape[0]
-        for _ in range(count):
-            idx = replace_cursor
-            replace_cursor = (replace_cursor - 1) % count
-            if pinned[idx]:
-                continue
-            old_key = int(cell_keys[idx])
-            if cell_counts.get(old_key, 0) > 1:
-                return idx
-        for _ in range(count):
-            idx = replace_cursor
-            replace_cursor = (replace_cursor - 1) % count
-            if not pinned[idx]:
-                return idx
-        return None
-
-    extra_total = max(0, budget * (multiplier - 1))
-    scanned = 0
-    chunk_size = max(1, min(int(config.batch_recipe_count), budget))
-    chunk_index = 0
-    while scanned < extra_total:
-        count = min(chunk_size, extra_total - scanned)
-        chunk = _low_discrepancy_recipes(
-            material_count=len(materials),
-            layer_count=int(selected.shape[1]),
-            count=count,
-            seed=int(config.seed) + 10_000 + chunk_index,
-        )
-        chunk_linear = _predict_candidate_linear(
-            recipes=chunk,
-            materials=materials,
-            layer_height_mm=float(layer_height_mm),
-            substrate=substrate,
-            batch_recipe_count=int(config.batch_recipe_count),
-        )
-        chunk_lab = rgb_to_lab(linear_to_srgb_uint8(chunk_linear)).astype(np.float32)
-        chunk_cells = _lab_cell_keys(chunk_lab, int(config.lab_grid_resolution))
-        for row, key in zip(chunk, chunk_cells, strict=False):
-            key_int = int(key)
-            if key_int in seen_cells:
-                continue
-            idx = _replaceable_index()
-            if idx is None:
-                return CandidateRecipeBatch(recipes=selected, pinned_mask=pinned)
-            old_key = int(cell_keys[idx])
-            cell_counts[old_key] = max(0, cell_counts.get(old_key, 0) - 1)
-            if cell_counts[old_key] == 0:
-                seen_cells.discard(old_key)
-            selected[idx] = row
-            cell_keys[idx] = key_int
-            cell_counts[key_int] = cell_counts.get(key_int, 0) + 1
-            seen_cells.add(key_int)
-        scanned += count
-        chunk_index += 1
-
-    return CandidateRecipeBatch(recipes=selected, pinned_mask=pinned)
+@dataclass(frozen=True)
+class CandidateSelection:
+    recipes: np.ndarray
+    achieved_srgb: np.ndarray
+    achieved_lab: np.ndarray
+    pinned_mask: np.ndarray
+    worker_count: int
+    build_info: dict[str, Any] | None = None
 
 
 def _streaming_candidate_selection(
@@ -619,261 +293,30 @@ def _streaming_candidate_selection(
     layer_height_mm: float,
     substrate: str,
     config: MaterialCandidateCacheConfig,
-    recipe_dtype: np.dtype,
 ) -> CandidateSelection:
-    material_count = len(materials)
-    requested_budget = int(config.candidate_budget)
-    total_count = _safe_total_count(
-        material_count=material_count,
-        layer_count=int(layer_count),
-        limit=requested_budget + 1,
-    )
-    budget = min(requested_budget, total_count)
     worker_count = _resolve_candidate_build_worker_count(config.build_worker_count)
-    chunk_size = max(1, int(config.batch_recipe_count))
-    execution_rows = config.execution_batch_recipe_count
-    if execution_rows is not None:
-        execution_rows = max(1, int(execution_rows))
-    if total_count <= budget:
-        exact_count = int(total_count)
-        exact_recipes = np.empty((exact_count, int(layer_count)), dtype=recipe_dtype)
-        achieved_srgb = np.empty((exact_count, 3), dtype=np.uint8)
-        achieved_lab = np.empty((exact_count, 3), dtype=np.float32)
-        pinned_mask = np.zeros(exact_count, dtype=bool)
-        counts = _chunk_counts(exact_count, execution_rows or chunk_size)
-        starts: list[int] = []
-        offset = 0
-        for count in counts:
-            starts.append(offset)
-            offset += int(count)
-
-        if counts:
-            max_workers = min(worker_count, len(counts))
-            next_chunk_index = 0
-            pending: deque[tuple[int, Future[CandidatePredictionBatch]]] = deque()
-
-            def _submit_next(
-                executor: ThreadPoolExecutor,
-            ) -> None:
-                nonlocal next_chunk_index
-                if next_chunk_index >= len(counts):
-                    return
-                chunk_index = next_chunk_index
-                next_chunk_index += 1
-                start = starts[chunk_index]
-                pending.append(
-                    (
-                        start,
-                        executor.submit(
-                            _predict_recipe_space_batch,
-                            material_count=material_count,
-                            layer_count=int(layer_count),
-                            start=start,
-                            count=counts[chunk_index],
-                            materials=materials,
-                            layer_height_mm=float(layer_height_mm),
-                            substrate=substrate,
-                            recipe_dtype_name=recipe_dtype.name,
-                        ),
-                    )
-                )
-
-            with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                for _ in range(max_workers):
-                    _submit_next(executor)
-                while pending:
-                    start, future = pending.popleft()
-                    batch = future.result()
-                    end = start + batch.recipes.shape[0]
-                    dest = slice(start, end)
-                    exact_recipes[dest] = batch.recipes
-                    achieved_srgb[dest] = batch.achieved_srgb
-                    achieved_lab[dest] = batch.achieved_lab
-                    pinned_mask[dest] = np.all(
-                        batch.recipes == batch.recipes[:, :1],
-                        axis=1,
-                    )
-                    _submit_next(executor)
-
-        return CandidateSelection(
-            recipes=exact_recipes,
-            achieved_srgb=achieved_srgb,
-            achieved_lab=achieved_lab,
-            pinned_mask=pinned_mask,
-            worker_count=worker_count,
-        )
-
-    selected = np.empty((budget, int(layer_count)), dtype=recipe_dtype)
-    selected_srgb = np.empty((budget, 3), dtype=np.uint8)
-    selected_lab = np.empty((budget, 3), dtype=np.float32)
-    pinned_mask = np.zeros(budget, dtype=bool)
-    cell_keys = np.full(budget, -1, dtype=np.int32)
-    cell_counts: dict[int, int] = {}
-    seen_cells: set[int] = set()
-    selected_count = 0
-    replace_cursor = budget - 1
-
-    def _record_cell(index: int, key: int) -> None:
-        key_int = int(key)
-        cell_keys[index] = key_int
-        cell_counts[key_int] = cell_counts.get(key_int, 0) + 1
-        seen_cells.add(key_int)
-
-    def _replaceable_index() -> int | None:
-        nonlocal replace_cursor
-        for _ in range(budget):
-            idx = replace_cursor
-            replace_cursor = (replace_cursor - 1) % budget
-            if pinned_mask[idx]:
-                continue
-            old_key = int(cell_keys[idx])
-            if cell_counts.get(old_key, 0) > 1:
-                return idx
-        for _ in range(budget):
-            idx = replace_cursor
-            replace_cursor = (replace_cursor - 1) % budget
-            if not pinned_mask[idx]:
-                return idx
-        return None
-
-    def _consume_batch(batch: CandidatePredictionBatch, *, pinned: bool) -> None:
-        nonlocal selected_count
-        if batch.recipes.shape[0] == 0:
-            return
-        keys = _lab_cell_keys(batch.achieved_lab, int(config.lab_grid_resolution)).astype(
-            np.int32,
-            copy=False,
-        )
-        offset = 0
-        if selected_count < budget:
-            take = min(budget - selected_count, batch.recipes.shape[0])
-            dest = slice(selected_count, selected_count + take)
-            selected[dest] = batch.recipes[:take]
-            selected_srgb[dest] = batch.achieved_srgb[:take]
-            selected_lab[dest] = batch.achieved_lab[:take]
-            pinned_mask[dest] = bool(pinned)
-            for local_index, key in enumerate(keys[:take]):
-                _record_cell(selected_count + local_index, int(key))
-            selected_count += take
-            offset = take
-
-        if selected_count < budget:
-            return
-        for local_index in range(offset, batch.recipes.shape[0]):
-            key = int(keys[local_index])
-            if key in seen_cells:
-                continue
-            idx = _replaceable_index()
-            if idx is None:
-                return
-            old_key = int(cell_keys[idx])
-            cell_counts[old_key] = max(0, cell_counts.get(old_key, 0) - 1)
-            if cell_counts[old_key] == 0:
-                seen_cells.discard(old_key)
-            selected[idx] = batch.recipes[local_index]
-            selected_srgb[idx] = batch.achieved_srgb[local_index]
-            selected_lab[idx] = batch.achieved_lab[local_index]
-            pinned_mask[idx] = False
-            _record_cell(idx, key)
-
-    anchors = _anchor_candidate_recipes(
-        material_count=material_count,
+    selection = select_candidate_recipes(
+        materials=materials,
         layer_count=int(layer_count),
-        budget=budget,
-        recipe_dtype=recipe_dtype,
-    )
-    if anchors.shape[0] > 0:
-        _consume_batch(
-            _predict_recipe_batch(
-                recipes=anchors,
-                materials=materials,
-                layer_height_mm=float(layer_height_mm),
-                substrate=substrate,
-                recipe_dtype_name=recipe_dtype.name,
-                execution_rows=execution_rows,
-            ),
-            pinned=True,
-        )
-
-    build_info: dict[str, Any] | None = None
-    use_layer_dp = config.uses_layer_dp(int(layer_count))
-    if use_layer_dp:
-        dp_t0 = time.perf_counter()
-        dp_result = generate_layer_dp_recipes_cached(
-            materials,
-            int(layer_count),
-            float(layer_height_mm),
-            substrate,
-            state_cell_lab=float(config.layer_dp_state_cell_lab),
-            max_states=max(material_count, budget - selected_count),
-            recipe_dtype=recipe_dtype,
-        )
-        dp_srgb = linear_to_srgb_uint8(dp_result.linear_rgb)
-        _consume_batch(
-            CandidatePredictionBatch(
-                recipes=dp_result.recipes,
-                achieved_srgb=dp_srgb,
-                achieved_lab=rgb_to_lab(dp_srgb).astype(np.float32, copy=False),
-            ),
-            pinned=False,
-        )
-        build_info = {
-            **dp_result.metadata(),
-            "elapsed_seconds": time.perf_counter() - dp_t0,
-        }
-
-    total_stream_count = max(0, budget - selected_count)
-    multiplier = max(1, int(config.candidate_pool_multiplier))
-    if multiplier > 1 and not use_layer_dp:
-        # The DP output already covers the reachable gamut; random
-        # oversampling of a deep recipe space would only cost time.
-        # DP 已覆盖可达色域，深叠层随机过采样只会浪费时间。
-        total_stream_count += budget * (multiplier - 1)
-
-    counts = _chunk_counts(total_stream_count, chunk_size)
-    if counts:
-        max_workers = min(worker_count, len(counts))
-        next_chunk_index = 0
-        pending: deque[Future[CandidatePredictionBatch]] = deque()
-
-        def _submit_next(
-            executor: ThreadPoolExecutor,
-        ) -> None:
-            nonlocal next_chunk_index
-            if next_chunk_index >= len(counts):
-                return
-            chunk_index = next_chunk_index
-            next_chunk_index += 1
-            pending.append(
-                executor.submit(
-                    _predict_low_discrepancy_recipe_batch,
-                    material_count=material_count,
-                    layer_count=int(layer_count),
-                    count=counts[chunk_index],
-                    seed=int(config.seed) + chunk_index,
-                    materials=materials,
-                    layer_height_mm=float(layer_height_mm),
-                    substrate=substrate,
-                    recipe_dtype_name=recipe_dtype.name,
-                    execution_rows=execution_rows,
-                )
-            )
-
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            for _ in range(max_workers):
-                _submit_next(executor)
-            while pending:
-                future = pending.popleft()
-                _consume_batch(future.result(), pinned=False)
-                _submit_next(executor)
-
-    return CandidateSelection(
-        recipes=selected[:selected_count],
-        achieved_srgb=selected_srgb[:selected_count],
-        achieved_lab=selected_lab[:selected_count],
-        pinned_mask=pinned_mask[:selected_count],
+        layer_height_mm=float(layer_height_mm),
+        substrate=str(substrate),
+        candidate_budget=int(config.candidate_budget),
+        candidate_pool_multiplier=int(config.candidate_pool_multiplier or 1),
+        batch_recipe_count=int(config.batch_recipe_count),
+        execution_rows=config.execution_batch_recipe_count,
+        seed=int(config.seed),
+        lab_grid_resolution=int(config.lab_grid_resolution),
+        layer_dp_min_layer_count=int(config.layer_dp_min_layer_count),
+        layer_dp_state_cell_lab=float(config.layer_dp_state_cell_lab),
         worker_count=worker_count,
-        build_info=build_info,
+    )
+    return CandidateSelection(
+        recipes=selection.recipes,
+        achieved_srgb=selection.achieved_srgb,
+        achieved_lab=selection.achieved_lab,
+        pinned_mask=selection.pinned_mask,
+        worker_count=selection.worker_count,
+        build_info=selection.build_info,
     )
 
 
@@ -1197,7 +640,6 @@ def build_material_candidate_runtime(
         layer_height_mm=float(layer_height_mm),
         substrate=str(substrate),
         config=cfg,
-        recipe_dtype=recipe_dtype,
     )
     metadata = {
         "mode": "candidate_hybrid",

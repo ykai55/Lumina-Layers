@@ -7,11 +7,12 @@ respectively. The exact
 catalog extensions landed on `ykai55/feat/local-layer-ranges`. All are
 validated end to end. Four-color first-layer alignment is validated too: every
 local palette now pins the first layer to 0.08 mm, so a non-baseline four-color
-palette with a bottom-only material keeps all four tools. Six-color at eight or
-more layers and eight-color at seven or more layers remain rejected because
-they exceed the current per-layer candidate budget. The sections below preserve
-the plan that led to the implementation, so some "current behavior" rows
-describe the pre-fix state.
+palette with a bottom-only material keeps all four tools. A9 later replaced the
+exact-only catalog with the shared exact-or-sampled universe, so 6x8 and 8x7
+now generate instead of being rejected; see
+[local-web-reuse-audit.md](local-web-reuse-audit.md) A9. The sections below
+preserve the plan that led to the implementation, so some "current behavior"
+rows describe the pre-fix state.
 
 Scope: the `VITE_LOCAL_ONLY=1` browser path that builds a BambuStudio
 Production 3MF from a raster image and a material archive, using

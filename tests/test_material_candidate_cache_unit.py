@@ -72,7 +72,7 @@ def test_smaller_prediction_blocks_keep_the_logical_sobol_stream(
 ) -> None:
     from scipy.stats import qmc
 
-    from core import material_candidate_cache as cache
+    from core import material_candidate_universe as universe
 
     config = MaterialCandidateCacheConfig(
         candidate_budget=101, batch_recipe_count=64, candidate_pool_multiplier=2,
@@ -80,7 +80,7 @@ def test_smaller_prediction_blocks_keep_the_logical_sobol_stream(
     )
     inputs = dict(materials=_palette(6), layer_count=5, layer_height_mm=0.08)
     expected = build_material_candidate_runtime(**inputs, config=config)
-    convert = cache.rgb_to_lab
+    convert = universe.rgb_to_lab
     original_draw = qmc.Sobol.random
     draw_sizes = []
 
@@ -92,7 +92,7 @@ def test_smaller_prediction_blocks_keep_the_logical_sobol_stream(
         assert len(rgb) <= 13
         return convert(rgb)
 
-    monkeypatch.setattr(cache, "rgb_to_lab", bounded_conversion)
+    monkeypatch.setattr(universe, "rgb_to_lab", bounded_conversion)
     monkeypatch.setattr(qmc.Sobol, "random", record_draw)
     result = build_material_candidate_runtime(
         **inputs, config=replace(config, execution_batch_recipe_count=13),
@@ -558,17 +558,17 @@ def test_candidate_runtime_forwards_parallelism_to_both_refinement_phases(
 def test_candidate_runtime_uses_candidate_pool_multiplier_for_coverage_selection(
     monkeypatch,
 ) -> None:
-    import core.material_candidate_cache as candidate_cache
+    from core import material_candidate_universe as universe
 
     requested_counts: list[int] = []
-    original = candidate_cache._low_discrepancy_recipes
+    original = universe._low_discrepancy_recipes
 
     def _recording_low_discrepancy(*args, **kwargs):
         requested_counts.append(int(kwargs["count"]))
         return original(*args, **kwargs)
 
     monkeypatch.setattr(
-        candidate_cache,
+        universe,
         "_low_discrepancy_recipes",
         _recording_low_discrepancy,
     )
@@ -594,15 +594,19 @@ def test_candidate_runtime_uses_candidate_pool_multiplier_for_coverage_selection
 def test_candidate_runtime_build_uses_streaming_parallel_prediction(
     monkeypatch,
 ) -> None:
-    import core.material_candidate_cache as candidate_cache
+    from core import material_candidate_universe as universe
 
-    def _forbidden_full_predict(*args, **kwargs):
-        raise AssertionError("streaming builder must not use full-array prediction")
+    seen_rows: list[int] = []
+    original = universe._predict_candidate_srgb_lab
+
+    def _recording_prediction(**kwargs):
+        seen_rows.append(len(kwargs["recipes"]))
+        return original(**kwargs)
 
     monkeypatch.setattr(
-        candidate_cache,
-        "_predict_candidate_linear",
-        _forbidden_full_predict,
+        universe,
+        "_predict_candidate_srgb_lab",
+        _recording_prediction,
     )
 
     runtime = build_material_candidate_runtime(
@@ -622,22 +626,23 @@ def test_candidate_runtime_build_uses_streaming_parallel_prediction(
     assert runtime.valid_cell_count == 128
     assert runtime.metadata["build_mode"] == "streaming_parallel"
     assert runtime.metadata["build_worker_count"] >= 1
+    assert seen_rows and max(seen_rows) <= 128
 
 
 def test_candidate_runtime_exact_space_uses_chunked_prediction(
     monkeypatch,
 ) -> None:
-    import core.material_candidate_cache as candidate_cache
+    from core import material_candidate_universe as universe
 
     requested_counts: list[int] = []
-    original = candidate_cache._recipe_space_chunk
+    original = universe._recipe_space_chunk
 
     def _recording_recipe_space_chunk(*args, **kwargs):
         requested_counts.append(int(kwargs["count"]))
         return original(*args, **kwargs)
 
     monkeypatch.setattr(
-        candidate_cache,
+        universe,
         "_recipe_space_chunk",
         _recording_recipe_space_chunk,
     )

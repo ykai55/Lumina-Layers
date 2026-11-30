@@ -13088,8 +13088,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Local generation uses at most {max} quantized colors; the 8192-color unlock applies to server-side generation only.",
   },
   local_only_color_mode_fixed: {
-    zh: "本地路径支持 4、6、8 色生成，色彩模式随所选耗材数量变化；4 色支持最多 10 个色层，6 色支持最多 7 个色层，8 色支持最多 6 个色层。",
-    en: "The local path supports 4-, 6-, and 8-color generation; the color mode follows the selected material count. Four materials support up to ten color layers, six up to seven, and eight up to six.",
+    zh: "本地路径支持 4、6、8 色生成，色彩模式随所选耗材数量变化；色层上限与后端动态目录一致，最高 30 层；超过精确枚举预算时使用共享的确定性采样。",
+    en: "The local path supports 4-, 6-, and 8-color generation; the color mode follows the selected material count. Color layers use the backend dynamic catalog ceiling of 30; above the exact enumeration budget the shared deterministic sampling applies.",
   },
   local_only_no_materials: {
     zh: "未找到离线耗材档案。请确认 /offline-materials/ 已随应用一起部署。",

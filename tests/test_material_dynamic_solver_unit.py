@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import core.material_candidate_universe as universe
 import core.material_dynamic_solver as dynamic_solver
 from core.material_cache import MaterialSolverCache
 from core.material_candidate_cache import MaterialCandidateRuntime
@@ -770,7 +771,7 @@ def test_dynamic_solve_prefixes_backing_and_resimulates_full_print_recipe(
         5: _task1b_runtime(np.asarray([[1, 1, 1, 1, 1]]), 5),
         6: _task1b_runtime(np.asarray([[0, 0, 0, 0, 0, 0]]), 6),
     }
-    monkeypatch.setattr(dynamic_solver, "canonical_palette_order", lambda _m: [0, 1])
+    monkeypatch.setattr(universe, "canonical_palette_order", lambda _m: [0, 1])
     expected_print = np.asarray([[0, 1, 1, 1, 1, 1]], dtype=np.int32)
     target = linear_to_srgb_uint8(
         forward_batch_model(expected_print, materials, 0.08, np.ones(3))
@@ -801,7 +802,7 @@ def test_dynamic_solve_selects_shortest_cap_on_tolerance_boundary(
         5: _task1b_runtime(np.zeros((1, 5), dtype=np.uint8), 5),
         6: _task1b_runtime(np.zeros((1, 6), dtype=np.uint8), 6),
     }
-    monkeypatch.setattr(dynamic_solver, "canonical_palette_order", lambda _m: [0])
+    monkeypatch.setattr(universe, "canonical_palette_order", lambda _m: [0])
 
     def fake_search(*_args: object, **_kwargs: object) -> dynamic_solver.ExactDynamicSearchResult:
         return dynamic_solver.ExactDynamicSearchResult(
@@ -921,7 +922,7 @@ def test_dynamic_solve_adapts_both_runtime_shapes_maps_canonical_order_and_calls
     simulated_recipes: list[np.ndarray] = []
     exact_calls = 0
     original_search = dynamic_solver.search_dynamic_catalog_exact
-    monkeypatch.setattr(dynamic_solver, "canonical_palette_order", lambda _m: [1, 0])
+    monkeypatch.setattr(universe, "canonical_palette_order", lambda _m: [1, 0])
 
     def loader(_m: list[MaterialParams], k: int, _h: float, _s: str) -> tuple[object, int]:
         load_calls.append(k)
@@ -941,7 +942,7 @@ def test_dynamic_solve_adapts_both_runtime_shapes_maps_canonical_order_and_calls
         exact_calls += 1
         return original_search(*args, **kwargs)
 
-    monkeypatch.setattr(dynamic_solver, "forward_batch_model", capture_forward)
+    monkeypatch.setattr(universe, "forward_batch_model", capture_forward)
     monkeypatch.setattr(dynamic_solver, "search_dynamic_catalog_exact", count_search)
     result = dynamic_solver.solve_dynamic_material_colors(
         np.asarray([[20, 20, 180]], dtype=np.uint8),
@@ -1056,7 +1057,7 @@ def test_dynamic_solve_reports_full_stack_simulation_failure(
     materials = [_task1b_material("Only", (0.2, 0.3, 0.4))]
     runtime = _task1b_runtime(np.zeros((1, 5), dtype=np.uint8), 5)
     monkeypatch.setattr(
-        dynamic_solver,
+        universe,
         "forward_batch_model",
         lambda *_args, **_kwargs: np.full((1, 3), np.nan),
     )
@@ -1087,7 +1088,7 @@ def test_dynamic_solve_tolerance_zero_selects_strict_range_best(
         5: _task1b_runtime(np.ones((1, 5), dtype=np.uint8), 5),
         6: _task1b_runtime(np.ones((1, 6), dtype=np.uint8), 6),
     }
-    monkeypatch.setattr(dynamic_solver, "canonical_palette_order", lambda _m: [0, 1])
+    monkeypatch.setattr(universe, "canonical_palette_order", lambda _m: [0, 1])
 
     def fake_search(*_args: object, **_kwargs: object) -> dynamic_solver.ExactDynamicSearchResult:
         return dynamic_solver.ExactDynamicSearchResult(

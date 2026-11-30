@@ -29,17 +29,16 @@ except ImportError:  # pragma: no cover - exercised through import isolation
 
 from api.worker_diagnostics import report_worker_stage
 from core.colorchecker.color_metrics import delta_e_2000
-from core.material_cache import MaterialSolverCache, _pack_srgb, canonical_palette_order
+from core.material_cache import MaterialSolverCache
 from core.material_candidate_cache import (
     PREVIEW_SAFE_CANDIDATE_BUDGET,
     MaterialCandidateRuntime,
 )
-from core.material_color_solver import (
-    MaterialParams,
-    forward_batch_model,
-    linear_to_srgb_uint8,
-    rgb_to_lab,
+from core.material_candidate_universe import (
+    DynamicCatalogBuildError,
+    build_dynamic_catalog_rows,
 )
+from core.material_color_solver import MaterialParams, rgb_to_lab
 from core.material_lut_provider import load_dynamic_candidate_runtime
 from core.task_parallelism import (
     resolve_task_parallelism_plan,
@@ -1170,31 +1169,11 @@ def _build_dynamic_candidate_catalog_from_runtimes(
     config: DynamicMaterialSolveConfig,
     runtime_loader: MaterialRuntimeLoader,
 ) -> tuple[DynamicCandidateCatalog, int, tuple[int, ...]]:
-    canonical_to_user = np.asarray(
-        canonical_palette_order(materials),
-        dtype=np.int32,
-    )
-    if canonical_to_user.shape != (len(materials),):
-        raise ValueError("canonical palette mapping has an invalid shape")
-    substrate_linear = (
-        np.ones(3, dtype=np.float64)
-        if substrate == "white"
-        else np.zeros(3, dtype=np.float64)
-    )
-    layer_counts = tuple(range(config.min_layer_count, config.max_layer_count + 1))
-    retained_recipes: list[np.ndarray] = []
-    retained_srgb: list[np.ndarray] = []
-    retained_counts: list[np.ndarray] = []
-    retained_sources: list[np.ndarray] = []
-    # RGB8 has a fixed domain. Retain first encounters in ascending layer
-    # order, with a separate bit of evidence for the fixed-maximum baseline.
-    seen_colors = np.zeros(1 << 24, dtype=np.bool_)
-    reaches_maximum = np.zeros_like(seen_colors)
-    recipe_dtype = np.min_scalar_type(len(materials) - 1)
-    before_count = 0
+    loaded_rows = 0
 
-    for layer_count in layer_counts:
-        report_worker_stage("dynamic_runtime_load", row_count=before_count)
+    def recipes_for_layer(layer_count: int) -> np.ndarray:
+        nonlocal loaded_rows
+        report_worker_stage("dynamic_runtime_load", row_count=loaded_rows)
         try:
             loaded = runtime_loader(
                 materials,
@@ -1208,7 +1187,7 @@ def _build_dynamic_candidate_catalog_from_runtimes(
                 layer_count=layer_count,
                 phase="runtime_load",
                 cause=exc,
-            )
+            ) from exc
         if not isinstance(loaded, tuple) or len(loaded) != 2:
             raise _candidate_failure(
                 "runtime loader must return a two-item tuple",
@@ -1228,55 +1207,38 @@ def _build_dynamic_candidate_catalog_from_runtimes(
             material_count=len(materials),
         )
         report_worker_stage("dynamic_catalog_prediction", row_count=len(canonical_recipes))
-        padding_count = config.max_layer_count - layer_count
-        for start in range(0, len(canonical_recipes), _CATALOG_BUILD_BLOCK_ROWS):
-            recipes = canonical_recipes[start : start + _CATALOG_BUILD_BLOCK_ROWS]
-            printed = np.empty((len(recipes), config.max_layer_count), dtype=recipe_dtype)
-            printed[:, :padding_count] = backing_index
-            printed[:, padding_count:] = canonical_to_user[recipes]
-            try:
-                simulated = forward_batch_model(printed, materials, layer_height_mm, substrate_linear)
-                if simulated.shape != (len(printed), 3):
-                    raise ValueError(f"simulation returned shape {simulated.shape}")
-                if not np.all(np.isfinite(simulated)):
-                    raise ValueError("simulation returned non-finite colors")
-                srgb = linear_to_srgb_uint8(simulated)
-                if srgb.shape != (len(printed), 3):
-                    raise ValueError(f"simulation returned shape {srgb.shape}")
-            except Exception as exc:
-                raise _candidate_failure(
-                    str(exc), layer_count=layer_count, phase="full_stack_simulation", cause=exc,
-                ) from exc
-            packed = _pack_srgb(srgb)
-            if layer_count == config.max_layer_count:
-                reaches_maximum[packed] = True
-            _, first_positions = np.unique(packed, return_index=True)
-            new_positions = np.sort(first_positions[~seen_colors[packed[first_positions]]])
-            if len(new_positions):
-                seen_colors[packed[new_positions]] = True
-                retained_recipes.append(printed[new_positions])
-                retained_srgb.append(srgb[new_positions])
-                retained_counts.append(np.full(len(new_positions), layer_count, dtype=np.int16))
-                retained_sources.append(before_count + new_positions)
-            before_count += len(printed)
-        # Release this layer's runtime before loading its successor.
-        del canonical_recipes, recipes, runtime, loaded
+        loaded_rows += len(canonical_recipes)
+        return canonical_recipes
 
-    scored_srgb = np.concatenate(retained_srgb, axis=0)
-    report_worker_stage("dynamic_catalog_finalize", row_count=len(scored_srgb))
-    score_lab = np.empty(scored_srgb.shape, dtype=np.float64)
-    for start in range(0, len(scored_srgb), _CATALOG_BUILD_BLOCK_ROWS):
-        block = slice(start, start + _CATALOG_BUILD_BLOCK_ROWS)
-        score_lab[block] = rgb_to_lab(scored_srgb[block])
+    try:
+        rows = build_dynamic_catalog_rows(
+            materials=materials,
+            backing_index=int(backing_index),
+            layer_height_mm=float(layer_height_mm),
+            substrate=str(substrate),
+            min_layer_count=config.min_layer_count,
+            max_layer_count=config.max_layer_count,
+            candidate_recipes_for_layer=recipes_for_layer,
+            block_rows=_CATALOG_BUILD_BLOCK_ROWS,
+        )
+    except DynamicCatalogBuildError as exc:
+        raise _candidate_failure(
+            str(exc),
+            layer_count=exc.layer_count,
+            phase=exc.phase,
+            cause=exc,
+        ) from exc
+
+    report_worker_stage("dynamic_catalog_finalize", row_count=len(rows.score_srgb))
     catalog = DynamicCandidateCatalog(
-        score_srgb=scored_srgb,
-        score_lab=score_lab,
-        print_recipes=np.concatenate(retained_recipes, axis=0),
-        minimum_actual_layer_counts=np.concatenate(retained_counts),
-        max_layer_reachable=reaches_maximum[_pack_srgb(scored_srgb)],
-        source_indices=np.concatenate(retained_sources),
+        score_srgb=rows.score_srgb,
+        score_lab=rows.score_lab,
+        print_recipes=rows.print_recipes,
+        minimum_actual_layer_counts=rows.minimum_actual_layer_counts,
+        max_layer_reachable=rows.max_layer_reachable,
+        source_indices=rows.source_indices,
     )
-    return catalog, before_count, layer_counts
+    return catalog, rows.candidate_count_before_dedup, rows.layer_counts
 
 
 def _build_dynamic_color_matches(

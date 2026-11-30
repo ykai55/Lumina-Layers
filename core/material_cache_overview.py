@@ -21,10 +21,10 @@ from api.worker_diagnostics import report_worker_stage
 from core import material_lut_provider
 from core.material_cache import find_any_cached_grid
 from core.material_candidate_cache import (
-    PREVIEW_SAFE_CANDIDATE_BUDGET,
     delete_material_candidate_runtime,
     load_material_candidate_runtime_metadata,
 )
+from core.material_candidate_universe import DYNAMIC_CANDIDATE_BUDGET
 from core.material_color_solver import MaterialParams
 from core.material_dynamic_catalog_cache import (
     DynamicCatalogCacheKey,
@@ -42,11 +42,6 @@ from core.material_lut_provider import (
     dynamic_layer_runtime_root,
     load_dynamic_candidate_runtime,
 )
-
-DYNAMIC_CANDIDATE_BUDGET: int = PREVIEW_SAFE_CANDIDATE_BUDGET
-"""Base catalog budget; wide ranges split it using the converter's policy.
-目录基础预算；宽层数范围按转换器的规则分摊到每层。"""
-
 
 @dataclass(frozen=True)
 class SavedFileInfo:
