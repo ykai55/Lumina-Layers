@@ -8,7 +8,7 @@ import type { ConverterState } from "../../stores/converter/types";
 import type { SettingsState } from "../../stores/settingsStore";
 import { localMaxColorLayers } from "../localCapabilities";
 import { localConverterStatePatch } from "../localState";
-import { buildLocalWasmInput, inspectLocalWasm } from "../prepareLocalExport";
+import { buildLocalWasmInput, buildLocalWasmInputForPlan, inspectLocalWasm } from "../prepareLocalExport";
 import { localWasmPlanKey } from "../useLocalWasmPlan";
 import { setLocalLutBridgeRunnerForTests } from "../localLutBridge";
 import { runLutBridgeInPython } from "./localLutPython";
@@ -130,6 +130,48 @@ function localLutState(
   converter.projectSourceKey = converterSourceKey(converter);
   return converter;
 }
+
+describe("local template selection", () => {
+  it("carries the selected browser-local template into the worker input", () => {
+    const plan = inspectLocalWasm(state(), settings({ custom3mfTemplateId: "template-1" }));
+    const template = {
+      id: "template-1",
+      name: "Tuned",
+      printer_model: "Bambu Lab X2D",
+      slicer: "BambuStudio",
+      nozzle_diameter: ["0.4"],
+      filament_count: 4,
+      source_slicer: "BambuStudio",
+      source_version: "02.09.01.70",
+      fileName: "tuned.3mf",
+      importedAt: "2026-11-30T00:00:00.000Z",
+      settings: { outer_wall_speed: "47" },
+    };
+    const input = buildLocalWasmInputForPlan(
+      plan,
+      state().imageFile!,
+      { bytes: new Uint8Array(), filename: "", materialTypes: [] },
+      null,
+      template,
+    );
+
+    expect(input.custom3mfTemplateId).toBe("template-1");
+    expect(input.custom3mfTemplate).toEqual({
+      outer_wall_speed: "47",
+      _lumina_template_slicer: "BambuStudio",
+    });
+  });
+
+  it("fails instead of silently using a missing template", () => {
+    expect(() =>
+      buildLocalWasmInputForPlan(
+        inspectLocalWasm(state(), settings({ custom3mfTemplateId: "missing" })),
+        state().imageFile!,
+        { bytes: new Uint8Array(), filename: "", materialTypes: [] },
+      ),
+    ).toThrow("local_wasm_issue_template_missing");
+  });
+});
 
 describe("inspectLocalWasm", () => {
   it("accepts the validated 4-colour 480x600 project and derives Bambu ids", () => {

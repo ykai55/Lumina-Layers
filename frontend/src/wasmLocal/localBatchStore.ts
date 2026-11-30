@@ -25,6 +25,7 @@ import {
   loadLocalLutRuntime,
   type LocalWasmIssue,
 } from "./prepareLocalExport";
+import { getLocal3mfTemplate } from "./localTemplateStorage";
 
 export type LocalBatchStatus =
   | "pending"
@@ -172,6 +173,12 @@ export const useLocalBatchStore = create<LocalBatchUiState>((set, get) => ({
             state,
             firstPlan.materialDirectories,
           );
+      const template = settings.custom3mfTemplateId
+        ? await getLocal3mfTemplate(settings.custom3mfTemplateId)
+        : null;
+      if (settings.custom3mfTemplateId && !template) {
+        throw new Error("local_wasm_issue_template_missing");
+      }
       if (token !== batchToken) return;
       if (get().cancelRequested) {
         set((current) => ({
@@ -185,7 +192,9 @@ export const useLocalBatchStore = create<LocalBatchUiState>((set, get) => ({
       }
       const run = await runLocalBatchPlan(plan, {
         buildInput: async (file) =>
-          buildLocalWasmInputForPlan(file.plan, file.file, materials, lut),
+          buildLocalWasmInputForPlan(
+            file.plan, file.file, materials, lut, template,
+          ),
         generate: generateLocalProduction3mf,
         isCancelled: () => token !== batchToken || get().cancelRequested,
         onUpdate: (index, update) => {

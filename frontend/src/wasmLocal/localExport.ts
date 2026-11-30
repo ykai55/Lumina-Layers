@@ -77,6 +77,10 @@ export interface LocalWasmInput {
   machineUid: string;
   nozzleUid: string;
   buildPlateUid: string;
+  /** Selected browser-local template id; null uses the built-in project path. */
+  custom3mfTemplateId: string | null;
+  /** Template settings plus `_lumina_template_slicer`; null for built-in output. */
+  custom3mfTemplate: Record<string, unknown> | null;
 }
 
 export interface LocalWasmProgress {
@@ -414,6 +418,17 @@ interface PendingLutOperation {
   timeout: number;
 }
 
+interface PendingTemplateImport {
+  resolve: (value: Record<string, unknown>) => void;
+  reject: (error: Error) => void;
+  timeout: number;
+}
+
+export interface LocalTemplateImportResponse {
+  metadata: Record<string, unknown>;
+  settings: Record<string, unknown>;
+}
+
 export interface LocalLutOperationFile {
   fileName: string;
   bytes: ArrayBuffer;
@@ -427,6 +442,7 @@ export interface LocalLutOperationResponse {
 const LUT_BRIDGE_TIMEOUT_MS = 5 * 60 * 1000;
 const lutBridgeRequests = new Map<string, PendingLutBridge>();
 const lutOperationRequests = new Map<string, PendingLutOperation>();
+const templateImportRequests = new Map<string, PendingTemplateImport>();
 
 function rejectLutBridgeRequests(error: Error): void {
   for (const pending of lutBridgeRequests.values()) {
@@ -439,6 +455,11 @@ function rejectLutBridgeRequests(error: Error): void {
     pending.reject(error);
   }
   lutOperationRequests.clear();
+  for (const pending of templateImportRequests.values()) {
+    window.clearTimeout(pending.timeout);
+    pending.reject(error);
+  }
+  templateImportRequests.clear();
 }
 
 function clearIdleTimer(): void {
@@ -525,6 +546,15 @@ function succeed(run: GenerateRun, message: MeshResultMessage, sha256: string): 
   );
   if (fallbackError) {
     fail(run, new Error(fallbackError));
+    return;
+  }
+  if (run.input.custom3mfTemplate && !message.stats.production) {
+    fail(
+      run,
+      new Error(
+        "The selected 3MF template requires Production metadata; the core 3MF fallback is disabled.",
+      ),
+    );
     return;
   }
   // A core package has no filament slots, so a standalone backing project
@@ -881,6 +911,7 @@ export function buildLocalGenerationConfig(
   backing_infill_density_percent: number;
   layer_height_mm: number;
   material_count: number;
+  custom_3mf_template_id: string | null;
   local_lut: {
     name: string;
     file_name: string;
@@ -905,6 +936,7 @@ export function buildLocalGenerationConfig(
     ),
     layer_height_mm: input.layerHeightMm,
     material_count: input.materialDirectories.length,
+    custom_3mf_template_id: input.custom3mfTemplateId,
     local_lut: input.localLut
       ? {
           name: input.localLut.name,
@@ -1232,6 +1264,24 @@ function onPipelineMessage(event: MessageEvent): void {
     scheduleIdleTermination();
     return;
   }
+  if (type === "template-import-result" || type === "template-import-error") {
+    const requestId = String(message.requestId || "");
+    const pending = templateImportRequests.get(requestId);
+    if (!pending) return;
+    templateImportRequests.delete(requestId);
+    window.clearTimeout(pending.timeout);
+    if (type === "template-import-error") {
+      pending.reject(new Error(String(message.error || "3MF template import failed")));
+    } else {
+      pending.resolve(
+        message.result && typeof message.result === "object"
+          ? (message.result as Record<string, unknown>)
+          : {},
+      );
+    }
+    scheduleIdleTermination();
+    return;
+  }
   const run = active;
   if (!run) return;
   if (!message || message.runId !== run.runId) return;
@@ -1353,6 +1403,18 @@ function onPipelineMessage(event: MessageEvent): void {
     if (run.mode !== "generate") return;
     const requestKey = String(message.requestKey || run.runId);
     run.fatcatError = String(message.error || "FatCat metadata failed");
+    if (run.input.custom3mfTemplate) {
+      // A user template must never fall back to a core 3MF: the file would
+      // lose the printer/material settings the user selected.
+      meshWorker?.postMessage({
+        type: "production-skip",
+        runId: run.runId,
+        requestKey,
+        error: run.fatcatError,
+      });
+      fail(run, new Error(run.fatcatError));
+      return;
+    }
     run.warnings.push(`Production metadata failed: ${run.fatcatError}`);
     sendProgress(
       run,
@@ -1410,6 +1472,8 @@ function onMeshMessage(event: MessageEvent): void {
       projectRole,
       facts,
       plan,
+      source: run.input.source,
+      custom3mfTemplate: run.input.custom3mfTemplate,
       target: {
         slicerId: run.input.slicerId,
         printerId: run.input.printerId,
@@ -1491,6 +1555,52 @@ export function requestLocalLutBridge(
     worker.postMessage(
       { type: "lut", requestId, fileName, bytes, requireRuntime },
       [bytes],
+    );
+  });
+}
+
+/**
+ * Parse one project 3MF into template metadata/settings in the pipeline worker.
+ * The shared Python template parser reads the archive; nothing is written to
+ * the desktop user-data directory.
+ */
+export function requestLocalTemplateImport(
+  fileName: string,
+  name: string,
+  bytes: Uint8Array,
+  slicerHint: string | null,
+): Promise<LocalTemplateImportResponse> {
+  clearIdleTimer();
+  wirePipelineWorker();
+  const worker = pipelineWorker;
+  if (!worker) {
+    return Promise.reject(new Error("Browser-local workers are unavailable"));
+  }
+  const requestId =
+    globalThis.crypto?.randomUUID?.() ||
+    `template-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return new Promise<LocalTemplateImportResponse>((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      templateImportRequests.delete(requestId);
+      reject(new Error("The local 3MF template import timed out"));
+      scheduleIdleTermination();
+    }, LUT_BRIDGE_TIMEOUT_MS);
+    templateImportRequests.set(requestId, {
+      resolve: (result) =>
+        resolve({
+          metadata: (result.metadata && typeof result.metadata === "object"
+            ? result.metadata
+            : {}) as Record<string, unknown>,
+          settings: (result.settings && typeof result.settings === "object"
+            ? result.settings
+            : {}) as Record<string, unknown>,
+        }),
+      reject,
+      timeout,
+    });
+    worker.postMessage(
+      { type: "template-import", requestId, fileName, name, slicerHint, bytes },
+      [bytes.buffer],
     );
   });
 }

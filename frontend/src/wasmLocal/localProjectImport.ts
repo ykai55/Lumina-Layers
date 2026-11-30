@@ -44,6 +44,11 @@ import {
 } from "./lumProject";
 import { loadLocalLutRuntime as loadLocalLutRuntimeFromBridge } from "./localLutBridge";
 import type { LocalLutRuntime } from "./localLutTypes";
+import {
+  importLocal3mfTemplateSettings,
+  parseLocal3mfTemplateAsset,
+} from "./localTemplateStorage";
+import { useSettingsStore } from "../stores/settingsStore";
 
 const MIN_COLOR_LAYERS = 5;
 const SUPPORTED_LAYER_HEIGHT_MM = 0.08;
@@ -75,7 +80,8 @@ export type LumProjectIssueKey =
   | "local_project_issue_nozzle"
   | "local_project_issue_build_plate"
   | "local_project_issue_slicer"
-  | "local_project_issue_size";
+  | "local_project_issue_size"
+  | "local_project_issue_template";
 
 export interface LumProjectIssue {
   key: LumProjectIssueKey;
@@ -104,6 +110,10 @@ export interface LocalLumProjectPlan {
   backingOutput: LocalBackingOutput;
   materialDirectories: string[];
   backingMaterialDirectoryName: string | null;
+  template: {
+    metadata: unknown;
+    settings: Record<string, unknown>;
+  } | null;
   device: ResolvedLocalBambuDevice;
 }
 
@@ -541,10 +551,30 @@ export async function inspectLocalLumProject(
     backingMaterialDirectoryName = inferDefaultMaterialBackingDirName(directories);
   }
 
-  const unsupported: string[] = [];
-  if (settings.hasCustomTemplateAsset || settings.custom3mfTemplateId) {
-    unsupported.push("custom 3MF template");
+  let template: LocalLumProjectPlan["template"] = null;
+  if (settings.hasCustomTemplateAsset) {
+    if (!project.template) {
+      issues.push(issue("local_project_issue_template", "missing template asset"));
+    } else {
+      try {
+        const text = new TextDecoder("utf-8", { fatal: true }).decode(project.template.bytes);
+        template = parseLocal3mfTemplateAsset(JSON.parse(text));
+      } catch (error) {
+        issues.push(
+          issue(
+            "local_project_issue_template",
+            error instanceof Error ? error.message : String(error),
+          ),
+        );
+      }
+    }
+  } else if (settings.custom3mfTemplateId) {
+    issues.push(
+      issue("local_project_issue_template", "template id without an embedded asset"),
+    );
   }
+
+  const unsupported: string[] = [];
   if (settings.batchFileCount > 0) unsupported.push("batch files");
   if (settings.batchMode) unsupported.push("batch mode");
   if (settings.hasEditorAsset) unsupported.push("manual editor state");
@@ -685,6 +715,7 @@ export async function inspectLocalLumProject(
       backingOutput,
       materialDirectories: directories,
       backingMaterialDirectoryName,
+      template,
       device,
     },
     issues,
@@ -759,10 +790,10 @@ function buildLocalProjectStatePatch(
   };
 }
 
-export function importLocalLumProject(
+export async function importLocalLumProject(
   project: LumProject,
   plan: LocalLumProjectPlan,
-): LocalLumProjectSummary {
+): Promise<LocalLumProjectSummary> {
   const materials = project.materials;
   if (plan.source === "material" && !materials) {
     throw new LumProjectImportError([
@@ -773,6 +804,25 @@ export function importLocalLumProject(
     throw new LumProjectImportError([
       issue("local_project_issue_lut", "missing LUT asset"),
     ]);
+  }
+  let templateId: string | null = null;
+  if (plan.template) {
+    try {
+      const entry = await importLocal3mfTemplateSettings(
+        plan.template.settings,
+        plan.template.metadata,
+        `${plan.projectName} template`,
+        project.template?.filename ?? "3mf-template.json",
+      );
+      templateId = entry.id;
+    } catch (error) {
+      throw new LumProjectImportError([
+        issue(
+          "local_project_issue_template",
+          error instanceof Error ? error.message : String(error),
+        ),
+      ]);
+    }
   }
   const imageFile = new File([project.image.bytes], project.image.filename, {
     type: project.image.mimeType,
@@ -819,6 +869,7 @@ export function importLocalLumProject(
   };
   staged.projectSourceKey = converterSourceKey(staged);
   useConverterStore.getState().commitProjectRestore(staged);
+  useSettingsStore.getState().setCustom3mfTemplateId(templateId);
 
   return {
     projectName: plan.projectName,
@@ -873,5 +924,5 @@ export async function importLocalLumProjectFile(
   if (!inspected.plan) {
     throw new LumProjectImportError(inspected.issues);
   }
-  return importLocalLumProject(project, inspected.plan);
+  return await importLocalLumProject(project, inspected.plan);
 }

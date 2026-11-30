@@ -107,6 +107,8 @@ function input(overrides: Partial<LocalWasmInput> = {}): LocalWasmInput {
     machineUid: "bambu-lab:x2d",
     nozzleUid: "nozzle:0.4mm",
     buildPlateUid: "plate:textured-pei",
+    custom3mfTemplateId: null,
+    custom3mfTemplate: null,
     ...overrides,
   };
 }
@@ -415,6 +417,7 @@ describe("buildLocalGenerationConfig", () => {
       backing_infill_density_percent: 100,
       layer_height_mm: 0.08,
       material_count: 6,
+      custom_3mf_template_id: null,
       local_lut: null,
     });
   });

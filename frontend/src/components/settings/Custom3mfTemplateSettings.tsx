@@ -6,6 +6,8 @@ import {
 import { apiErrorToVisibleMessage } from "../../api/client";
 import { useI18n } from "../../i18n/context";
 import { useSettingsStore } from "../../stores/settingsStore";
+import { LOCAL_ONLY } from "../../wasmLocal/localMode";
+import { listLocal3mfTemplates } from "../../wasmLocal/localTemplateStorage";
 import Button from "../ui/Button";
 import Dropdown from "../ui/Dropdown";
 import { StatusBanner, workstationInputClass } from "../ui/panelPrimitives";
@@ -31,7 +33,7 @@ export default function Custom3mfTemplateSettings() {
   useEffect(() => {
     let cancelled = false;
     mounted.current = true;
-    getCustom3mfTemplates()
+    (LOCAL_ONLY ? listLocal3mfTemplates() : getCustom3mfTemplates())
       .then((items) => {
         if (!cancelled) setTemplates(items);
       })

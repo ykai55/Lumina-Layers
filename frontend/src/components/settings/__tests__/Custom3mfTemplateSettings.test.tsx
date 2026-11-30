@@ -7,6 +7,7 @@ import * as systemApi from "../../../api/system";
 import Custom3mfTemplateSettings from "../Custom3mfTemplateSettings";
 
 vi.unmock("../../../i18n/context");
+vi.mock("../../../wasmLocal/localMode", () => ({ LOCAL_ONLY: false }));
 
 vi.mock("../../../api/system", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../../api/system")>(),

@@ -47,6 +47,7 @@ export function localWasmPlanKey(state: ConverterState, plan: LocalWasmPlan): st
     plan.printerModel,
     plan.nozzleSize,
     plan.buildPlateId,
+    plan.custom3mfTemplateId,
   ]);
 }
 

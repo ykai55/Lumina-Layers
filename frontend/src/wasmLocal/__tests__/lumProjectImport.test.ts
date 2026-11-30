@@ -378,12 +378,14 @@ describe("importLocalLumProject", () => {
   });
 
   it("maps the project into the converter and keeps the embedded archive", async () => {
+    useSettingsStore.setState({ custom3mfTemplateId: "stale-template" });
     const project = await readFixture();
     const inspected = await inspectLocalLumProject(project);
     expect(inspected.plan).not.toBeNull();
     const fetchSpy = vi.spyOn(globalThis, "fetch");
-    const summary = importLocalLumProject(project, inspected.plan!);
+    const summary = await importLocalLumProject(project, inspected.plan!);
     expect(fetchSpy).not.toHaveBeenCalled();
+    expect(useSettingsStore.getState().custom3mfTemplateId).toBeNull();
 
     const state = useConverterStore.getState();
     expect(summary.materialCount).toBe(4);
@@ -416,7 +418,7 @@ describe("importLocalLumProject", () => {
   it("uses the embedded archive bytes for the local export", async () => {
     const project = await readFixture();
     const inspected = await inspectLocalLumProject(project);
-    importLocalLumProject(project, inspected.plan!);
+    await importLocalLumProject(project, inspected.plan!);
 
     const state = useConverterStore.getState();
     const plan = inspectLocalWasm(state, useSettingsStore.getState());
@@ -431,7 +433,7 @@ describe("importLocalLumProject", () => {
   it("maps a non-default quantize count into the converter state", async () => {
     const project = await readFixture({ quantizeColors: 64 });
     const inspected = await inspectLocalLumProject(project);
-    importLocalLumProject(project, inspected.plan!);
+    await importLocalLumProject(project, inspected.plan!);
 
     const state = useConverterStore.getState();
     expect(state.quantize_colors).toBe(64);
@@ -443,7 +445,7 @@ describe("importLocalLumProject", () => {
     const inspected = await inspectLocalLumProject(project);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.backingInfillDensityPercent).toBe(25);
-    importLocalLumProject(project, inspected.plan!);
+    await importLocalLumProject(project, inspected.plan!);
 
     const state = useConverterStore.getState();
     expect(state.backing_infill_density_percent).toBe(25);
@@ -458,7 +460,7 @@ describe("importLocalLumProject", () => {
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.cleanupEnabled).toBe(false);
 
-    importLocalLumProject(project, inspected.plan!);
+    await importLocalLumProject(project, inspected.plan!);
     const state = useConverterStore.getState();
     expect(state.enable_cleanup).toBe(false);
 
@@ -472,7 +474,7 @@ describe("importLocalLumProject", () => {
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.autoDynamicRange).toBe(true);
 
-    importLocalLumProject(project, inspected.plan!);
+    await importLocalLumProject(project, inspected.plan!);
     const state = useConverterStore.getState();
     expect(state.auto_dynamic_range).toBe(true);
 

@@ -38,6 +38,12 @@ export interface LumProjectLut {
   mimeType: string;
 }
 
+export interface LumProjectTemplate {
+  bytes: Uint8Array;
+  filename: string;
+  mimeType: string;
+}
+
 export interface LumProjectDeviceSettings {
   printerModel: string | null;
   slicerSoftware: string | null;
@@ -106,6 +112,7 @@ export interface LumProject {
   original: LumProjectImage | null;
   materials: LumProjectMaterialArchive | null;
   lut: LumProjectLut | null;
+  template: LumProjectTemplate | null;
   settings: LumProjectSettings;
 }
 
@@ -201,6 +208,7 @@ export async function readLumProject(
     "material archive",
   );
   const lutAsset = assetByToken(snapshot, files.lut, "LUT");
+  const templateAsset = assetByToken(snapshot, files.template, "3MF template");
 
   const selectedMaterialDirectories = stringArray(
     source?.selected_material_dir_names,
@@ -244,6 +252,13 @@ export async function readLumProject(
           bytes: lutAsset.data,
           filename: lutAsset.filename || "local-lut.bin",
           mimeType: lutAsset.mediaType || "application/octet-stream",
+        }
+      : null,
+    template: templateAsset
+      ? {
+          bytes: templateAsset.data,
+          filename: templateAsset.filename || "3mf-template.json",
+          mimeType: templateAsset.mediaType || "application/json",
         }
       : null,
     settings: {

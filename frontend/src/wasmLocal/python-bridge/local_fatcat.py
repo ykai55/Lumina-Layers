@@ -20,20 +20,29 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from xml.etree import ElementTree as ET
 
+from core.custom_3mf_templates import require_template_slot_capacity
+from core.machine_process_overlay import merge_lumina_process_settings
+from core.template_material_mapping import prepare_template_for_export
 from core.wipe_tower_placement import Rect, solve_wipe_tower_placement
 from utils.fatcat_metadata import (
     build_builtin_project_settings_request,
     build_model_metadata_request,
     compose_builtin_project_settings,
     compose_model_metadata,
+    compose_project_settings,
     metadata_resource_specs,
+    native_source_for_target,
     patch_wipe_tower,
+    process_setting_aliases,
     read_placement_warnings,
     read_project_layout,
     select_metadata_target,
+    select_user_template_metadata_target,
     serialize_layer_config_ranges,
+    validate_template_hardware,
 )
 from utils.slicer_3mf_support import (
+    DEFAULT_EXPORT_SETTINGS,
     build_wipe_tower_patch_settings,
     build_wipe_tower_placement_metadata_payload,
     build_wipe_tower_placement_request,
@@ -207,6 +216,8 @@ def _plate_summary(
     project: Mapping[str, Any],
     model_request: Mapping[str, Any],
     defaults: Mapping[str, Any],
+    colors: list[str],
+    nozzle_diameter: float,
 ) -> dict[str, Any]:
     summary = model_request["component_inputs"]["plate_summary"]
     bbox = [float(value) for value in summary["bbox_all"]]
@@ -221,12 +232,12 @@ def _plate_summary(
             "name": summary["name"],
         }],
         "bed_type": defaults["plate_value"],
-        "filament_colors": project["filament_colour"],
-        "filament_ids": list(range(len(project["filament_colour"]))),
+        "filament_colors": colors,
+        "filament_ids": list(range(len(colors))),
         "first_extruder": 0,
         "first_layer_time": 0.0,
         "is_seq_print": False,
-        "nozzle_diameter": float(project["nozzle_diameter"][0]),
+        "nozzle_diameter": nozzle_diameter,
         "version": 2,
     }
 
@@ -241,6 +252,108 @@ def _target_from_payload(payload: Mapping[str, Any]):
     )
 
 
+def _source_profile(payload: Mapping[str, Any], slicer_id: str) -> dict[str, Any]:
+    """Describe the selected registry device to FatCat's template policy."""
+    profile = None
+    device_profile_id = str(payload.get("device_profile_id") or "")
+    if device_profile_id:
+        from core.machine_registry import load_machine_registry, resolve_machine_registry_root
+
+        registry = load_machine_registry(resolve_machine_registry_root() / "registry.json")
+        profile = registry.devices_by_id.get(device_profile_id)
+    return {
+        "registry": profile is not None,
+        "brand": str(getattr(profile, "brand", "")),
+        "display_name": str(getattr(profile, "display_name", "")),
+        "slicer_id": slicer_id,
+    }
+
+
+def _compose_template_project(
+    payload: Mapping[str, Any],
+    target,
+    materials: list[Mapping[str, Any]],
+    enable_prime_tower: str,
+):
+    """Compose a user template through the backend template policy."""
+    template = dict(payload.get("custom_3mf_template") or {})
+    source_slicer = str(template.pop("_lumina_template_slicer", "") or "")
+    if not source_slicer:
+        raise ValueError("The selected 3MF template has no slicer identity")
+    source = native_source_for_target(target)
+    expected = dict(source.get("hardware_settings") or {})
+    if not expected:
+        raise ValueError("Fat Cat source has no hardware facts for template validation")
+    validate_template_hardware(template, expected, source_slicer, target.slicer_id)
+
+    metadata_target = select_user_template_metadata_target(
+        slicer=target.slicer_id,
+        build_plate_id=str(payload.get("build_plate_id") or ""),
+    )
+    template = prepare_template_for_export(template, target=metadata_target)
+    source_slot_count = require_template_slot_capacity(
+        template, len(materials), target=metadata_target,
+    )
+    aliases = process_setting_aliases(metadata_target.slicer_id)
+    geometry_fields = {
+        aliases.get(key, key) for key in (
+            "layer_height", "initial_layer_print_height", "initial_layer_height",
+            "line_width", "initial_layer_line_width", "wall_loops",
+            "top_shell_layers", "bottom_shell_layers", "sparse_infill_density",
+        )
+    }
+    merged_process = merge_lumina_process_settings(
+        DEFAULT_EXPORT_SETTINGS,
+        dict(payload["process_settings"]),
+        aliases=aliases,
+    )
+    process = {
+        str(key): value for key, value in merged_process.items()
+        if aliases.get(str(key), str(key)) in geometry_fields
+    }
+    # Material-archive exports follow the backend's compact slot policy; LUT
+    # exports keep FatCat's automatic native-capacity policy.
+    slot_mode = "compact" if payload.get("source") == "material" else "auto"
+    request: dict[str, Any] = {
+        "hardware_mode": "auto",
+        "slicer_id": metadata_target.slicer_id,
+        "application_version": metadata_target.application_version,
+        "material_mode": "preserve_template",
+        "source_materials": [
+            {
+                "name": str(material["name"]),
+                "colour": str(material["colour"]),
+                "material_type": material.get("material_type"),
+            }
+            for material in materials
+        ],
+        "source_slot_colours": {
+            str(index): str(material["colour"])
+            for index, material in enumerate(materials)
+        },
+        "process_settings": process,
+        "preserve_source_material_settings": True,
+        "filament_slot_mode": slot_mode,
+        "filament_source_slots": [
+            index if index < source_slot_count else None
+            for index in range(len(materials))
+        ],
+        "source_profile": _source_profile(payload, target.slicer_id),
+        # The local mesh worker does not build tower geometry, so the template
+        # keeps its tuning but the local product policy still disables it.
+        "enable_prime_tower": enable_prime_tower,
+    }
+    if metadata_target.build_plate_uid:
+        request["build_plate_uid"] = metadata_target.build_plate_uid
+    base_project = {
+        key: value for key, value in template.items()
+        if not key.startswith("_lumina_template_")
+    }
+    composed = compose_project_settings(base_project, request)
+    project = json.loads(composed["project_settings_json"])
+    return project, composed["metadata_defaults"], metadata_target, composed
+
+
 def compose(payload_json: str) -> str:
     """Compose one plate project with the shared FatCat adapter."""
     payload = json.loads(payload_json)
@@ -252,38 +365,51 @@ def compose(payload_json: str) -> str:
     enable_prime_tower = str(payload.get("enable_prime_tower") or "0")
 
     started = time.perf_counter()
-    request = build_builtin_project_settings_request(
-        payload["process_settings"],
-        materials,
-        target=target,
-        filament_slot_mode="preserve",
-        source_slot_colours={
-            str(index): str(material["colour"])
-            for index, material in enumerate(materials)
-        },
-    )
-    # Local policy: keep the target's native default print profile (the local
-    # page's historical output) and the single-stack, no-generated-tower
-    # geometry. The Lumina preset name belongs to backend exports.
-    request.pop("project_preset_name", None)
-    request["enable_prime_tower"] = enable_prime_tower
-    request["layer_height"] = f"{layer_height:g}"
-    composed = compose_builtin_project_settings(request)
-    project = json.loads(composed["project_settings_json"])
-    defaults = composed["metadata_defaults"]
+    custom_template = payload.get("custom_3mf_template")
+    if custom_template:
+        project, defaults, metadata_target, composed_project = _compose_template_project(
+            payload, target, materials, enable_prime_tower,
+        )
+    else:
+        metadata_target = target
+        request = build_builtin_project_settings_request(
+            payload["process_settings"],
+            materials,
+            target=target,
+            filament_slot_mode="preserve",
+            source_slot_colours={
+                str(index): str(material["colour"])
+                for index, material in enumerate(materials)
+            },
+        )
+        # Local policy: keep the target's native default print profile (the
+        # local page's historical output) and the single-stack, no-generated-
+        # tower geometry. The Lumina preset name belongs to backend exports.
+        request.pop("project_preset_name", None)
+        request["enable_prime_tower"] = enable_prime_tower
+        request["layer_height"] = f"{layer_height:g}"
+        composed = compose_builtin_project_settings(request)
+        project = json.loads(composed["project_settings_json"])
+        defaults = composed["metadata_defaults"]
+        composed_project = composed
     composed_at = time.perf_counter()
 
-    layout = read_project_layout(project, slicer_id=target.slicer_id)
+    layout = read_project_layout(project, slicer_id=metadata_target.slicer_id)
     plate_input = payload["plate_summary"]
     bbox = plate_input["bbox_all"]
     placement_request = build_wipe_tower_placement_request(
         layout,
         model_bounds=Rect(float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3])),
         model_height=float(facts.get("bbox_max", [0, 0, 1.6])[2]),
-        material_count=len(project["filament_settings_id"]),
+        material_count=(
+            len(materials) if custom_template else len(project["filament_settings_id"])
+        ),
         printer_id=str(payload["printer_id"]),
-        slicer=target.slicer_id,
-        nozzle_size=str(project["nozzle_diameter"][0]),
+        slicer=metadata_target.slicer_id,
+        nozzle_size=(
+            str(payload["nozzle_size"]) if custom_template
+            else str(project["nozzle_diameter"][0])
+        ),
     )
     placement = (
         solve_wipe_tower_placement(placement_request)
@@ -292,7 +418,9 @@ def compose(payload_json: str) -> str:
     )
     tower_changes = build_wipe_tower_patch_settings(placement)
     if tower_changes:
-        project = patch_wipe_tower(project, tower_changes, composed["wipe_tower_dialect"])
+        project = patch_wipe_tower(
+            project, tower_changes, composed_project["wipe_tower_dialect"],
+        )
     tower_ready = time.perf_counter()
 
     objects = list(facts["objects"])
@@ -306,7 +434,7 @@ def compose(payload_json: str) -> str:
         for object_ in objects
     ]
     model_request = build_model_metadata_request(
-        target=target,
+        target=metadata_target,
         assembly_id=int(facts["assembly_id"]),
         object_ids=[int(object_["part_id"]) for object_ in objects],
         entries=entries,
@@ -319,11 +447,14 @@ def compose(payload_json: str) -> str:
         str(object_["part_id"]): int(object_["triangle_count"]) for object_ in objects
     }
     model_request["mesh_height_mm"] = float(facts["bbox_max"][2])
-    model_request["active_material_count"] = len(project["filament_settings_id"])
+    model_request["active_material_count"] = (
+        len(materials) if custom_template else len(project["filament_settings_id"])
+    )
     model_request["identify_id"] = defaults["identify_id"]
-    model_request["plate"]["plater_name"] = str(payload.get("title") or "")
+    if not custom_template:
+        model_request["plate"]["plater_name"] = str(payload.get("title") or "")
+        model_request["plate"]["filament_map_mode"] = "Auto For Flush"
     model_request["plate"]["locked"] = False
-    model_request["plate"]["filament_map_mode"] = "Auto For Flush"
     model_request["resource_roles"] = list(_THUMBNAIL_ROLES)
     model_request["component_inputs"] = {
         "plate_summary": {
@@ -336,7 +467,7 @@ def compose(payload_json: str) -> str:
             enabled=enable_prime_tower != "0",
             output_path=str(facts["source_file"]),
             printer_id=str(payload["printer_id"]),
-            slicer=target.slicer_id,
+            slicer=metadata_target.slicer_id,
         ),
     }
 
@@ -381,7 +512,19 @@ def compose(payload_json: str) -> str:
         "media_type": "text/xml",
         "content": layer_xml,
     })
-    plate = _plate_summary(project, model_request, defaults)
+    plate = _plate_summary(
+        project,
+        model_request,
+        defaults,
+        (
+            [str(material["colour"]) for material in materials]
+            if custom_template else list(project["filament_colour"])
+        ),
+        (
+            float(payload["nozzle_size"]) if custom_template
+            else float(project["nozzle_diameter"][0])
+        ),
+    )
     parts.append({
         "path": "Metadata/plate_1.json",
         "media_type": "application/json",
@@ -396,11 +539,11 @@ def compose(payload_json: str) -> str:
 
     result = {
         "target": {
-            "slicer_id": target.slicer_id,
-            "application_version": target.application_version,
-            "machine_uid": target.machine_uid,
-            "nozzle_uid": target.nozzle_uid,
-            "build_plate_uid": target.build_plate_uid,
+            "slicer_id": metadata_target.slicer_id,
+            "application_version": metadata_target.application_version,
+            "machine_uid": metadata_target.machine_uid,
+            "nozzle_uid": metadata_target.nozzle_uid,
+            "build_plate_uid": metadata_target.build_plate_uid,
         },
         "project_role": project_role,
         "parts": parts,

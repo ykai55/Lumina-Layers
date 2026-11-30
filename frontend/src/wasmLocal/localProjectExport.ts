@@ -27,6 +27,11 @@ import {
 } from "./localCapabilities";
 import { buildSelectedMaterialArchive } from "./localMaterials";
 import { inspectLocalWasm, loadSelectedLocalLutFile } from "./prepareLocalExport";
+import {
+  buildLocal3mfTemplateAsset,
+  getLocal3mfTemplate,
+  type Local3mfTemplateEntry,
+} from "./localTemplateStorage";
 
 const DOCUMENT_ID = "converter.main";
 const DOCUMENT_SCHEMA = 2;
@@ -237,6 +242,36 @@ export async function buildLocalLumProject(
     assets.push(materialsAsset);
   }
 
+  let templateAsset: ProjectAsset | null = null;
+  const templateId = settings.custom3mfTemplateId;
+  if (templateId) {
+    let template: Local3mfTemplateEntry | null = null;
+    try {
+      template = await getLocal3mfTemplate(templateId);
+    } catch (error) {
+      throw new LumProjectExportError([
+        issue(
+          "local_project_issue_template",
+          error instanceof Error ? error.message : String(error),
+        ),
+      ]);
+    }
+    if (!template) {
+      throw new LumProjectExportError([
+        issue("local_project_issue_template", "missing browser-local template"),
+      ]);
+    }
+    const content = `${JSON.stringify(buildLocal3mfTemplateAsset(template), null, 2)}\n`;
+    templateAsset = await createProjectAsset(
+      "converter.template",
+      new TextEncoder().encode(content),
+      "application/json",
+      plainFilename(`${template.name}.json`, "3mf-template.json"),
+      "resource",
+    );
+    assets.push(templateAsset);
+  }
+
   const directories = plan.materialDirectories;
   const backingMaterialDirectoryName =
     state.materialBackingMaterialDirName &&
@@ -305,7 +340,7 @@ export async function buildLocalLumProject(
     lut: lutAsset?.assetId ?? null,
     materials: materialsAsset?.assetId ?? null,
     model: null,
-    template: null,
+    template: templateAsset?.assetId ?? null,
     batch: [] as string[],
   };
   const payload: JsonObject = {

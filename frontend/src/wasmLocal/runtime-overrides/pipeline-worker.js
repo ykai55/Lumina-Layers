@@ -239,12 +239,15 @@ const PYTHON_MODULES = [
   ["python/core/material_candidate_universe.py", "/tmp/python/core/material_candidate_universe.py"],
   ["python/core/material_color_solver.py", "/tmp/python/core/material_color_solver.py"],
   ["python/core/machine_process_overlay.py", "/tmp/python/core/machine_process_overlay.py"],
+  ["python/core/custom_3mf_templates.py", "/tmp/python/core/custom_3mf_templates.py"],
+  ["python/core/errors.py", "/tmp/python/core/errors.py"],
   ["python/core/machine_registry.py", "/tmp/python/core/machine_registry.py"],
   ["python/core/material_layer_dp.py", "/tmp/python/core/material_layer_dp.py"],
   ["python/core/material_palette_order.py", "/tmp/python/core/material_palette_order.py"],
   ["python/core/native_reference.py", "/tmp/python/core/native_reference.py"],
   ["python/core/predictive_lut.py", "/tmp/python/core/predictive_lut.py"],
   ["python/core/recipe_order.py", "/tmp/python/core/recipe_order.py"],
+  ["python/core/template_material_mapping.py", "/tmp/python/core/template_material_mapping.py"],
   ["python/core/pipeline/__init__.py", "/tmp/python/core/pipeline/__init__.py"],
   ["python/core/pipeline/processing_ops/__init__.py", "/tmp/python/core/pipeline/processing_ops/__init__.py"],
   ["python/core/pipeline/processing_ops/bilateral_filter.py", "/tmp/python/core/pipeline/processing_ops/bilateral_filter.py"],
@@ -267,6 +270,7 @@ const PYTHON_MODULES = [
   ["python/local_fatcat.py", "/tmp/python/local_fatcat.py"],
   ["python/local_lut_bridge.py", "/tmp/python/local_lut_bridge.py"],
   ["python/local_pipeline.py", "/tmp/python/local_pipeline.py"],
+  ["python/local_template.py", "/tmp/python/local_template.py"],
 ];
 
 const PYTHON_ASSETS = [
@@ -1149,6 +1153,8 @@ async function computeFatCat(message) {
     nozzle_size: message.target.nozzleSize,
     device_profile_id: message.target.deviceProfileId,
     build_plate_id: message.target.buildPlateId,
+    source: message.source || "material",
+    custom_3mf_template: message.custom3mfTemplate || null,
     title: message.plan.plate_summary.name,
     project_role: message.projectRole,
     process_settings: message.plan.process_settings,
@@ -1497,6 +1503,28 @@ async function loadLutOperationThroughBridge(message) {
     delete result.file_path;
   }
   return { result, fileBytes };
+}
+
+async function importTemplateThroughBridge(message) {
+  await ensurePyodide({});
+  await ensurePythonModules();
+  await ensureFatCat({});
+  const pyodide = state.pyodide;
+  pyodide.FS.mkdirTree("/tmp/template");
+  const path = `/tmp/template/${safeLutFileName(message.fileName || "template.3mf")}`;
+  pyodide.FS.writeFile(path, new Uint8Array(message.bytes));
+  pyodide.globals.set("TEMPLATE_IMPORT_PATH", path);
+  pyodide.globals.set("TEMPLATE_IMPORT_NAME", String(message.name || ""));
+  pyodide.globals.set("TEMPLATE_IMPORT_SLICER", String(message.slicerHint || ""));
+  const raw = await pyodide.runPythonAsync(`
+from local_template import import_template
+import_template(
+    TEMPLATE_IMPORT_PATH,
+    TEMPLATE_IMPORT_NAME,
+    TEMPLATE_IMPORT_SLICER or None,
+)
+`);
+  return JSON.parse(raw);
 }
 
 async function runPipeline(runId, mode, rawConfig) {
@@ -2070,6 +2098,26 @@ self.onmessage = (event) => {
       } catch (error) {
         self.postMessage({
           type: "lut-op-error",
+          requestId: message.requestId,
+          error: String(error && error.message ? error.message : error),
+          stack: error && error.stack ? String(error.stack) : null,
+        });
+      }
+    });
+    return;
+  }
+  if (message.type === "template-import") {
+    chain = chain.then(async () => {
+      try {
+        const result = await importTemplateThroughBridge(message);
+        self.postMessage({
+          type: "template-import-result",
+          requestId: message.requestId,
+          result,
+        });
+      } catch (error) {
+        self.postMessage({
+          type: "template-import-error",
           requestId: message.requestId,
           error: String(error && error.message ? error.message : error),
           stack: error && error.stack ? String(error.stack) : null,

@@ -1,3 +1,4 @@
+import "fake-indexeddb/auto";
 import { unzipSync, zipSync } from "fflate";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -26,6 +27,11 @@ import {
 import { readLumProject } from "../lumProject";
 import { setLocalLutBridgeRunnerForTests } from "../localLutBridge";
 import { runLutBridgeInPython } from "./localLutPython";
+import {
+  clearLocal3mfTemplateLibrary,
+  getLocal3mfTemplate,
+  importLocal3mfTemplateSettings,
+} from "../localTemplateStorage";
 
 vi.mock("../../api/extractor", () => ({
   listGradientCardMaterials: vi.fn(),
@@ -408,7 +414,7 @@ describe("buildLocalLumProject", () => {
     const fixture = await readLumProject(fixtureBytes);
     const inspected = await inspectLocalLumProject(fixture);
     expect(inspected.plan).not.toBeNull();
-    importLocalLumProject(fixture, inspected.plan!);
+    await importLocalLumProject(fixture, inspected.plan!);
 
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const result = await buildLocalLumProject(
@@ -464,7 +470,7 @@ describe("buildLocalLumProject", () => {
   it("round-trips the supported state through a fresh local import", async () => {
     const fixtureBytes = await embeddedProjectBytes();
     const fixture = await readLumProject(fixtureBytes);
-    importLocalLumProject(fixture, (await inspectLocalLumProject(fixture)).plan!);
+    await importLocalLumProject(fixture, (await inspectLocalLumProject(fixture)).plan!);
     const result = await buildLocalLumProject(
       useConverterStore.getState(),
       useSettingsStore.getState(),
@@ -493,7 +499,7 @@ describe("buildLocalLumProject", () => {
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan).not.toBeNull();
     expect(inspected.plan?.quantizeColors).toBe(48);
-    const summary = importLocalLumProject(exported, inspected.plan!);
+    const summary = await importLocalLumProject(exported, inspected.plan!);
 
     const state = useConverterStore.getState();
     expect(summary.materialCount).toBe(4);
@@ -536,7 +542,7 @@ describe("buildLocalLumProject", () => {
     const inspected = await inspectLocalLumProject(fixture);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.quantizeColors).toBe(64);
-    importLocalLumProject(fixture, inspected.plan!);
+    await importLocalLumProject(fixture, inspected.plan!);
     expect(useConverterStore.getState().quantize_colors).toBe(64);
 
     const result = await buildLocalLumProject(
@@ -552,7 +558,7 @@ describe("buildLocalLumProject", () => {
     );
     expect(reimported.issues).toEqual([]);
     expect(reimported.plan?.quantizeColors).toBe(64);
-    importLocalLumProject(exported, reimported.plan!);
+    await importLocalLumProject(exported, reimported.plan!);
     expect(useConverterStore.getState().quantize_colors).toBe(64);
 
     const { input } = await buildLocalWasmInput(
@@ -569,7 +575,7 @@ describe("buildLocalLumProject", () => {
     const inspected = await inspectLocalLumProject(fixture);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.backingInfillDensityPercent).toBe(35);
-    importLocalLumProject(fixture, inspected.plan!);
+    await importLocalLumProject(fixture, inspected.plan!);
     expect(useConverterStore.getState().backing_infill_density_percent).toBe(35);
 
     const result = await buildLocalLumProject(
@@ -585,7 +591,7 @@ describe("buildLocalLumProject", () => {
     );
     expect(reimported.issues).toEqual([]);
     expect(reimported.plan?.backingInfillDensityPercent).toBe(35);
-    importLocalLumProject(exported, reimported.plan!);
+    await importLocalLumProject(exported, reimported.plan!);
     expect(useConverterStore.getState().backing_infill_density_percent).toBe(35);
 
     const { input } = await buildLocalWasmInput(
@@ -602,7 +608,7 @@ describe("buildLocalLumProject", () => {
     const inspected = await inspectLocalLumProject(fixture);
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.autoDynamicRange).toBe(true);
-    importLocalLumProject(fixture, inspected.plan!);
+    await importLocalLumProject(fixture, inspected.plan!);
     expect(useConverterStore.getState().auto_dynamic_range).toBe(true);
 
     const result = await buildLocalLumProject(
@@ -618,7 +624,7 @@ describe("buildLocalLumProject", () => {
     );
     expect(reimported.issues).toEqual([]);
     expect(reimported.plan?.autoDynamicRange).toBe(true);
-    importLocalLumProject(exported, reimported.plan!);
+    await importLocalLumProject(exported, reimported.plan!);
     expect(useConverterStore.getState().auto_dynamic_range).toBe(true);
 
     const { input } = await buildLocalWasmInput(
@@ -636,7 +642,7 @@ describe("buildLocalLumProject", () => {
     expect(inspected.issues).toEqual([]);
     expect(inspected.plan?.separateBacking).toBe(true);
     expect(inspected.plan?.backingOutput).toBe("separate_project");
-    importLocalLumProject(fixture, inspected.plan!);
+    await importLocalLumProject(fixture, inspected.plan!);
     expect(useConverterStore.getState().separate_backing).toBe(true);
     expect(useConverterStore.getState().backingOutput).toBe("separate_project");
 
@@ -655,7 +661,7 @@ describe("buildLocalLumProject", () => {
     expect(reimported.issues).toEqual([]);
     expect(reimported.plan?.separateBacking).toBe(true);
     expect(reimported.plan?.backingOutput).toBe("separate_project");
-    importLocalLumProject(exported, reimported.plan!);
+    await importLocalLumProject(exported, reimported.plan!);
     expect(useConverterStore.getState().separate_backing).toBe(true);
     expect(useConverterStore.getState().backingOutput).toBe("separate_project");
 
@@ -781,7 +787,7 @@ describe("buildLocalLumProject", () => {
     expect(reimported.plan?.colorMode).toBe(ColorMode.FIVE_COLOR_EXT);
     expect(reimported.plan?.colorLayers).toBe(6);
 
-    importLocalLumProject(exported, reimported.plan!);
+    await importLocalLumProject(exported, reimported.plan!);
     expect(useConverterStore.getState().color_mode).toBe(
       ColorMode.FIVE_COLOR_EXT,
     );
@@ -800,6 +806,47 @@ describe("buildLocalLumProject", () => {
       "Blue",
       "Black",
     ]);
+  });
+
+  it("round-trips a browser-local 3MF template through the .lum archive", async () => {
+    await clearLocal3mfTemplateLibrary();
+    const settings = {
+      _lumina_template_slicer: "BambuStudio",
+      printer_settings_id: "Bambu Lab X2D 0.4 nozzle",
+      print_settings_id: "0.08mm High Quality",
+      nozzle_diameter: ["0.4"],
+      filament_settings_id: ["PLA", "PLA", "PLA", "PLA"],
+      filament_colour: ["#FFFFFF", "#C12E1F", "#F4EE2A", "#0A2989"],
+      outer_wall_speed: "47",
+    };
+    const stored = await importLocal3mfTemplateSettings(
+      settings,
+      null,
+      "Round-trip template",
+    );
+    useSettingsStore.setState({ custom3mfTemplateId: stored.id });
+    const directories = DIRECTORIES.slice(0, 4);
+    const state = localState(directories, {
+      embeddedArchive: materialArchive(directories),
+    });
+    useConverterStore.setState(state);
+
+    const result = await buildLocalLumProject(state, useSettingsStore.getState());
+    const exported = await readLumProject(result.bytes);
+    expect(exported.template).not.toBeNull();
+    expect(exported.settings.hasCustomTemplateAsset).toBe(true);
+    expect(exported.settings.custom3mfTemplateId).toBeNull();
+
+    const inspected = await inspectLocalLumProject(exported);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan?.template).not.toBeNull();
+    useSettingsStore.setState({ custom3mfTemplateId: null });
+    await importLocalLumProject(exported, inspected.plan!);
+    expect(useSettingsStore.getState().custom3mfTemplateId).toBe(stored.id);
+    const restored = await getLocal3mfTemplate(stored.id);
+    expect(restored?.settings).toEqual(settings);
+    expect(restored?.name).toBe("Round-trip template");
+    await clearLocal3mfTemplateLibrary();
   });
 
   it("fails closed when the image is missing", async () => {
@@ -847,7 +894,7 @@ describe("buildLocalLumProject", () => {
     expect(fixture.materials).toBeNull();
     expect(fixture.lut?.filename).toBe("tiny_4c.npz");
 
-    importLocalLumProject(fixture, inspected.plan!);
+    await importLocalLumProject(fixture, inspected.plan!);
     const state = useConverterStore.getState();
     expect(state.source_version).toBe("legacy");
     expect(state.localLutId).toBe("");
@@ -893,7 +940,7 @@ describe("buildLocalLumProject", () => {
     expect(inspected.plan?.hueEnabled).toBe(true);
     expect(inspected.plan?.hueWeight).toBe(0.5);
     expect(inspected.plan?.chromaGate).toBe(25);
-    importLocalLumProject(fixture, inspected.plan!);
+    await importLocalLumProject(fixture, inspected.plan!);
 
     let state = useConverterStore.getState();
     expect(state.use_lut_constrained).toBe(false);
@@ -915,7 +962,7 @@ describe("buildLocalLumProject", () => {
     const reimported = await inspectLocalLumProject(exported);
     expect(reimported.issues).toEqual([]);
     expect(reimported.plan?.hueWeight).toBe(0.5);
-    importLocalLumProject(exported, reimported.plan!);
+    await importLocalLumProject(exported, reimported.plan!);
     state = useConverterStore.getState();
     expect(state.hue_enable).toBe(true);
     expect(state.chroma_gate).toBe(25);
@@ -967,7 +1014,7 @@ describe("buildLocalLumProject", () => {
       expect(fixture.materials).toBeNull();
       expect(fixture.lut?.filename).toBe(`${lutName}.npy`);
 
-      importLocalLumProject(fixture, inspected.plan!);
+      await importLocalLumProject(fixture, inspected.plan!);
       const state = useConverterStore.getState();
       expect(state.source_version).toBe("legacy");
       expect(state.projectLutFile?.name).toBe(`${lutName}.npy`);

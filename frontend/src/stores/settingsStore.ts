@@ -7,6 +7,11 @@ import {
   type Custom3mfTemplate,
 } from "../api/system";
 import type { UserSettings } from "../api/types";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
+import {
+  deleteLocal3mfTemplate,
+  importLocal3mfTemplateFile,
+} from "../wasmLocal/localTemplateStorage";
 import { normalizeConversionPreferences, type ConversionPreferences } from "./conversionPreferences";
 import {
   invalidateGeneratedArtifacts,
@@ -734,7 +739,7 @@ export const useSettingsStore = create<SettingsState & SettingsActions>()(
         if (get().custom3mfTemplateId === id) return;
         set({ custom3mfTemplateId: id });
         invalidateGeneratedArtifacts({ preservePreviews: true, source: "defaults" });
-        void get().syncToBackend();
+        if (!LOCAL_ONLY) void get().syncToBackend();
       },
 
       /** Import and select unless the user changed selection while awaiting the API.
@@ -752,7 +757,13 @@ export const useSettingsStore = create<SettingsState & SettingsActions>()(
           }
         });
         try {
-          const template = await importCustom3mfTemplate(file, name, slicerSoftware);
+          const template = LOCAL_ONLY
+            ? await importLocal3mfTemplateFile(
+                file,
+                name,
+                slicerSoftware || null,
+              )
+            : await importCustom3mfTemplate(file, name, slicerSoftware);
           if (selectionUnchanged) get().setCustom3mfTemplateId(template.id);
           return template;
         } finally {
@@ -764,7 +775,11 @@ export const useSettingsStore = create<SettingsState & SettingsActions>()(
        * 删除成功后清理仍指向该模板的全局选择，不依赖设置面板是否挂载。
        */
       deleteCustom3mfTemplate: async (id) => {
-        await deleteCustom3mfTemplate(id);
+        if (LOCAL_ONLY) {
+          await deleteLocal3mfTemplate(id);
+        } else {
+          await deleteCustom3mfTemplate(id);
+        }
         const current = get();
         if (current.custom3mfTemplateId === id) current.setCustom3mfTemplateId(null);
       },
@@ -926,6 +941,7 @@ export const useSettingsStore = create<SettingsState & SettingsActions>()(
       },
 
       syncToBackend: async () => {
+        if (LOCAL_ONLY) return;
         const state = get();
         try {
           await saveSettings({

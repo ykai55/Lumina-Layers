@@ -75,6 +75,8 @@ function input(): LocalWasmInput {
     machineUid: "bambu-lab:x2d",
     nozzleUid: "nozzle:0.4mm",
     buildPlateUid: "plate:textured-pei",
+    custom3mfTemplateId: null,
+    custom3mfTemplate: null,
   };
 }
 
@@ -244,6 +246,78 @@ describe("generateLocalPreview", () => {
 
     localExport.cancelLocalWasm();
     await expect(generation).rejects.toThrow("local_wasm_cancelled");
+  });
+
+  it("fails closed instead of dropping a custom template after FatCat errors", async () => {
+    const { generateLocalProduction3mf } = await import("../localExport");
+    const templateInput = {
+      ...input(),
+      custom3mfTemplateId: "local-template",
+      custom3mfTemplate: {
+        _lumina_template_slicer: "BambuStudio",
+        printer_settings_id: "Bambu Lab X2D 0.4 nozzle",
+      },
+    };
+    const generation = generateLocalProduction3mf(templateInput);
+    const pipelineWorker = FakeWorker.instances[0];
+    const meshWorker = FakeWorker.instances[1];
+    const run = await waitForRunMessage(pipelineWorker);
+    pipelineWorker.emit(pipelineResult(String(run.data.runId)));
+    await waitForMeshMessage(meshWorker);
+
+    meshWorker.emit({
+      type: "production-request",
+      runId: run.data.runId,
+      facts: {
+        assembly_id: 1,
+        source_file: "art.3mf",
+        materials: PALETTE.map((entry, index) => ({
+          id: index,
+          name: entry.name,
+          color: `#${entry.estimated_rgb.map((value) => value.toString(16).padStart(2, "0")).join("")}`,
+        })),
+        objects: PALETTE.map((entry, index) => ({
+          part_id: index + 1,
+          material_index: index,
+          name: entry.name,
+          color: "#FFFFFF",
+          bbox_min: [index, 0, 0],
+          bbox_max: [index + 1, 1, 1],
+          center: [index + 0.5, 0.5, 0.5],
+          vertex_count: 8,
+          triangle_count: 12,
+          volume: 1,
+        })),
+        total_vertices: 48,
+        total_triangles: 72,
+        total_volume: 6,
+        bbox_min: [0, 0, 0],
+        bbox_max: [PALETTE.length, 1, 1],
+        layer_ranges: {
+          model_index: 1,
+          ranges: [{ min_z: 0.4, max_z: 1.6, layer_height_mm: 0.2 }],
+        },
+      },
+    });
+
+    for (let attempt = 0; attempt < 500; attempt += 1) {
+      if (pipelineWorker.messages.some((item) => item.data.type === "fatcat")) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const fatcatRequest = pipelineWorker.messages.find((item) => item.data.type === "fatcat");
+    expect(fatcatRequest?.data.custom3mfTemplate).toEqual(templateInput.custom3mfTemplate);
+
+    pipelineWorker.emit({
+      type: "fatcat-error",
+      runId: run.data.runId,
+      requestKey: fatcatRequest?.data.requestKey,
+      error: "This model needs 6 material slots, but the selected 3MF template has 2.",
+    });
+
+    await expect(generation).rejects.toThrow(
+      "This model needs 6 material slots, but the selected 3MF template has 2.",
+    );
+    expect(meshWorker.messages.at(-1)?.data.type).toBe("production-skip");
   });
 
   it("keeps the mesh worker's viewer meshes on the generated result", async () => {

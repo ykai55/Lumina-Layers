@@ -17,6 +17,7 @@ import { LOCAL_ONLY } from "../../wasmLocal/localMode"
 import { localSupportsMaterialCount } from "../../wasmLocal/localCapabilities"
 import LocalDevicePicker from "../../wasmLocal/LocalDevicePicker"
 import LocalLutLibrary from "../../wasmLocal/LocalLutLibrary"
+import Custom3mfTemplateSettings from "../settings/Custom3mfTemplateSettings"
 import LocalBatchPanel from "../../wasmLocal/LocalBatchPanel"
 import { useLocalBatchStore } from "../../wasmLocal/localBatchStore"
 import { openLocalWasmDialog, useLocalWasmUi } from "../../wasmLocal/uiStore"
@@ -247,6 +248,7 @@ export default function ActionBar() {
           {t("local_only_action_hint")}
         </p>
         <LocalDevicePicker />
+        <Custom3mfTemplateSettings />
         <LocalLutLibrary />
         {!localSourceReady && !localBatchActive && (
           <p className="text-xs text-slate-500 dark:text-slate-400">

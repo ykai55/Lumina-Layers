@@ -52,7 +52,7 @@
   "overrides": {
     "src/wasmLocal/runtime-overrides/mesh-roles.mjs": "cc64b27ed600c4b2dc131f85a61a4a718cff74c56c4420acd06909e809768045",
     "src/wasmLocal/runtime-overrides/mesh-worker.js": "49ce820b15bcbe9c8d03dfc00746854210f1841d59f5340b92c2c7a5a3be8a57",
-    "src/wasmLocal/runtime-overrides/pipeline-worker.js": "d5c21a4005992dd63c6c43d196fa2ee939a1aa4f310163f5d974ff6d79186b26"
+    "src/wasmLocal/runtime-overrides/pipeline-worker.js": "e00f764eb61f3ca25b367f4cc66c2ab75979958af5458ba07e4f8fcadc30f219"
   },
   "generated": {
     "data/target_lab.f64": "408c6e17e108f048b23efd72b263a8d1b253cdf6b759b0361f5188660eeb921a",
@@ -84,7 +84,7 @@
     "offline-runtime/vendor/python-packages/colormath-3.0.0-py3-none-any.whl": "2eae5aee7d0736b43c6bcd9bb3248dca34f0b1d02c5b1a22aabf8335cf8bbbc9",
     "offline-runtime/vendor/python-packages/networkx-3.4.2-py3-none-any.whl": "df5d4365b724cf81b8c6a7312509d0c22386097011ad1abe274afd5e9d3bbc5f",
     "offline-runtime/vendor/python-packages/SHA256SUMS": "92d8ec369ad6613a358a16799177fc9694e3453343c003b38f09a596c1617f34",
-    "pipeline-worker.js": "d5c21a4005992dd63c6c43d196fa2ee939a1aa4f310163f5d974ff6d79186b26",
+    "pipeline-worker.js": "e00f764eb61f3ca25b367f4cc66c2ab75979958af5458ba07e4f8fcadc30f219",
     "python/api/structured_logging.py": "c9a786f87c3157ff3ff30cdddc8e4239901a442f09a57e1efd4b7fc3929a8157",
     "python/assets/lut_details_aliases.json": "bedb6d17f9c6b75b5cd0fe6f7b6057d38c6e853fd4844d5f41113deabbb28bcd",
     "python/assets/smart_5color_stacks.npy": "ec9866d9570a74a6c41477e77290f5eb1563d225dca6d71d4acaa0d374aba605",
@@ -93,6 +93,8 @@
     "python/config.py": "e43dbf6ec03ccbcfa4d906ccf7b24dff8e950d09eafe4d08ae58d2e060756dee",
     "python/core/color_matching_hue_aware.py": "b218079bba1cfe31faa2b6c0277982c35c9677a38e853470ce79ebe08bb9b90a",
     "python/core/color_modes.py": "174eeb997ee64da2d46fe927c13d5acffa57567c23b16635a318205ba282638b",
+    "python/core/custom_3mf_templates.py": "78bfd2af8e2e0b6ff87b1aea519b63aff9187094386388e1ea4a351b8a765de0",
+    "python/core/errors.py": "08e60f2b6fd7b28189f1c220cceb7d8d76281c15d661d435a396d106e4a38ce5",
     "python/core/filament_display.py": "391d5e3298fd583a1b234158aa3f7ea6f2a848b883990c7a116899735f6a6ed7",
     "python/core/five_color_combination.py": "980634c02c360c566bf4854482fd9111d777ac0b348eb75db52bd5b1e8a70977",
     "python/core/isolated_pixel_cleanup.py": "75139f2d9193088dda3975d222a978f8307d129bfff5008977035e1af8c72166",
@@ -128,13 +130,15 @@
     "python/core/predictive_lut.py": "3279374f7d51d0c3f09647bd3c39ab411f2dc239576b1cfd6c6355b42e4be0ab",
     "python/core/recipe_order.py": "ac302755f7a7e361bf20b11226eb72e748baa5b44047d61d6e1897962448d727",
     "python/core/recipe_swatch.py": "d82892ae295fa03b0c2fcefa1e002463e67e18345c05a307564d24d04343dff6",
+    "python/core/template_material_mapping.py": "41e308ec8622db7cd0217e389c52a0d0ae13b56f7728b30d3a996c42847794b3",
     "python/core/wipe_tower_placement.py": "f3c01c0a2936c6dff82a1381c646f17971c528ece1544ff1320c95752dee2123",
     "python/local_algorithms.py": "9fbca29df836f36577a889bf04fe73b4b753618f92ad7c19970342d4eef6a80c",
     "python/local_catalog.py": "e77dec97c733346bffb8c12aab218376f92b6b65da82357f8491b44029fee6dd",
-    "python/local_fatcat.py": "a312b88bccc38e43772925374424d496f869cd8a1b7e575f8a86cd5e74f911a4",
+    "python/local_fatcat.py": "ec662c90051d4064098c0296cfd09d35df53b962210c51f6bc88aeca032db405",
     "python/local_five_color.py": "133ddc61a73d3dc894eb8a64d4918b0fa2749c8267dfab9a4bd4fef055921c59",
     "python/local_lut_bridge.py": "14beae29622d3c95dfdf0fbba573660a19565de95ae45055a9aa0f5a6b41d573",
     "python/local_pipeline.py": "7adc9dfef5b91ea8225a2d1c55be75524f6b498dcb609e63a1e93729371c4eb6",
+    "python/local_template.py": "66597f97150530b58be82c4905ae22b4ccabc94676aa6ba7db09db39ffdd39ac",
     "python/machine_registry/registry.json": "96d47ec79014bf5b8045d54a078b69ae85993ad62dc1fb5ebde39a8f4dd2afbb",
     "python/utils/fatcat_metadata.py": "b58666d0d813fbd5fb5b64f07e51e766fefbd43384ca7590ee7938db5a119998",
     "python/utils/lut_manager.py": "174e671388493ba890b852431cece425068b33ee9beea1d2fe9921d1eef0ff7b",

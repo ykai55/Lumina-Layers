@@ -48,7 +48,7 @@ session does not infer status from the old "current state" wording.
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
 | P1-9 LUT management + five-color | Done: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/5/6/8-color LUT apply, including 5-Color Extended (2468) with six-layer air-padded recipes, run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; Precise color matching (LUT-constrained quantization) and Hue protection use the same shared `LuminaImageProcessor` call as the backend, with the controls persisted in `.lum` and batch manifests. LUT Manager merge, LUT Compare and LUT Details run against the browser-local library through the shared `LUTMerger`/`LUTManager` in Pyodide, and merged LUTs are saved back to IndexedDB as self-describing files. The existing Five-Color Query tab now loads base colors, queries recipe indices, matches a target hex and generates recipe swatches from the selected local LUT through the shared `ColorQueryEngine`/`core/recipe_swatch.py` in Pyodide, with the same response shapes as `/api/five-color/*`. Local swatch downloads are core 3MF files; the backend's native FatCat project-metadata writer is not available in Pyodide. |
-| P1-10 Orca/other targets + custom templates | Partial: OrcaSlicer targets for the Bambu Lab registry subset work through the shared FatCat adapter (A11); other OrcaSlicer registries and user custom 3MF templates remain open |
+| P1-10 Orca/other targets + custom templates | Partial: OrcaSlicer targets for the Bambu Lab registry subset and browser-local custom 3MF templates work through the shared FatCat adapter (A11); other OrcaSlicer machine families remain open |
 | P2-11 geometry ports | Open |
 | P2-12 vector input | Open |
 | P2-13 calibration/extractor | Open |
@@ -56,7 +56,7 @@ session does not infer status from the old "current state" wording.
 | P2-15 local editing | Open |
 | P3 cloud/workshop/external | Open |
 
-Next queue: P1-10 Orca and custom templates, then P2
+Next queue: remaining P1-10 Orca machine families, then P2
 geometry/vector/calibration/editing. P1-9 LUT management and the five-color
 query are complete through Pyodide on the shared high-fidelity raster grid.
 The 30-layer and 6x8/8x7 questions remain in P1-6 as exact-vs-sampled catalog
@@ -108,8 +108,8 @@ and model composition), and smaller LUT/five-color loader and fallback-writer
 duplications (A12–A14). A9 is done: the dynamic candidate catalog now uses the
 shared `core/material_candidate_universe.py` path, including 6×8/8×7 sampling
 and the 30-layer ceiling. P1-10 is now partial: OrcaSlicer works for the Bambu
-Lab registry subset; other OrcaSlicer registries and custom templates remain
-open. Details and reuse targets are in
+Lab registry subset and browser-local custom 3MF templates work end to end;
+other OrcaSlicer machine families remain open. Details and reuse targets are in
 [local-web-reuse-audit.md](local-web-reuse-audit.md).
 
 ## 1. Input and conversion core
@@ -125,7 +125,7 @@ open. Details and reuse targets are in
 | `.lum` project import | Browser parser and LOCAL_ONLY import of the primary image, embedded materials, dimensions, colour layers and Bambu device; parser lives in `frontend/src/wasmLocal` | Local now | JS + fflate | None |
 | `.lum` project export/save | LOCAL_ONLY writes the supported converter subset as a content-addressed `.lum` ZIP, reusing an imported material archive or building one from the offline catalog; revision history and the project workspace remain backend `/projects` | Local now (export only) | JS + fflate + Web Crypto | Local backend for revisions |
 | Production 3MF export | Works for the local four-, six-, and eight-material paths | Local now | Rust/WASM `neroued-3mf` + Pyodide FatCat + JS mesher | None |
-| Custom 3MF template / project embed | Backend FatCat/3MF writer | Needs port | Python | None |
+| Custom 3MF template / project embed | Browser-local template library imports, selects and applies project 3MF settings through the shared FatCat template policy; `.lum` exports embed the template settings | Local now | IndexedDB + Pyodide FatCat | None; the local `.lum` envelope is not accepted by the hybrid workspace |
 | Slicer detection, open, GUI slicing | Backend/Electron and external applications | External only | BambuStudio / OrcaSlicer | External application |
 
 ## 2. Materials, LUTs and color
@@ -187,7 +187,7 @@ open. Details and reuse targets are in
 | Project import | LOCAL_ONLY accepts a `.lum` file in the existing uploader, parses it with fflate and maps the supported converter subset | Local now (import) | JS + fflate | None |
 | Project save/load/revisions | LOCAL_ONLY exports the supported converter subset as `.lum`; save targets, revision history and the full project workspace remain backend `/projects` | Local now (export) / backend for revisions | JS + backend project storage | Local backend |
 | Project sharing / contribution | Community/contribution service | External only | HTTP | Contribution service |
-| Custom 3MF template | Backend | Needs port | Python/FatCat | None |
+| Custom 3MF template | Browser-local IndexedDB library imports a project 3MF through the shared template parser; export applies the template through the shared FatCat policy and `.lum` embeds its settings | Local now | IndexedDB + Pyodide FatCat | None; hybrid `.lum` template restore is not supported for the local envelope |
 | Embedded project materials | Imported `.lum` projects bind the embedded `materials.zip` as the generation resource; local export reuses it instead of rebuilding from the catalog | Local now (import/export) | JS zip + Pyodide | None |
 
 ## 6. Pages, cloud and platform
@@ -411,9 +411,8 @@ optional enhancements, not prerequisites.
      in Pyodide, so local swatches carry no slicer-project settings. Unsupported
      or missing local LUTs surface the same localized local-LUT errors as the
      local library, and no `/api/five-color/*` request is made.
-10. **Local Orca/other 3MF targets and custom templates**
-    - Extend FatCat/3MF metadata beyond BambuStudio.
-    - Add browser-side template parsing and merging.
+10. **Remaining local Orca/other 3MF targets**
+    - Extend FatCat/3MF metadata beyond the Bambu Lab Orca registry subset.
 
 ### P2 — Geometry and algorithm ports
 

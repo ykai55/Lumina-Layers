@@ -16,6 +16,28 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "fatcat"
 SOURCE = FIXTURES / "bambu-p1s-02-user-tuned-native-template.3mf"
 
 
+def test_parse_template_matches_persisted_import_document(tmp_path, monkeypatch):
+    parsed = custom_3mf_templates.parse_template(
+        SOURCE.read_bytes(), "Bambu GUI tuned material", slicer_hint="BambuStudio",
+    )
+    monkeypatch.setattr(custom_3mf_templates, "_root", lambda: tmp_path / "templates")
+    record = custom_3mf_templates.import_template(
+        SOURCE.read_bytes(), "Bambu GUI tuned material", slicer_hint="BambuStudio",
+    )
+    stored = json.loads(
+        (tmp_path / "templates" / f"{record['id']}.json").read_text(encoding="utf-8")
+    )
+
+    assert parsed["settings"] == stored["settings"]
+    assert {key: value for key, value in parsed["metadata"].items() if key != "id"} == {
+        key: value for key, value in stored["metadata"].items() if key != "id"
+    }
+    assert parsed["metadata"]["printer_model"] == "Bambu Lab P1S"
+    assert parsed["metadata"]["nozzle_diameter"] == ["0.2"]
+    assert parsed["metadata"]["filament_count"] == 2
+    assert parsed["settings"]["nozzle_temperature_initial_layer"][:2] == ["217", "220"]
+
+
 def test_material_preflight_rejects_palette_larger_than_imported_template(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
     from api.app import app

@@ -101,6 +101,8 @@ export const PYTHON_FILES = [
   [path.join(REPO, "core/filament_display.py"), "python/core/filament_display.py"],
   [path.join(REPO, "core/isolated_pixel_cleanup.py"), "python/core/isolated_pixel_cleanup.py"],
   [path.join(REPO, "core/color_matching_hue_aware.py"), "python/core/color_matching_hue_aware.py"],
+  [path.join(REPO, "core/custom_3mf_templates.py"), "python/core/custom_3mf_templates.py"],
+  [path.join(REPO, "core/errors.py"), "python/core/errors.py"],
   [path.join(REPO, "core/five_color_combination.py"), "python/core/five_color_combination.py"],
   [path.join(REPO, "core/lut_board_preview.py"), "python/core/lut_board_preview.py"],
   [path.join(REPO, "core/lut_card_layout.py"), "python/core/lut_card_layout.py"],
@@ -134,6 +136,7 @@ export const PYTHON_FILES = [
   [path.join(REPO, "core/pipeline/processing_ops/raster_scale.py"), "python/core/pipeline/processing_ops/raster_scale.py"],
   [path.join(REPO, "core/pipeline/preview_color_utils.py"), "python/core/pipeline/preview_color_utils.py"],
   [path.join(REPO, "core/recipe_swatch.py"), "python/core/recipe_swatch.py"],
+  [path.join(REPO, "core/template_material_mapping.py"), "python/core/template_material_mapping.py"],
   [path.join(REPO, "core/wipe_tower_placement.py"), "python/core/wipe_tower_placement.py"],
   [path.join(REPO, "utils/fatcat_metadata.py"), "python/utils/fatcat_metadata.py"],
   [path.join(REPO, "utils/lut_manager.py"), "python/utils/lut_manager.py"],
@@ -144,6 +147,7 @@ export const PYTHON_FILES = [
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_five_color.py"), "python/local_five_color.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_lut_bridge.py"), "python/local_lut_bridge.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_pipeline.py"), "python/local_pipeline.py"],
+  [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_template.py"), "python/local_template.py"],
 ];
 
 // LUT recipe assets stay in this repository; Pyodide reads them through

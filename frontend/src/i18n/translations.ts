@@ -7207,6 +7207,10 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "该 LUT 的配方层数与本地 LUT 路径不兼容。",
     en: "This LUT's recipe layers are not compatible with the local LUT path.",
   },
+  local_wasm_issue_template_missing: {
+    zh: "所选 3MF 模板不在本地模板库中，请重新导入或改用内置配置。",
+    en: "The selected 3MF template is not in the browser-local library. Import it again or use the built-in configuration.",
+  },
   local_wasm_issue_materials: {
     zh: "本地路径需要 4、6 或 8 种耗材。",
     en: "The local path needs 4, 6, or 8 materials.",
@@ -13370,6 +13374,10 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
   local_project_issue_material_archive: {
     zh: "项目内嵌材料包不可用：{detail}",
     en: "The embedded material archive is unusable: {detail}",
+  },
+  local_project_issue_template: {
+    zh: "项目的 3MF 模板不可用：{detail}",
+    en: "The project's 3MF template is unusable: {detail}",
   },
   local_project_issue_layers: {
     zh: "项目色层配置为 {detail}，超出本地支持的固定层数范围。",

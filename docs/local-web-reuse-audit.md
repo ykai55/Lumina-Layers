@@ -695,10 +695,10 @@ browser-only infrastructure, not candidate logic.
 
 ## A11 — shared FatCat target/project/model composition
 
-Status: Done for target, request and model composition on
-`ykai55/fix/local-fatcat-share`. OrcaSlicer is enabled for the Bambu Lab
+Status: Done for target, request, model composition and user project templates
+on `ykai55/feat/local-3mf-templates`. OrcaSlicer is enabled for the Bambu Lab
 machines present in both the BambuStudio table and the OrcaSlicer registry
-records; other OrcaSlicer registries and user custom templates remain open.
+records; other OrcaSlicer machine families remain open.
 
 The Pyodide wheel `fatcat_metadata-0.1.8` exposes the same public entry points
 as the native package: `metadata_target`, `native_project_source`,
@@ -733,8 +733,10 @@ Bridge and deleted duplication:
   duplicated `wipe_tower_placement.py` are excluded from the generated
   runtime by `sync-wasm-local.mjs`. The shared Python files now copied into
   Pyodide are `utils/fatcat_metadata.py`, `utils/slicer_3mf_support.py`,
-  `core/machine_registry.py`, `core/wipe_tower_placement.py`,
-  `core/machine_process_overlay.py` and `machine_registry/registry.json`.
+  `core/custom_3mf_templates.py`, `core/errors.py`,
+  `core/template_material_mapping.py`, `core/machine_registry.py`,
+  `core/wipe_tower_placement.py`, `core/machine_process_overlay.py` and
+  `machine_registry/registry.json`.
 - `mesh-worker.js` applies every FatCat root metadata entry after the neroued
   write, so OrcaSlicer keeps its `OrcaSlicer=2.4.2` root metadata while the
   existing BambuStudio application/version/namespace fields remain unchanged.
@@ -758,10 +760,59 @@ Orca evidence:
   Bambu-only `filament_sequence.json`/`cut_information.xml` parts. Both runs
   made zero `/api`, `/health`, `/convert` or `/extractor` requests.
 
-Template capability: the wheel exposes the full template import path, so
-there is no adapter gap. The local page still has no template upload/selection
-or template storage, so local export does not accept a user 3MF template; this
-is a UI/storage feature rather than a missing FatCat API.
+Custom template support:
+
+- `localTemplateStorage.ts` keeps the shared parser's metadata and extracted
+  settings in the `lumina-local-3mf-templates-v1` IndexedDB database. The
+  original project 3MF geometry is not stored and no `/api/system/3mf-templates`
+  request is made.
+- `Custom3mfTemplateSettings.tsx` keeps its existing presentation and reuses
+  the same list/select/delete UI in LOCAL_ONLY; the local converter action bar
+  mounts it beside the device and LUT panels.
+- Upload parsing runs in the pipeline worker through `local_template.py`,
+  which calls the shared `core.custom_3mf_templates.parse_template`. That
+  function is the same archive/metadata path used by the backend
+  `import_template`; invalid, geometry-only and unsupported-slicer inputs keep
+  the backend's user-facing errors.
+- `local_fatcat.py` branches to the backend template policy:
+  `select_user_template_metadata_target`, `prepare_template_for_export`,
+  `require_template_slot_capacity`, `compose_project_settings` with
+  `preserve_source_material_settings`, the shared geometry process fields and
+  the shared `DEFAULT_EXPORT_SETTINGS`. Material-archive exports use the
+  backend's compact slot policy; LUT exports keep automatic native capacity.
+  The local mesh worker emits no tower geometry, so the local template path
+  still turns the prime tower off.
+- A template failure never falls back to a core 3MF. Slot-capacity failures
+  reject the local run with the shared `TemplateSlotCapacityError` message
+  before the mesh worker writes a file.
+- `.lum` export writes a `converter.template` resource containing the
+  self-describing `lumina-local-3mf-template-v1` envelope (metadata plus
+  settings) and clears the stored template id. Local import restores that
+  envelope, or a backend settings document with `_lumina_template_slicer`, into
+  the browser library and selects it. Gap: the local envelope is not accepted
+  by the hybrid `/projects/templates` endpoint, so a browser-local `.lum` file
+  cannot restore its template in the hybrid web workspace. Other OrcaSlicer
+  machine families beyond the Bambu Lab subset also remain open.
+
+Template evidence:
+
+- `localTemplateStorage.test.ts` imports the real eight-slot and two-slot
+  project 3MF fixtures through CPython, lists/selects/deletes them and checks
+  the `.lum` envelope round-trip. `localTemplateExport.test.ts` compares the
+  local template project/model metadata with `BambuStudio3MFWriter` for the
+  same fixture and material palette: all 582 project keys, the template's
+  print/filament tuning and slot count, the model part/extruder mapping and the
+  plate bed type match; the two-slot fixture rejects a four-material palette
+  with the shared capacity message. The same fixture imported with an
+  OrcaSlicer hint keeps `OrcaSlicer=2.4.2` and the Orca root metadata.
+- Chromium 156 CDP on a fresh static port (`18995`, no API proxy) imported the
+  eight-slot A1 mini template in the dark theme, selected it, generated a
+  four-material 48 × 60 mm project and downloaded 432,692 bytes (422.6 KiB).
+  The file has 582 project keys, 16 metadata parts, the template's
+  `Bambu_Lumina(...)` print profile and `220 °C`/`0.98` filament tuning,
+  four slots, `Textured PEI Plate`, and `custom_3mf_template_id` in
+  `Metadata/lumina_local_generation.json`. The run made zero `/api`,
+  `/health`, `/convert` or `/extractor` requests.
 
 ## Remaining runtime reimplementations (A10–A14)
 
@@ -774,7 +825,7 @@ implementations found there.
 | ID | Local implementation | Reuse target | Blocker / note | Priority |
 |---|---|---|---|---|
 | A10 mesher | `integration-app/mesher.mjs` (1,155 lines) builds layer-stack meshes in JS | `core/layered_meshing.py` (2,229 lines), `core/mesh_export_parts.py` | Backend uses trimesh, scipy.ndimage/sparse and optional numba. Decide between extracting the pure rectangle/split algorithm into a shared module, compiling the backend mesher to WASM, or explicitly keeping a browser mesher as a product boundary. | P1 |
-| A11 FatCat/3MF project composition | `frontend/src/wasmLocal/localExport.ts` builds only the product facts/process/layer ranges; `python-bridge/local_fatcat.py` calls the shared adapter for target, project, model and layer-range composition. The kernel `fatcat_compose.py`, `tower_adapter.py`, `make_thumbnails.py` and `wipe_tower_placement.py` are excluded from the local runtime. | `utils/fatcat_metadata.py`, `utils/slicer_3mf_support.py`, `core/wipe_tower_placement.py`, `core/machine_registry.py` | Target/request/composition shared. OrcaSlicer works for the Orca Bambu Lab registry subset; other Orca targets and user custom 3MF templates are not exposed by the local UI. | Done for Orca targets; templates open |
+| A11 FatCat/3MF project composition | `frontend/src/wasmLocal/localExport.ts` builds only the product facts/process/layer ranges; `python-bridge/local_fatcat.py` calls the shared adapter for target, project, model and layer-range composition, including user project templates. The kernel `fatcat_compose.py`, `tower_adapter.py`, `make_thumbnails.py` and `wipe_tower_placement.py` are excluded from the local runtime. | `utils/fatcat_metadata.py`, `utils/slicer_3mf_support.py`, `core/custom_3mf_templates.py`, `core/template_material_mapping.py`, `core/wipe_tower_placement.py`, `core/machine_registry.py` | Target/request/composition and user templates shared. OrcaSlicer works for the Orca Bambu Lab registry subset; other Orca machine families remain open. | Done for Orca targets and custom templates |
 | A12 LUT metadata helpers | `local_lut_bridge.py` `_channel_count_for_mode`, `_reconcile_npy_color_mode`, `_slot_definition`, `_swatches` | `utils/lut_manager.py` color-mode inference and `config.ColorSystem` slots/palette | Mostly small metadata mapping; move shared decisions into the manager/config instead of keeping a second mode/slot table. | P2 |
 | A13 five-color runtime loading | `local_five_color.py` duplicates NPZ/keyed-JSON loading and engine setup (about 600 lines) | `api/routers/five_color.py` loader/engine setup, `core/five_color_combination.py` | The query engine and swatch layout are already shared; extract the LUT-to-engine loader so the router and the browser use one implementation. | P2 |
 | A14 core 3MF fallback | `integration-app/threemf.mjs` (163 lines) writes a core 3MF when the neroued WASM writer is unavailable | `utils/bambu_3mf_writer.py` (project writer) | Fallback only; decide whether browser fallback is a product requirement or should be removed. The Production path already uses neroued + FatCat. | P3 |
@@ -788,8 +839,8 @@ What is **not** a reimplementation:
 
 A9 is done: 6×8 and 8×7 now use the shared sampled catalog, and the local
 layer ceiling is the backend's 30-layer dynamic limit. A11 is done for
-BambuStudio and OrcaSlicer target/request/model composition; P1-10 remains
-open for other OrcaSlicer registries and user custom templates.
+BambuStudio and OrcaSlicer target/request/model composition and for user
+custom templates; P1-10 remains open for other OrcaSlicer machine families.
 A10 needs a separate decision because the backend mesher depends on
 trimesh/numba and cannot be copied into Pyodide as-is.
 

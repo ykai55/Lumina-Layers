@@ -41,8 +41,8 @@ def _optional_text(package: zipfile.ZipFile, part: str) -> str | None:
     return package.read(part).decode("utf-8")
 
 
-def import_template(payload: bytes, name: str, *, slicer_hint: str | None = None) -> dict[str, Any]:
-    """Store project settings, excluding source geometry. / 保存项目配置，不保存来源模型。"""
+def parse_template(payload: bytes, name: str, *, slicer_hint: str | None = None) -> dict[str, Any]:
+    """Decode a project template without writing it. / 解析工程模板但不写入存储。"""
     from utils.fatcat_metadata import (
         detect_template_source,
         import_template_metadata,
@@ -83,21 +83,29 @@ def import_template(payload: bytes, name: str, *, slicer_hint: str | None = None
                 settings["_lumina_template_sidecar_bed"] = result["sidecar_bed"]
     except (zipfile.BadZipFile, KeyError, json.JSONDecodeError, UnicodeDecodeError) as error:
         raise ValueError("Import a project 3MF containing printer and material settings, not a geometry-only 3MF") from error
-    template_id = uuid4().hex
-    metadata = {
-        "id": template_id, "name": name.strip() or "3MF template",
-        "printer_model": result["printer_model"], "slicer": result["selected_slicer"],
-        "nozzle_diameter": result["nozzle_diameter"], "filament_count": result["filament_count"],
-        "source_slicer": result["source_slicer"], "source_version": result["source_version"],
+    return {
+        "metadata": {
+            "id": uuid4().hex, "name": name.strip() or "3MF template",
+            "printer_model": result["printer_model"], "slicer": result["selected_slicer"],
+            "nozzle_diameter": result["nozzle_diameter"], "filament_count": result["filament_count"],
+            "source_slicer": result["source_slicer"], "source_version": result["source_version"],
+        },
+        "settings": settings,
     }
+
+
+def import_template(payload: bytes, name: str, *, slicer_hint: str | None = None) -> dict[str, Any]:
+    """Store project settings, excluding source geometry. / 保存项目配置，不保存来源模型。"""
+    document = parse_template(payload, name, slicer_hint=slicer_hint)
+    metadata = document["metadata"]
     root = _root()
     root.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root, suffix=".tmp", delete=False) as temporary:
             temporary_path = Path(temporary.name)
-            json.dump({"metadata": metadata, "settings": settings}, temporary, ensure_ascii=False)
-        os.replace(temporary_path, _path(template_id))
+            json.dump(document, temporary, ensure_ascii=False)
+        os.replace(temporary_path, _path(metadata["id"]))
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)

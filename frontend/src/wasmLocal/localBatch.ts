@@ -238,6 +238,7 @@ export function localBatchPlanSignature(plan: LocalBatchPlan): string {
           first.printerModel,
           first.nozzleSize,
           first.buildPlateId,
+          first.custom3mfTemplateId,
         ]
       : null,
   ]);

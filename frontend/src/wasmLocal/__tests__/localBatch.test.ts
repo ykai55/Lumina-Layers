@@ -152,6 +152,8 @@ function fakeInput(title: string): LocalWasmInput {
     machineUid: "bambu-lab:x2d",
     nozzleUid: "nozzle:0.4mm",
     buildPlateUid: "plate:textured-pei",
+    custom3mfTemplateId: null,
+    custom3mfTemplate: null,
   };
 }
 

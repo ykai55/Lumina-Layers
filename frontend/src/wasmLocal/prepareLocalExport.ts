@@ -38,6 +38,7 @@ import {
   type LocalLutRuntime,
 } from "./localLutTypes";
 import { getLocalLutFile } from "./localLutStorage";
+import { getLocal3mfTemplate, type Local3mfTemplateEntry } from "./localTemplateStorage";
 import {
   LOCAL_HIGH_FIDELITY_PIXEL_MM,
   localHighFidelityPixelSize,
@@ -110,6 +111,7 @@ export interface LocalWasmPlan {
   machineUid: string;
   nozzleUid: string;
   buildPlateUid: string;
+  custom3mfTemplateId: string | null;
   usesEmbeddedMaterials: boolean;
 }
 
@@ -404,6 +406,7 @@ export function inspectLocalWasm(
     machineUid: device?.machineUid ?? "",
     nozzleUid: device?.nozzleUid ?? "",
     buildPlateUid: device?.buildPlateUid ?? "",
+    custom3mfTemplateId: settings.custom3mfTemplateId ?? null,
     usesEmbeddedMaterials: Boolean(embedded),
   };
 }
@@ -496,6 +499,7 @@ export function buildLocalWasmInputForPlan(
   image: File,
   materials: LocalMaterialBundle,
   localLut: LocalLutRuntime | null = null,
+  template: Local3mfTemplateEntry | null = null,
 ): LocalWasmInput {
   if (!plan.available || !plan.colorMode) {
     throw new Error(plan.issues[0]?.key || "local_wasm_issue_unavailable");
@@ -503,6 +507,9 @@ export function buildLocalWasmInputForPlan(
   const lut = plan.source === "local-lut" ? localLut : null;
   if (plan.source === "local-lut" && !lut) {
     throw new Error("local_wasm_issue_lut_selection");
+  }
+  if (plan.custom3mfTemplateId && template?.id !== plan.custom3mfTemplateId) {
+    throw new Error("local_wasm_issue_template_missing");
   }
   return {
     title: plan.title,
@@ -555,7 +562,20 @@ export function buildLocalWasmInputForPlan(
     machineUid: plan.machineUid,
     nozzleUid: plan.nozzleUid,
     buildPlateUid: plan.buildPlateUid,
+    custom3mfTemplateId: template?.id ?? null,
+    custom3mfTemplate: template
+      ? { ...template.settings, _lumina_template_slicer: template.slicer }
+      : null,
   };
+}
+
+async function loadSelectedLocalTemplate(
+  plan: LocalWasmPlan,
+): Promise<Local3mfTemplateEntry | null> {
+  if (!plan.custom3mfTemplateId) return null;
+  const template = await getLocal3mfTemplate(plan.custom3mfTemplateId);
+  if (!template) throw new Error("local_wasm_issue_template_missing");
+  return template;
 }
 
 export async function buildLocalWasmInput(
@@ -566,6 +586,7 @@ export async function buildLocalWasmInput(
   if (!plan.available || !state.imageFile || !plan.colorMode) {
     throw new Error(plan.issues[0]?.key || "local_wasm_issue_unavailable");
   }
+  const template = await loadSelectedLocalTemplate(plan);
   if (plan.source === "local-lut") {
     const lut = await loadLocalLutRuntime(state, plan);
     const materials: LocalMaterialBundle = {
@@ -575,12 +596,16 @@ export async function buildLocalWasmInput(
     };
     return {
       plan,
-      input: buildLocalWasmInputForPlan(plan, state.imageFile, materials, lut),
+      input: buildLocalWasmInputForPlan(
+        plan, state.imageFile, materials, lut, template,
+      ),
     };
   }
   const materials = await buildLocalMaterialBundle(state, plan.materialDirectories);
   return {
     plan,
-    input: buildLocalWasmInputForPlan(plan, state.imageFile, materials),
+    input: buildLocalWasmInputForPlan(
+      plan, state.imageFile, materials, null, template,
+    ),
   };
 }
