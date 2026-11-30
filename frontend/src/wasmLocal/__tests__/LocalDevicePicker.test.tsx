@@ -78,6 +78,27 @@ describe("LocalDevicePicker", () => {
     expect(currentPlan().machineUid).toBe("bambu-lab:h2d");
   });
 
+  it("switches the local target to OrcaSlicer device ids", async () => {
+    render(<LocalDevicePicker />);
+    await waitFor(() =>
+      expect(useSettingsStore.getState().deviceProfileId).toBe(
+        "BambuStudio:bbl:bambu-lab-h2d:0.4",
+      ),
+    );
+
+    await choose("local_device_slicer", "OrcaSlicer");
+    await waitFor(() =>
+      expect(useSettingsStore.getState().slicerSoftware).toBe("OrcaSlicer"),
+    );
+    expect(useSettingsStore.getState().deviceProfileId).toBe(
+      "OrcaSlicer:bbl:bambu-lab-h2d:0.4",
+    );
+    expect(currentPlan().slicerId).toBe("OrcaSlicer");
+    expect(currentPlan().deviceProfileId).toBe(
+      "OrcaSlicer:bbl:bambu-lab-h2d:0.4",
+    );
+  });
+
   it("updates the settings and local plan when printer, nozzle and plate change", async () => {
     render(<LocalDevicePicker />);
     await waitFor(() =>

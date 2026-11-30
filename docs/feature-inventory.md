@@ -48,7 +48,7 @@ session does not infer status from the old "current state" wording.
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
 | P1-9 LUT management + five-color | Done: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/5/6/8-color LUT apply, including 5-Color Extended (2468) with six-layer air-padded recipes, run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; Precise color matching (LUT-constrained quantization) and Hue protection use the same shared `LuminaImageProcessor` call as the backend, with the controls persisted in `.lum` and batch manifests. LUT Manager merge, LUT Compare and LUT Details run against the browser-local library through the shared `LUTMerger`/`LUTManager` in Pyodide, and merged LUTs are saved back to IndexedDB as self-describing files. The existing Five-Color Query tab now loads base colors, queries recipe indices, matches a target hex and generates recipe swatches from the selected local LUT through the shared `ColorQueryEngine`/`core/recipe_swatch.py` in Pyodide, with the same response shapes as `/api/five-color/*`. Local swatch downloads are core 3MF files; the backend's native FatCat project-metadata writer is not available in Pyodide. |
-| P1-10 Orca/other targets + custom templates | Open |
+| P1-10 Orca/other targets + custom templates | Partial: OrcaSlicer targets for the Bambu Lab registry subset work through the shared FatCat adapter (A11); other OrcaSlicer registries and user custom 3MF templates remain open |
 | P2-11 geometry ports | Open |
 | P2-12 vector input | Open |
 | P2-13 calibration/extractor | Open |
@@ -103,11 +103,13 @@ Python merger and details parser. The frontend-only A5/A6 reuse corrections
 are done. A8 now has a kernel lock, a `--check` mode and a per-hunk
 disposition; its remaining work is to upstream the shared blocks. The audit
 also records A10–A14 in the kernel runtime copied by `sync-wasm-local`: the JS
-layer mesher (A10), the Bambu-only FatCat/3MF composition (A11, the P1-10
-blocker), and smaller LUT/five-color loader and fallback-writer duplications
-(A12–A14). A9 is done: the dynamic candidate catalog now uses the shared
-`core/material_candidate_universe.py` path, including 6×8/8×7 sampling and the
-30-layer ceiling. Keep A11 before P1-10. Details and reuse targets are in
+layer mesher (A10), the FatCat/3MF composition (A11, done for target, request
+and model composition), and smaller LUT/five-color loader and fallback-writer
+duplications (A12–A14). A9 is done: the dynamic candidate catalog now uses the
+shared `core/material_candidate_universe.py` path, including 6×8/8×7 sampling
+and the 30-layer ceiling. P1-10 is now partial: OrcaSlicer works for the Bambu
+Lab registry subset; other OrcaSlicer registries and custom templates remain
+open. Details and reuse targets are in
 [local-web-reuse-audit.md](local-web-reuse-audit.md).
 
 ## 1. Input and conversion core

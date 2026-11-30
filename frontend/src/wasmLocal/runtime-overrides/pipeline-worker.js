@@ -238,6 +238,8 @@ const PYTHON_MODULES = [
   ["python/core/material_candidate_sampling.py", "/tmp/python/core/material_candidate_sampling.py"],
   ["python/core/material_candidate_universe.py", "/tmp/python/core/material_candidate_universe.py"],
   ["python/core/material_color_solver.py", "/tmp/python/core/material_color_solver.py"],
+  ["python/core/machine_process_overlay.py", "/tmp/python/core/machine_process_overlay.py"],
+  ["python/core/machine_registry.py", "/tmp/python/core/machine_registry.py"],
   ["python/core/material_layer_dp.py", "/tmp/python/core/material_layer_dp.py"],
   ["python/core/material_palette_order.py", "/tmp/python/core/material_palette_order.py"],
   ["python/core/native_reference.py", "/tmp/python/core/native_reference.py"],
@@ -254,17 +256,22 @@ const PYTHON_MODULES = [
   ["python/core/pipeline/processing_ops/raster_quantize.py", "/tmp/python/core/pipeline/processing_ops/raster_quantize.py"],
   ["python/core/pipeline/processing_ops/raster_scale.py", "/tmp/python/core/pipeline/processing_ops/raster_scale.py"],
   ["python/core/pipeline/preview_color_utils.py", "/tmp/python/core/pipeline/preview_color_utils.py"],
+  ["python/core/wipe_tower_placement.py", "/tmp/python/core/wipe_tower_placement.py"],
   ["python/core/recipe_swatch.py", "/tmp/python/core/recipe_swatch.py"],
+  ["python/utils/fatcat_metadata.py", "/tmp/python/utils/fatcat_metadata.py"],
   ["python/utils/lut_manager.py", "/tmp/python/utils/lut_manager.py"],
+  ["python/utils/slicer_3mf_support.py", "/tmp/python/utils/slicer_3mf_support.py"],
   ["python/local_algorithms.py", "/tmp/python/local_algorithms.py"],
   ["python/local_catalog.py", "/tmp/python/local_catalog.py"],
   ["python/local_five_color.py", "/tmp/python/local_five_color.py"],
+  ["python/local_fatcat.py", "/tmp/python/local_fatcat.py"],
   ["python/local_lut_bridge.py", "/tmp/python/local_lut_bridge.py"],
   ["python/local_pipeline.py", "/tmp/python/local_pipeline.py"],
 ];
 
 const PYTHON_ASSETS = [
   ["python/assets/lut_details_aliases.json", "/tmp/python/assets/lut_details_aliases.json"],
+  ["python/machine_registry/registry.json", "/tmp/python/machine_registry/registry.json"],
   ["python/assets/smart_5color_stacks.npy", "/tmp/python/assets/smart_5color_stacks.npy"],
   ["python/assets/smart_6color_stacks.npy", "/tmp/python/assets/smart_6color_stacks.npy"],
   ["python/assets/smart_8color_stacks.npy", "/tmp/python/assets/smart_8color_stacks.npy"],
@@ -1120,148 +1127,10 @@ json.dumps({
 })
 `;
 
-const FATCAT_COMPOSE = `
-import json, time
-import fatcat_metadata as fatcat
-
-project_request = json.loads(FATCAT_PROJECT_REQUEST)
-model_request = json.loads(FATCAT_MODEL_REQUEST)
-layer_ranges = json.loads(FATCAT_LAYER_RANGES)
-
-started = time.perf_counter()
-settings = fatcat.compose_project_settings(project_request)
-composed = time.perf_counter()
-project = settings["project_settings"]
-defaults = settings["metadata_defaults"]
-
-model_request["identify_id"] = defaults["identify_id"]
-model_request["active_material_count"] = len(project["filament_settings_id"])
-model_request["plate"]["bed_type"] = defaults["plate_value"]
-plate_summary = model_request["component_inputs"].get("plate_summary")
-if plate_summary is not None:
-    plate_summary["filament_colors"] = project["filament_colour"]
-    plate_summary["nozzle_diameter"] = project["nozzle_diameter"]
-    plate_summary["layer_height"] = project["layer_height"]
-    plate_summary["bed_type"] = defaults["plate_value"]
-
-description = fatcat.compose_model_metadata(project, model_request)
-described = time.perf_counter()
-layer_xml = fatcat.serialize_layer_config_ranges(
-    json.dumps(layer_ranges, ensure_ascii=False, separators=(",", ":")),
-    float(project["layer_height"]),
-)
-serialized = time.perf_counter()
-
-parts = []
-for part in description.get("parts", []):
-    if part.get("path") == "Metadata/layer_config_ranges.xml":
-        continue
-    parts.append({
-        "path": part["path"],
-        "media_type": part.get("media_type") or "text/xml",
-        "content": part["content"],
-    })
-parts.append({
-    "path": "Metadata/layer_config_ranges.xml",
-    "media_type": "text/xml",
-    "content": layer_xml,
-})
-
-result = {
-    "fatcat_version": fatcat.__version__,
-    "source_revision": fatcat.__source_revision__,
-    "parts": parts,
-    "root_model": description.get("root_model") or {},
-    "layer_ranges_xml": layer_xml,
-    "layer_ranges_generated_equal": True,
-    "project_keys": len(project),
-    "filament_colour": project["filament_colour"],
-    "filament_settings_id": project["filament_settings_id"],
-    "timings_ms": {
-        "compose_project_settings": round((composed - started) * 1000.0, 1),
-        "compose_model_metadata": round((described - composed) * 1000.0, 1),
-        "serialize_layer_config_ranges": round((serialized - described) * 1000.0, 1),
-        "total": round((serialized - started) * 1000.0, 1),
-    },
-}
-json.dumps(result)
-`;
-
-const FATCAT_EXTRAS = `
-import base64, io, json, sys
-from pathlib import Path
-sys.path.insert(0, "/tmp")
-import make_thumbnails as mt
-from PIL import Image
-
-project = json.loads(FATCAT_PROJECT_REQUEST)
-model = json.loads(FATCAT_MODEL_REQUEST)
-layer = json.loads(FATCAT_LAYER_RANGES)
-facts = json.loads(FATCAT_FACTS)
-Path("/tmp/e2e-project-request.json").write_text(json.dumps(project, ensure_ascii=False))
-Path("/tmp/e2e-model-request.json").write_text(json.dumps(model, ensure_ascii=False))
-Path("/tmp/e2e-layer-ranges.json").write_text(json.dumps(layer, ensure_ascii=False))
-facts_for_thumbs = {
-    "bbox_min": facts["bbox_min"],
-    "bbox_max": facts["bbox_max"],
-    "objects": facts["objects"],
-    "title": facts.get("title"),
-}
-preview = None
-try:
-    shape = facts.get("mesh_shape") or {}
-    width = int(shape.get("width") or 0)
-    height = int(shape.get("height") or 0)
-    raw = Path("/tmp/bridge_mesh_preview.rgb").read_bytes()
-    if width > 0 and height > 0 and len(raw) == width * height * 3:
-        preview = Image.frombytes("RGB", (width, height), raw)
-except Exception:
-    preview = None
-out = Path("/tmp/e2e-thumbs")
-out.mkdir(parents=True, exist_ok=True)
-colors = [item["colour"] for item in project["source_materials"]]
-mt.draw_preview(out / "plate_1.png", facts_for_thumbs, colors, dark=False, grid=False, preview=preview)
-mt.draw_preview(out / "plate_no_light_1.png", facts_for_thumbs, colors, dark=True, grid=False, preview=preview)
-mt.draw_preview(out / "top_1.png", facts_for_thumbs, colors, dark=False, grid=True, preview=preview)
-mt.draw_preview(out / "pick_1.png", facts_for_thumbs, colors, dark=True, grid=True, preview=preview)
-plate = Image.open(out / "plate_1.png")
-for name, size in (("thumbnail_3mf.png", 256), ("thumbnail_middle.png", 128), ("thumbnail_small.png", 64), ("plate_1_small.png", 128)):
-    plate.resize((size, size), Image.Resampling.LANCZOS).save(out / name, format="PNG", optimize=True)
-resources = {}
-for role, name in {
-    "plate_main": "plate_1.png",
-    "plate_no_light": "plate_no_light_1.png",
-    "top_preview": "top_1.png",
-    "pick_preview": "pick_1.png",
-    "thumbnail_package": "thumbnail_3mf.png",
-    "thumbnail_middle": "thumbnail_middle.png",
-    "thumbnail_small": "thumbnail_small.png",
-    "plate_small": "plate_1_small.png",
-}.items():
-    resources[role] = base64.b64encode((out / name).read_bytes()).decode("ascii")
-Path("/tmp/e2e-resources.json").write_text(json.dumps(resources))
-source = open("/tmp/fatcat_compose.py", encoding="utf-8").read()
-exec(compile(source, "/tmp/fatcat_compose.py", "exec"), {"__name__": "__main__"})
-result = json.loads(Path("/tmp/e2e-fatcat-result.json").read_text(encoding="utf-8"))
-json.dumps(result)
-`;
-
-async function ensureFatCatModules() {
-  if (state.fatcatModules) return;
-  const names = ["fatcat_compose.py", "tower_adapter.py", "wipe_tower_placement.py", "make_thumbnails.py"];
-  const texts = await Promise.all(names.map(async (name) => {
-    const response = await fetch(assetUrl(`vendor/fatcat/${name}`));
-    if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
-    return response.text();
-  }));
-  for (let i = 0; i < names.length; i++) state.pyodide.FS.writeFile(`/tmp/${names[i]}`, texts[i]);
-  state.fatcatModules = true;
-}
-
 async function ensureFatCat(run) {
   if (state.fatcatLoaded) return;
   const started = now();
-  progress("FatCat: loading Pyodide wheel (Bambu A1 mini / PLA Basic)…");
+  progress("FatCat: loading Pyodide metadata wheel…");
   await state.pyodide.loadPackage(
     assetUrl("vendor/fatcat/fatcat_metadata-0.1.8-cp313-cp313-pyodide_2025_0_wasm32.whl"),
   );
@@ -1272,14 +1141,28 @@ async function ensureFatCat(run) {
 async function computeFatCat(message) {
   const run = {};
   await ensureFatCat(run);
-  await ensureFatCatModules();
+  await ensurePythonModules();
   const pyodide = state.pyodide;
-  pyodide.globals.set("FATCAT_PROJECT_REQUEST", JSON.stringify(message.request.project));
-  pyodide.globals.set("FATCAT_MODEL_REQUEST", JSON.stringify(message.request.model));
-  pyodide.globals.set("FATCAT_LAYER_RANGES", JSON.stringify(message.request.layer_ranges));
-  pyodide.globals.set("FATCAT_FACTS", JSON.stringify(message.facts));
+  pyodide.globals.set("LUMINA_FATCAT_PAYLOAD", JSON.stringify({
+    slicer_id: message.target.slicerId,
+    printer_id: message.target.printerId,
+    nozzle_size: message.target.nozzleSize,
+    device_profile_id: message.target.deviceProfileId,
+    build_plate_id: message.target.buildPlateId,
+    title: message.plan.plate_summary.name,
+    project_role: message.projectRole,
+    process_settings: message.plan.process_settings,
+    layer_height_mm: message.plan.layer_height_mm,
+    source_materials: message.plan.source_materials,
+    layer_ranges: message.plan.layer_ranges,
+    plate_summary: message.plan.plate_summary,
+    facts: message.facts,
+  }));
   const started = now();
-  const raw = await pyodide.runPythonAsync(FATCAT_EXTRAS);
+  const raw = await pyodide.runPythonAsync(`
+from local_fatcat import compose
+compose(LUMINA_FATCAT_PAYLOAD)
+`);
   const result = JSON.parse(raw);
   result.wall_ms = now() - started;
   result.load_ms = run.fatcat_load_ms ?? null;

@@ -693,6 +693,76 @@ Remaining A9 boundary: the browser bridge still owns archive extraction,
 MEMFS paths, array hashing and the worker metadata contract; those are
 browser-only infrastructure, not candidate logic.
 
+## A11 — shared FatCat target/project/model composition
+
+Status: Done for target, request and model composition on
+`ykai55/fix/local-fatcat-share`. OrcaSlicer is enabled for the Bambu Lab
+machines present in both the BambuStudio table and the OrcaSlicer registry
+records; other OrcaSlicer registries and user custom templates remain open.
+
+The Pyodide wheel `fatcat_metadata-0.1.8` exposes the same public entry points
+as the native package: `metadata_target`, `native_project_source`,
+`native_project_source_catalog`, `compose_project_settings`,
+`compose_model_metadata`, `patch_wipe_tower`, `read_project_layout`,
+`serialize_layer_config_ranges`, `metadata_resource_specs`,
+`template_import_parts`, `import_template_metadata`, `detect_template_source`,
+`resolve_template_build_plate`, `assemble_project_template` and
+`validate_template_hardware`. A real Pyodide run of
+`utils/fatcat_metadata.py` with `_load_fatcat()` pointing at that module
+resolved BambuStudio `02.09.01.70` and OrcaSlicer `2.4.2`, composed one
+project and one model for each, and returned the native template import part
+paths. No adapter function used by the local path is missing.
+
+Bridge and deleted duplication:
+
+- `frontend/src/wasmLocal/python-bridge/local_fatcat.py` is browser glue. It
+  passes the selected registry device to `select_metadata_target`, builds the
+  project request with `build_builtin_project_settings_request`, composes it
+  with `compose_builtin_project_settings`, builds the model request with
+  `build_model_metadata_request`, composes it with `compose_model_metadata`
+  and serializes layer ranges through `serialize_layer_config_ranges`. Tower
+  placement uses the shared `utils/slicer_3mf_support.py` builders and
+  `core/wipe_tower_placement.py`. The only local logic left is the product
+  policy (first-layer/backing density, prime-tower off, per-role ranges), the
+  wrapper-owned `mesh_stat`/`assemble`/`plate_1.json` fields that FatCat 0.1.8
+  omits for generated projects, and deterministic thumbnail PNGs.
+- `localExport.ts` no longer builds a project or model request or hardcodes
+  `BambuStudio`/`02.09.01.70`; it sends the product facts and layer ranges to
+  the worker.
+- `fatcat_compose.py`, `tower_adapter.py`, `make_thumbnails.py` and the
+  duplicated `wipe_tower_placement.py` are excluded from the generated
+  runtime by `sync-wasm-local.mjs`. The shared Python files now copied into
+  Pyodide are `utils/fatcat_metadata.py`, `utils/slicer_3mf_support.py`,
+  `core/machine_registry.py`, `core/wipe_tower_placement.py`,
+  `core/machine_process_overlay.py` and `machine_registry/registry.json`.
+- `mesh-worker.js` applies every FatCat root metadata entry after the neroued
+  write, so OrcaSlicer keeps its `OrcaSlicer=2.4.2` root metadata while the
+  existing BambuStudio application/version/namespace fields remain unchanged.
+
+Orca evidence:
+
+- `localFatcat.test.ts` runs the real bridge in CPython for both targets. The
+  Bambu result keeps `BambuStudio-02.09.01.70`; the Orca result uses
+  `application_version` `2.4.2`, `Application` `BambuStudio-02.06.00.51` and
+  the `OrcaSlicer=2.4.2` root metadata. Both use the registry-selected
+  `bambu-lab:a1-mini` / `nozzle:0.4mm` / `plate:textured-pei` identity.
+- Chromium 156 CDP on a fresh static port (`18992`, no API proxy) generated
+  the four-material 48 × 60 mm image twice in the dark theme. BambuStudio:
+  421.5 KiB, 470 project keys, 16 metadata parts, tower 108/58.25, 6.77 s
+  total. OrcaSlicer: 420.1 KiB, 378 project keys, 14 metadata parts, tower
+  125/67.25, 6.80 s total. Both files pass
+  `validate_production_3mf.py`; both report `watertight`, four material
+  components and `production: true`. The Orca file contains
+  `OrcaSlicer=2.4.2`, `Application=BambuStudio-02.06.00.51`, four filament
+  settings, `layer_height=0.08`, the Orca `Textured PEI Plate` label and no
+  Bambu-only `filament_sequence.json`/`cut_information.xml` parts. Both runs
+  made zero `/api`, `/health`, `/convert` or `/extractor` requests.
+
+Template capability: the wheel exposes the full template import path, so
+there is no adapter gap. The local page still has no template upload/selection
+or template storage, so local export does not accept a user 3MF template; this
+is a UI/storage feature rather than a missing FatCat API.
+
 ## Remaining runtime reimplementations (A10–A14)
 
 The A1–A8 audit covered the app-side `wasmLocal` modules and the two tracked
@@ -704,7 +774,7 @@ implementations found there.
 | ID | Local implementation | Reuse target | Blocker / note | Priority |
 |---|---|---|---|---|
 | A10 mesher | `integration-app/mesher.mjs` (1,155 lines) builds layer-stack meshes in JS | `core/layered_meshing.py` (2,229 lines), `core/mesh_export_parts.py` | Backend uses trimesh, scipy.ndimage/sparse and optional numba. Decide between extracting the pure rectangle/split algorithm into a shared module, compiling the backend mesher to WASM, or explicitly keeping a browser mesher as a product boundary. | P1 |
-| A11 FatCat/3MF project composition | `frontend/src/wasmLocal/localExport.ts` builds the project/model request; `integration-app/vendor/fatcat/fatcat_compose.py` composes metadata with hardcoded `BambuStudio` / `02.09.01.70` | `utils/fatcat_metadata.py`, `utils/bambu_3mf_writer.py`, `utils/merged_bambu_3mf_writer.py`, `core/custom_3mf_templates.py` | The Pyodide FatCat wheel has multi-slicer target data, but the local composer is Bambu-only. This is the main blocker for P1-10 Orca targets and custom templates. | P0 for P1-10 |
+| A11 FatCat/3MF project composition | `frontend/src/wasmLocal/localExport.ts` builds only the product facts/process/layer ranges; `python-bridge/local_fatcat.py` calls the shared adapter for target, project, model and layer-range composition. The kernel `fatcat_compose.py`, `tower_adapter.py`, `make_thumbnails.py` and `wipe_tower_placement.py` are excluded from the local runtime. | `utils/fatcat_metadata.py`, `utils/slicer_3mf_support.py`, `core/wipe_tower_placement.py`, `core/machine_registry.py` | Target/request/composition shared. OrcaSlicer works for the Orca Bambu Lab registry subset; other Orca targets and user custom 3MF templates are not exposed by the local UI. | Done for Orca targets; templates open |
 | A12 LUT metadata helpers | `local_lut_bridge.py` `_channel_count_for_mode`, `_reconcile_npy_color_mode`, `_slot_definition`, `_swatches` | `utils/lut_manager.py` color-mode inference and `config.ColorSystem` slots/palette | Mostly small metadata mapping; move shared decisions into the manager/config instead of keeping a second mode/slot table. | P2 |
 | A13 five-color runtime loading | `local_five_color.py` duplicates NPZ/keyed-JSON loading and engine setup (about 600 lines) | `api/routers/five_color.py` loader/engine setup, `core/five_color_combination.py` | The query engine and swatch layout are already shared; extract the LUT-to-engine loader so the router and the browser use one implementation. | P2 |
 | A14 core 3MF fallback | `integration-app/threemf.mjs` (163 lines) writes a core 3MF when the neroued WASM writer is unavailable | `utils/bambu_3mf_writer.py` (project writer) | Fallback only; decide whether browser fallback is a product requirement or should be removed. The Production path already uses neroued + FatCat. | P3 |
@@ -717,7 +787,9 @@ What is **not** a reimplementation:
 - IndexedDB, Service Worker, browser ZIP, canvas/GLB and worker transport are browser-only infrastructure.
 
 A9 is done: 6×8 and 8×7 now use the shared sampled catalog, and the local
-layer ceiling is the backend's 30-layer dynamic limit. Keep A11 before P1-10.
+layer ceiling is the backend's 30-layer dynamic limit. A11 is done for
+BambuStudio and OrcaSlicer target/request/model composition; P1-10 remains
+open for other OrcaSlicer registries and user custom templates.
 A10 needs a separate decision because the backend mesher depends on
 trimesh/numba and cannot be copied into Pyodide as-is.
 

@@ -26,7 +26,7 @@ import {
   normalizeLocalBackingOutput,
   type LocalBackingOutput,
 } from "./localCapabilities";
-import { resolveLocalBambuDevice } from "./bambuDevices";
+import { localSlicerId, resolveLocalDevice } from "./localDevices";
 import { buildSelectedMaterialArchive } from "./localMaterials";
 import {
   loadLocalLutRuntime as loadLocalLutRuntimeFromBridge,
@@ -101,7 +101,10 @@ export interface LocalWasmPlan {
   backingIndex: number | null;
   backingName: string | null;
   printerModel: string;
+  slicerId: string;
   slicerSoftware: string;
+  printerId: string;
+  deviceProfileId: string;
   nozzleSize: string;
   buildPlateId: string;
   machineUid: string;
@@ -135,12 +138,16 @@ export function inspectLocalWasm(
   const issues: LocalWasmIssue[] = [];
   const warnings: LocalWasmIssue[] = [];
   const resolved = resolveConverterSettings(state, settings);
-  const device = resolveLocalBambuDevice(
-    resolved.printerModel || "",
-    String(resolved.nozzleSize || ""),
-    resolved.buildPlateId || "",
-    resolved.buildPlateSelections,
-  );
+  const slicerId = localSlicerId(resolved.slicerSoftware || "");
+  const device = slicerId
+    ? resolveLocalDevice(
+        slicerId,
+        resolved.printerModel || "",
+        String(resolved.nozzleSize || ""),
+        resolved.buildPlateId || "",
+        resolved.buildPlateSelections,
+      )
+    : null;
   const targetWidthMm = Number(state.target_width_mm);
   const targetHeightMm = Number(state.target_height_mm);
   const mesh = localHighFidelityPixelSize(
@@ -337,11 +344,10 @@ export function inspectLocalWasm(
       issues.push({ key: "local_wasm_issue_aspect" });
     }
   }
-  if (!device) {
-    issues.push({ key: "local_wasm_issue_printer", detail: resolved.printerModel || "" });
-  }
-  if (!/^BambuStudio/i.test(resolved.slicerSoftware || "")) {
+  if (!slicerId) {
     issues.push({ key: "local_wasm_issue_slicer", detail: resolved.slicerSoftware || "" });
+  } else if (!device) {
+    issues.push({ key: "local_wasm_issue_printer", detail: resolved.printerModel || "" });
   }
   if (source === "material") {
     if (!embedded) {
@@ -389,7 +395,10 @@ export function inspectLocalWasm(
     backingIndex: backingIndex != null && backingIndex >= 0 ? backingIndex : null,
     backingName,
     printerModel: device?.printerModel ?? (resolved.printerModel || ""),
+    slicerId: slicerId ?? "",
     slicerSoftware: resolved.slicerSoftware || "",
+    printerId: device?.printerModel ?? (resolved.printerModel || ""),
+    deviceProfileId: device?.deviceProfileId ?? "",
     nozzleSize: device?.nozzleSize ?? String(resolved.nozzleSize || "0.4"),
     buildPlateId: device?.buildPlateId ?? (resolved.buildPlateId || ""),
     machineUid: device?.machineUid ?? "",
@@ -539,6 +548,10 @@ export function buildLocalWasmInputForPlan(
     separateBacking: plan.separateBacking,
     backingOutput: plan.backingOutput,
     nozzleSizeMm: Number(plan.nozzleSize) || 0.4,
+    slicerId: plan.slicerId,
+    printerId: plan.printerId,
+    deviceProfileId: plan.deviceProfileId,
+    buildPlateId: plan.buildPlateId,
     machineUid: plan.machineUid,
     nozzleUid: plan.nozzleUid,
     buildPlateUid: plan.buildPlateUid,

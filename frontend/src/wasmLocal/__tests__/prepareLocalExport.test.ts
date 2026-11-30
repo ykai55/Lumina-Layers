@@ -145,6 +145,12 @@ describe("inspectLocalWasm", () => {
     expect(plan.machineUid).toBe("bambu-lab:x2d");
     expect(plan.nozzleUid).toBe("nozzle:0.4mm");
     expect(plan.buildPlateUid).toBe("plate:textured-pei");
+    expect(plan.slicerId).toBe("BambuStudio");
+    expect(plan.printerId).toBe("bambu-lab-x2d");
+    expect(plan.deviceProfileId).toBe(
+      "BambuStudio:bbl:bambu-lab-x2d:0.4",
+    );
+    expect(plan.buildPlateId).toBe("textured-pei-plate");
   });
 
   it("keeps the default 48 and accepts the full local quantize range", () => {
@@ -448,6 +454,37 @@ describe("inspectLocalWasm", () => {
     expect(plan.issues).toContainEqual({
       key: "local_wasm_issue_materials",
       detail: String(count),
+    });
+  });
+
+  it("accepts OrcaSlicer with Orca registry device ids", () => {
+    const plan = inspectLocalWasm(
+      state(),
+      settings({
+        slicerSoftware: "OrcaSlicer",
+        printerModel: "bambu-a1-mini",
+      }),
+    );
+    expect(plan.available).toBe(true);
+    expect(plan.issues).toEqual([]);
+    expect(plan.slicerId).toBe("OrcaSlicer");
+    expect(plan.printerId).toBe("bambu-a1-mini");
+    expect(plan.deviceProfileId).toBe(
+      "OrcaSlicer:bbl:bambu-lab-a1-mini:0.4",
+    );
+    expect(plan.buildPlateId).toBe("textured-pei-plate");
+    expect(plan.buildPlateUid).toBe("plate:textured-pei");
+  });
+
+  it("rejects a slicer without a local device table", () => {
+    const plan = inspectLocalWasm(
+      state(),
+      settings({ slicerSoftware: "Cura" }),
+    );
+    expect(plan.available).toBe(false);
+    expect(plan.issues).toContainEqual({
+      key: "local_wasm_issue_slicer",
+      detail: "Cura",
     });
   });
 

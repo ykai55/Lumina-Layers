@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildLocalGenerationConfig,
   buildMaterialLayerPreviews,
-  buildProductionRequest,
+  buildLocalProductionPlan,
   localPipelineSettings,
   localProductionFallbackError,
   type LocalWasmInput,
@@ -100,6 +100,10 @@ function input(overrides: Partial<LocalWasmInput> = {}): LocalWasmInput {
     separateBacking: false,
     backingOutput: "same_project",
     nozzleSizeMm: 0.4,
+    slicerId: "BambuStudio",
+    printerId: "bambu-lab-x2d",
+    deviceProfileId: "BambuStudio:bbl:bambu-lab-x2d:0.4",
+    buildPlateId: "textured-pei-plate",
     machineUid: "bambu-lab:x2d",
     nozzleUid: "nozzle:0.4mm",
     buildPlateUid: "plate:textured-pei",
@@ -107,47 +111,19 @@ function input(overrides: Partial<LocalWasmInput> = {}): LocalWasmInput {
   };
 }
 
-interface RequestProject {
-  source_materials: Array<{ name: string; material_type: string; colour: string }>;
-  process_settings?: {
-    initial_layer_height?: string;
-    initial_layer_print_height?: string;
-    sparse_infill_density?: string;
-    sparse_infill_pattern?: string;
-  };
-}
-
-interface RequestModel {
-  assembly_id: number;
-  face_count: number;
-  part_face_counts: Record<string, number>;
-  component_inputs?: {
-    layer_config_ranges?: ProductionFacts["layer_ranges"];
-  };
-  parts: Array<{
-    part_id: number;
-    material_index: number;
-    source_object_id: number;
-  }>;
-}
-
 function request(factsValue: ProductionFacts) {
-  const built = buildProductionRequest(factsValue, input());
-  return {
-    project: built.project as unknown as RequestProject,
-    model: built.model as unknown as RequestModel,
-  };
+  return buildLocalProductionPlan(factsValue, input());
 }
 
-describe("buildProductionRequest", () => {
+describe("buildLocalProductionPlan", () => {
   it("keeps every selected material even when one has no geometry", () => {
-    const { project, model } = request(facts());
+    const plan = request(facts());
 
-    expect(project.source_materials).toHaveLength(6);
-    expect(project.source_materials.map((material) => material.colour)).toEqual(
+    expect(plan.source_materials).toHaveLength(6);
+    expect(plan.source_materials.map((material) => material.colour)).toEqual(
       SIX_MATERIALS.map((material) => material.color),
     );
-    expect(project.source_materials.map((material) => material.material_type)).toEqual([
+    expect(plan.source_materials.map((material) => material.material_type)).toEqual([
       "PLA Basic",
       "PLA Basic",
       "PETG Basic",
@@ -155,19 +131,14 @@ describe("buildProductionRequest", () => {
       "ASA",
       "TPU",
     ]);
-
-    expect(model.parts).toHaveLength(5);
-    expect(model.parts.map((part) => part.part_id)).toEqual([1, 2, 3, 4, 5]);
-    expect(model.parts.map((part) => part.source_object_id)).toEqual([1, 2, 3, 4, 5]);
-    // Palette slots survive the compact part ids: red (slot 1) is absent.
-    expect(model.parts.map((part) => part.material_index)).toEqual([0, 2, 3, 4, 5]);
-    expect(model.assembly_id).toBe(6);
-    expect(model.face_count).toBe(3000);
-    expect(Object.keys(model.part_face_counts)).toEqual(["1", "2", "3", "4", "5"]);
+    expect(plan.plate_summary).toEqual({
+      bbox_all: [0, 0, 48, 60],
+      name: "art",
+    });
   });
 
   it("builds eight filament slots with compact part ids and process alignment", () => {
-    const built = buildProductionRequest(
+    const built = buildLocalProductionPlan(
       facts({
         assembly_id: 9,
         materials: EIGHT_MATERIALS.map((material) => ({ ...material })),
@@ -179,17 +150,12 @@ describe("buildProductionRequest", () => {
         materialsFilename: "lumina_materials_8.zip",
       }),
     );
-    const project = built.project as unknown as RequestProject;
-    const model = built.model as unknown as RequestModel;
 
-    expect(project.source_materials).toHaveLength(8);
-    expect(project.source_materials.map((material) => material.colour)).toEqual(
+    expect(built.source_materials).toHaveLength(8);
+    expect(built.source_materials.map((material) => material.colour)).toEqual(
       EIGHT_MATERIALS.map((material) => material.color),
     );
-    expect(model.parts.map((part) => part.part_id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-    expect(model.parts.map((part) => part.material_index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
-    expect(model.assembly_id).toBe(9);
-    expect(project.process_settings).toEqual({
+    expect(built.process_settings).toEqual({
       initial_layer_height: "0.08",
       initial_layer_print_height: "0.08",
       sparse_infill_density: "100%",
@@ -202,8 +168,8 @@ describe("buildProductionRequest", () => {
       ...material,
       name: index === 0 || index === 1 ? "Bambu PLA Basic" : material.name,
     }));
-    const { project } = request(facts({ materials: duplicate }));
-    const names = project.source_materials.map((material) => material.name);
+    const plan = request(facts({ materials: duplicate }));
+    const names = plan.source_materials.map((material) => material.name);
 
     expect(new Set(names).size).toBe(names.length);
     expect(names[0]).toBe("Bambu PLA Basic (slot 1)");
@@ -211,15 +177,15 @@ describe("buildProductionRequest", () => {
   });
 
   it("rejects facts without the selected material palette", () => {
-    expect(() => buildProductionRequest(facts({ materials: [] }), input())).toThrow(
+    expect(() => buildLocalProductionPlan(facts({ materials: [] }), input())).toThrow(
       /material palette/,
     );
   });
 
   it("pins the first layer to the color-layer height for six materials", () => {
-    const { project } = request(facts());
+    const plan = request(facts());
 
-    expect(project.process_settings).toEqual({
+    expect(plan.process_settings).toEqual({
       initial_layer_height: "0.08",
       initial_layer_print_height: "0.08",
       sparse_infill_density: "100%",
@@ -234,7 +200,7 @@ describe("buildProductionRequest", () => {
       materialTypes: ["PLA", "PLA", "PLA", "PLA"],
       materialsFilename: "lumina_materials_4.zip",
     });
-    const built = buildProductionRequest(
+    const built = buildLocalProductionPlan(
       facts({
         assembly_id: 5,
         materials: fourMaterials,
@@ -243,7 +209,7 @@ describe("buildProductionRequest", () => {
       fourMaterialInput,
     );
 
-    expect((built.project as unknown as RequestProject).process_settings).toEqual({
+    expect(built.process_settings).toEqual({
       initial_layer_height: "0.08",
       initial_layer_print_height: "0.08",
       sparse_infill_density: "100%",
@@ -252,15 +218,13 @@ describe("buildProductionRequest", () => {
   });
 
   it("writes the requested backing density and keeps the viewing side solid", () => {
-    const built = buildProductionRequest(
+    const built = buildLocalProductionPlan(
       facts(),
       input({ backingInfillDensityPercent: 20 }),
     );
-    const project = built.project as unknown as RequestProject;
-    const model = built.model as unknown as RequestModel;
 
-    expect(project.process_settings?.sparse_infill_density).toBe("20%");
-    expect(project.process_settings?.sparse_infill_pattern).toBeUndefined();
+    expect(built.process_settings.sparse_infill_density).toBe("20%");
+    expect(built.process_settings.sparse_infill_pattern).toBeUndefined();
     expect(built.layer_ranges).toEqual({
       model_index: 1,
       ranges: [
@@ -274,11 +238,10 @@ describe("buildProductionRequest", () => {
         },
       ],
     });
-    expect(model.component_inputs?.layer_config_ranges).toEqual(built.layer_ranges);
   });
 
   it("keeps the protected range aligned for a ten-layer colour stack", () => {
-    const built = buildProductionRequest(
+    const built = buildLocalProductionPlan(
       facts({
         layer_ranges: {
           model_index: 1,
@@ -307,24 +270,23 @@ describe("buildProductionRequest", () => {
 
   it("leaves the layer ranges untouched at the default 100 percent", () => {
     const layerRanges = facts().layer_ranges;
-    const built = buildProductionRequest(facts(), input());
+    const built = buildLocalProductionPlan(facts(), input());
 
     expect(built.layer_ranges).toEqual(layerRanges);
   });
 
   it("builds a standalone model project with no backing range", () => {
-    const built = buildProductionRequest(
+    const built = buildLocalProductionPlan(
       facts({ layer_ranges: { model_index: 1, ranges: [] } }),
       input({ separateBacking: true, backingOutput: "separate_project" }),
       "model",
     );
-    const project = built.project as unknown as RequestProject;
 
     expect(built.layer_ranges).toEqual({
       model_index: 1,
       ranges: [{ min_z: 0, max_z: 0.4, layer_height_mm: 0.08 }],
     });
-    expect(project.process_settings).toEqual({
+    expect(built.process_settings).toEqual({
       initial_layer_height: "0.08",
       initial_layer_print_height: "0.08",
       sparse_infill_density: "100%",
@@ -333,12 +295,11 @@ describe("buildProductionRequest", () => {
   });
 
   it("builds a standalone backing project with a coarse layer range", () => {
-    const built = buildProductionRequest(
+    const built = buildLocalProductionPlan(
       facts({ layer_ranges: { model_index: 1, ranges: [] } }),
       input({ separateBacking: true, backingOutput: "separate_project" }),
       "backing",
     );
-    const project = built.project as unknown as RequestProject;
 
     // 1.2 mm = 0.08 first layer + 7 × 0.16 mm coarse layers.
     expect(built.layer_ranges).toEqual({
@@ -350,11 +311,11 @@ describe("buildProductionRequest", () => {
         layer_height_mm: 0.16,
       }],
     });
-    expect(project.process_settings?.sparse_infill_density).toBe("100%");
+    expect(built.process_settings.sparse_infill_density).toBe("100%");
   });
 
   it("keeps the requested backing density and protects the full standalone backing", () => {
-    const built = buildProductionRequest(
+    const built = buildLocalProductionPlan(
       facts({ layer_ranges: { model_index: 1, ranges: [] } }),
       input({
         separateBacking: true,
@@ -363,10 +324,9 @@ describe("buildProductionRequest", () => {
       }),
       "backing",
     );
-    const project = built.project as unknown as RequestProject;
 
-    expect(project.process_settings?.sparse_infill_density).toBe("20%");
-    expect(project.process_settings?.sparse_infill_pattern).toBeUndefined();
+    expect(built.process_settings.sparse_infill_density).toBe("20%");
+    expect(built.process_settings.sparse_infill_pattern).toBeUndefined();
     expect(built.layer_ranges.ranges).toEqual([{
       min_z: 0,
       max_z: 1.2,

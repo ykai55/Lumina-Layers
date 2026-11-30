@@ -20,9 +20,13 @@ import { useLocalWasmPlan } from "../../wasmLocal/useLocalWasmPlan";
 import { useLocalWasmUi } from "../../wasmLocal/uiStore";
 import { registerLocalServiceWorker } from "../../wasmLocal/localServiceWorker";
 import {
-  bambuBuildPlateLabel,
   bambuMachineLabel,
 } from "../../wasmLocal/bambuDevices";
+import {
+  LOCAL_SLICERS,
+  localBuildPlateLabel,
+  localSlicerId,
+} from "../../wasmLocal/localDevices";
 
 interface LocalWasmExportDialogProps {
   open: boolean;
@@ -247,7 +251,8 @@ export default function LocalWasmExportDialog({ open, onClose, autoStart = false
             <dt className="text-slate-500 dark:text-slate-400">{t("local_wasm_device")}</dt>
             <dd className="font-medium">
               {bambuMachineLabel(plan.printerModel)} · {plan.nozzleSize} mm ·{" "}
-              {bambuBuildPlateLabel(plan.buildPlateId, lang)} · BambuStudio 02.09.01.70
+              {localBuildPlateLabel(localSlicerId(plan.slicerId) ?? "BambuStudio", plan.buildPlateId, lang)} ·{" "}
+              {LOCAL_SLICERS.find((slicer) => slicer.id === plan.slicerId)?.label ?? plan.slicerId}
             </dd>
           </dl>
 

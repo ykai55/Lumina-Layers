@@ -7300,8 +7300,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "The local path currently supports Bambu Lab printers only; switch the printer in settings first.",
   },
   local_wasm_issue_slicer: {
-    zh: "本地 3MF 固定使用 BambuStudio。",
-    en: "The local 3MF is fixed to BambuStudio.",
+    zh: "本地生成支持 BambuStudio 和 OrcaSlicer；当前切片器为 {detail}。",
+    en: "Local generation supports BambuStudio and OrcaSlicer; the selected slicer is {detail}.",
   },
   local_wasm_issue_unavailable: {
     zh: "当前项目不满足本地生成条件。",
@@ -13428,8 +13428,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Target device",
   },
   local_device_slicer: {
-    zh: "Bambu Studio",
-    en: "Bambu Studio",
+    zh: "切片软件",
+    en: "Slicer",
   },
   local_device_printer: {
     zh: "打印机",

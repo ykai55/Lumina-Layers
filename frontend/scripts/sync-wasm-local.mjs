@@ -73,6 +73,16 @@ export const DIRECTORIES = [
   ["integration-app/offline-runtime/vendor/python-packages", "offline-runtime/vendor/python-packages"],
 ];
 
+// Runtime scripts that are now replaced by the shared Python adapter. The
+// kernel keeps them for its own e2e fixture; the local runtime does not copy
+// them.
+const RUNTIME_EXCLUDES = new Set([
+  "vendor/fatcat/fatcat_compose.py",
+  "vendor/fatcat/make_thumbnails.py",
+  "vendor/fatcat/tower_adapter.py",
+  "vendor/fatcat/wipe_tower_placement.py",
+]);
+
 // Tracked app-side patches for the kernel runtime. They are the source of
 // truth for the local LUT and separate-backing changes and overlay the kernel
 // copies after the seed files are copied.
@@ -101,6 +111,8 @@ export const PYTHON_FILES = [
   [path.join(REPO, "core/lut_details/identity.py"), "python/core/lut_details/identity.py"],
   [path.join(REPO, "core/lut_details/parser.py"), "python/core/lut_details/parser.py"],
   [path.join(REPO, "core/lut_details/service.py"), "python/core/lut_details/service.py"],
+  [path.join(REPO, "core/machine_process_overlay.py"), "python/core/machine_process_overlay.py"],
+  [path.join(REPO, "core/machine_registry.py"), "python/core/machine_registry.py"],
   [path.join(REPO, "core/material_archive_params.py"), "python/core/material_archive_params.py"],
   [path.join(REPO, "core/material_candidate_sampling.py"), "python/core/material_candidate_sampling.py"],
   [path.join(REPO, "core/material_candidate_universe.py"), "python/core/material_candidate_universe.py"],
@@ -122,9 +134,13 @@ export const PYTHON_FILES = [
   [path.join(REPO, "core/pipeline/processing_ops/raster_scale.py"), "python/core/pipeline/processing_ops/raster_scale.py"],
   [path.join(REPO, "core/pipeline/preview_color_utils.py"), "python/core/pipeline/preview_color_utils.py"],
   [path.join(REPO, "core/recipe_swatch.py"), "python/core/recipe_swatch.py"],
+  [path.join(REPO, "core/wipe_tower_placement.py"), "python/core/wipe_tower_placement.py"],
+  [path.join(REPO, "utils/fatcat_metadata.py"), "python/utils/fatcat_metadata.py"],
   [path.join(REPO, "utils/lut_manager.py"), "python/utils/lut_manager.py"],
+  [path.join(REPO, "utils/slicer_3mf_support.py"), "python/utils/slicer_3mf_support.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_algorithms.py"), "python/local_algorithms.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_catalog.py"), "python/local_catalog.py"],
+  [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_fatcat.py"), "python/local_fatcat.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_five_color.py"), "python/local_five_color.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_lut_bridge.py"), "python/local_lut_bridge.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_pipeline.py"), "python/local_pipeline.py"],
@@ -134,6 +150,7 @@ export const PYTHON_FILES = [
 // config.get_asset_path() from the copied python/assets directory.
 export const PYTHON_ASSETS = [
   [path.join(REPO, "assets/lut_details_aliases.json"), "python/assets/lut_details_aliases.json"],
+  [path.join(REPO, "machine_registry/registry.json"), "python/machine_registry/registry.json"],
   [path.join(REPO, "assets/smart_5color_stacks.npy"), "python/assets/smart_5color_stacks.npy"],
   [path.join(REPO, "assets/smart_6color_stacks.npy"), "python/assets/smart_6color_stacks.npy"],
   [path.join(REPO, "assets/smart_8color_stacks.npy"), "python/assets/smart_8color_stacks.npy"],
@@ -178,6 +195,9 @@ async function copyRuntime(dest) {
     const from = path.join(SOURCE, source);
     const to = path.join(dest, target);
     await cp(from, to, { recursive: true });
+  }
+  for (const relative of RUNTIME_EXCLUDES) {
+    await rm(path.join(dest, relative), { force: true });
   }
   for (const [source, target] of OVERRIDES) {
     const from = path.join(FRONTEND, source);
@@ -271,7 +291,8 @@ async function currentKernelHashes() {
       );
     }
     for (const [child, hash] of Object.entries(tree)) {
-      hashes[`${relative}/${child}`] = hash;
+      const key = `${relative}/${child}`;
+      if (!RUNTIME_EXCLUDES.has(key)) hashes[key] = hash;
     }
   }
   return hashes;

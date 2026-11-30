@@ -15,6 +15,7 @@ import {
 import { LOCAL_ONLY } from "../../wasmLocal/localMode";
 import LocalLutLibrary from "../../wasmLocal/LocalLutLibrary";
 import { localConverterStatePatch } from "../../wasmLocal/localState";
+import { localSlicerId, resolveLocalDevice } from "../../wasmLocal/localDevices";
 import {
   importLocalLumProjectFile,
   LumProjectImportError,
@@ -618,11 +619,19 @@ export default function BasicSettings() {
       useConverterStore.setState(patch);
     }
     const settings = useSettingsStore.getState();
-    if (!/^bambu-(?:lab-)?/.test(settings.printerModel)) {
-      settings.setPrinterModel("bambu-h2d");
-    }
-    if (!/^BambuStudio/i.test(settings.slicerSoftware)) {
+    if (!localSlicerId(settings.slicerSoftware)) {
       settings.setSlicerSoftware("BambuStudio");
+    }
+    if (
+      !resolveLocalDevice(
+        settings.slicerSoftware,
+        settings.printerModel,
+        settings.nozzleSize,
+        settings.buildPlateId,
+        settings.buildPlateSelections,
+      )
+    ) {
+      settings.setPrinterModel("bambu-h2d");
     }
   }, [setSourceVersion]);
 

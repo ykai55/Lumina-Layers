@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import numpy as np
@@ -8,8 +9,10 @@ import pytest
 from utils import bambu_3mf_writer
 from utils.fatcat_metadata import (
     MetadataTarget,
+    build_builtin_project_settings_request,
     build_model_metadata_request,
     build_project_settings_request,
+    compose_builtin_project_settings,
     compose_model_metadata,
     compose_project_settings,
     select_metadata_target,
@@ -232,3 +235,70 @@ def test_patch_wipe_tower_uses_the_fixed_three_argument_binding(
     assert result["initial_layer_print_height"] == "0.20"
     assert len(captured) == 1
     assert '"enabled_key":"selected_target_tower_enabled"' in captured[0][2]
+
+
+@pytest.mark.parametrize(
+    "slicer,version,application,extra_metadata",
+    [
+        ("BambuStudio", "02.09.01.70", "BambuStudio-02.09.01.70", {}),
+        (
+            "OrcaSlicer",
+            "2.4.2",
+            "BambuStudio-02.06.00.51",
+            {"OrcaSlicer": "2.4.2"},
+        ),
+    ],
+)
+def test_builtin_composition_keeps_target_identity(
+    slicer: str,
+    version: str,
+    application: str,
+    extra_metadata: dict[str, str],
+) -> None:
+    target = MetadataTarget(
+        slicer, version, "bambu-lab:a1-mini", "nozzle:0.4mm", "plate:textured-pei",
+    )
+    composed = compose_builtin_project_settings(
+        build_builtin_project_settings_request(
+            {"layer_height": "0.08", "initial_layer_print_height": "0.08"},
+            [{"name": "White", "colour": "#FFFFFF", "material_type": "PLA Basic"}],
+            target=target,
+        )
+    )
+    project = json.loads(composed["project_settings_json"])
+    assert project["printer_settings_id"] == "Bambu Lab A1 mini 0.4 nozzle"
+    assert project["layer_height"] == "0.08"
+    assert project["filament_settings_id"] == ["Bambu PLA Basic @BBL A1M"]
+
+    description = compose_model_metadata(project, {
+        "slicer_id": slicer,
+        "application_version": version,
+        "assembly_id": 2,
+        "instance_id": "0",
+        "identify_id": "1",
+        "source_file": "target.3mf",
+        "parts": [{
+            "part_id": 1,
+            "name": "White",
+            "material_index": 0,
+            "source_object_id": 0,
+            "source_volume_id": 0,
+            "matrix": "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1",
+            "source_offset_x": "0",
+            "source_offset_y": "0",
+            "source_offset_z": "0",
+        }],
+        "plate": {"plater_id": "1", "plater_name": "target", "locked": False},
+        "component_inputs": {},
+        "resource_roles": [],
+    })
+    root = description["root_model"]
+    metadata = {item["name"]: item["value"] for item in root["metadata"]}
+    assert metadata["Application"] == application
+    assert metadata["BambuStudio:3mfVersion"] == "1"
+    for name, value in extra_metadata.items():
+        assert metadata[name] == value
+    assert root["namespaces"] == [{
+        "prefix": "BambuStudio",
+        "uri": "http://schemas.bambulab.com/package/2021",
+    }]

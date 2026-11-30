@@ -65,6 +65,15 @@ export interface LocalWasmInput {
   separateBacking: boolean;
   backingOutput: LocalBackingOutput;
   nozzleSizeMm: number;
+  /** Canonical slicer identity selected in the local device panel. */
+  slicerId: string;
+  /** Lumina printer id used by the shared machine registry lookup. */
+  printerId: string;
+  /** Registry device profile id for the selected slicer/printer/nozzle. */
+  deviceProfileId: string;
+  /** Slicer-native build plate id from the registry. */
+  buildPlateId: string;
+  /** FatCat identity for diagnostics; resolved again by the shared adapter. */
   machineUid: string;
   nozzleUid: string;
   buildPlateUid: string;
@@ -1048,15 +1057,27 @@ function buildProjectLayerRanges(
   );
 }
 
-export function buildProductionRequest(
+export interface LocalProductionPlan {
+  project_role: LocalProjectRole;
+  process_settings: Record<string, string>;
+  layer_height_mm: number;
+  /** Full selected palette in palette order; unused slots still own a slot. */
+  source_materials: Array<{ name: string; colour: string; material_type: string }>;
+  plate_summary: { bbox_all: [number, number, number, number]; name: string };
+  layer_ranges: ProductionFacts["layer_ranges"];
+}
+
+/**
+ * Build the product-owned facts for one plate. FatCat target identity and the
+ * project/model request are composed by the shared adapter in the pipeline
+ * worker; this function only supplies geometry-backed ranges and the local
+ * print policy.
+ */
+export function buildLocalProductionPlan(
   facts: ProductionFacts,
   input: LocalWasmInput,
   projectRole: LocalProjectRole = "combined",
-): {
-  project: Record<string, unknown>;
-  model: Record<string, unknown>;
-  layer_ranges: ProductionFacts["layer_ranges"];
-} {
+): LocalProductionPlan {
   if (!Array.isArray(facts.materials) || facts.materials.length === 0) {
     throw new Error("Production facts did not include the selected material palette");
   }
@@ -1072,15 +1093,15 @@ export function buildProductionRequest(
     projectRole === "model" ? 100 : backingInfillDensityPercent;
   // The color band is five 0.08 mm layers. A palette can use a material only
   // in the bottom-most color layer; the profile's 0.2 mm first layer would
-  // merge that layer into the one above it and BambuStudio drops the material
+  // merge that layer into the one above it and the slicer drops the material
   // from the toolpath. Pin the first layer to the color layer height for every
   // local palette, including the four-color baseline.
-  const processSettings = {
+  const processSettings: Record<string, string> = {
     initial_layer_height: String(input.layerHeightMm),
     initial_layer_print_height: String(input.layerHeightMm),
     sparse_infill_density: `${projectDensityPercent}%`,
-    // BambuStudio rejects the template's default grid pattern at 100 percent;
-    // the backend's solid-backing export uses zig-zag for the same reason.
+    // Both BambuStudio and OrcaSlicer reject the template's default grid
+    // pattern at 100 percent; the backend's solid-backing export uses zig-zag.
     ...(projectDensityPercent >= 100
       ? { sparse_infill_pattern: "zig-zag" }
       : {}),
@@ -1091,64 +1112,26 @@ export function buildProductionRequest(
     projectRole,
     backingInfillDensityPercent,
   );
-  const project = {
-    project_source: "fatcat_native",
-    slicer_id: "BambuStudio",
-    application_version: "02.09.01.70",
-    machine_uid: input.machineUid,
-    nozzle_uid: input.nozzleUid,
-    build_plate_uid: input.buildPlateUid,
-    // The full selected palette, not only the meshes that produced geometry:
-    // an unused material still owns a filament slot and every material_index
-    // in `parts` refers to this array.
+  return {
+    project_role: projectRole,
+    process_settings: processSettings,
+    layer_height_mm: input.layerHeightMm,
     source_materials: facts.materials.map((material, index) => ({
       name: sourceNames[index],
       material_type: fatcatMaterialType(input.materialTypes[material.id]),
       colour: material.color,
     })),
-    enable_prime_tower: "0",
-    layer_height: String(input.layerHeightMm),
-    process_settings: processSettings,
-  };
-  const parts = facts.objects.map((object) => ({
-    part_id: object.part_id,
-    name: object.name,
-    material_index: object.material_index,
-    source_object_id: object.part_id,
-    source_volume_id: 0,
-    matrix: `1 0 0 ${object.bbox_max[0]} 0 1 0 ${object.bbox_max[1]} 0 0 1 ${object.bbox_max[2]} 0 0 0 1`,
-    source_offset_x: String(object.center[0]),
-    source_offset_y: String(object.center[1]),
-    source_offset_z: String(object.center[2]),
-  }));
-  const model = {
-    slicer_id: "BambuStudio",
-    application_version: "02.09.01.70",
-    assembly_id: facts.assembly_id,
-    instance_id: "0",
-    source_file: facts.source_file,
-    face_count: facts.total_triangles,
-    part_face_counts: Object.fromEntries(
-      facts.objects.map((object) => [String(object.part_id), object.triangle_count]),
-    ),
-    mesh_height_mm: facts.bbox_max[2],
-    parts,
-    plate: {
-      plater_id: "1",
-      plater_name: input.title,
-      locked: false,
-      filament_map_mode: "Auto For Flush",
+    plate_summary: {
+      bbox_all: [
+        facts.bbox_min[0],
+        facts.bbox_min[1],
+        facts.bbox_max[0],
+        facts.bbox_max[1],
+      ],
+      name: input.title,
     },
-    component_inputs: {
-      plate_summary: {
-        bbox_all: [facts.bbox_min[0], facts.bbox_min[1], facts.bbox_max[0], facts.bbox_max[1]],
-        name: input.title,
-      },
-      layer_config_ranges: layerRanges,
-    },
-    resource_roles: [],
+    layer_ranges: layerRanges,
   };
-  return { project, model, layer_ranges: layerRanges };
 }
 
 /**
@@ -1409,13 +1392,13 @@ function onMeshMessage(event: MessageEvent): void {
     sendProgress(
       run,
       projectRole === "combined"
-        ? "metadata: composing BambuStudio Production data…"
+        ? `metadata: composing ${run.input.slicerId} Production data…`
         : `metadata: composing ${projectRole} plate Production data…`,
       "metadata",
     );
-    let request: ReturnType<typeof buildProductionRequest>;
+    let plan: LocalProductionPlan;
     try {
-      request = buildProductionRequest(facts, run.input, projectRole);
+      plan = buildLocalProductionPlan(facts, run.input, projectRole);
     } catch (error) {
       fail(run, error);
       return;
@@ -1425,8 +1408,15 @@ function onMeshMessage(event: MessageEvent): void {
       runId: run.runId,
       requestKey,
       projectRole,
-      request,
       facts,
+      plan,
+      target: {
+        slicerId: run.input.slicerId,
+        printerId: run.input.printerId,
+        deviceProfileId: run.input.deviceProfileId,
+        buildPlateId: run.input.buildPlateId,
+        nozzleSize: String(run.input.nozzleSizeMm),
+      },
     });
     return;
   }

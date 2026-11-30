@@ -34,27 +34,36 @@ import { unzipSync, zipSync } from "./vendor/fflate.js";
 let n3mfPromise = null;
 const productionPending = new Map();
 
+function escapeXml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
 function patchProductionRoot(archive, rootModel) {
   const files = unzipSync(archive);
   const rootName = "3D/3dmodel.model";
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let xml = decoder.decode(files[rootName]);
-  const metadata = (rootModel?.metadata || []);
-  const application = metadata.find((item) => item.name === "Application")?.value || "BambuStudio-02.09.01.70";
-  const version = metadata.find((item) => item.name === "BambuStudio:3mfVersion")?.value || "1";
+  const metadata = rootModel?.metadata || [];
 
-  const applicationTag = `<metadata name="Application">${application}</metadata>`;
-  const versionTag = `<metadata name="BambuStudio:3mfVersion">${version}</metadata>`;
-  const oldApplication = /<metadata name="Application">[^<]*<\/metadata>/;
-  if (oldApplication.test(xml)) {
-    xml = xml.replace(oldApplication, `${applicationTag}\n  ${versionTag}`);
-  } else {
-    const modelMatch = /<model\b[^>]*>/.exec(xml);
-    if (!modelMatch) throw new Error("Production root has no <model> element");
-    xml = xml.slice(0, modelMatch.index + modelMatch[0].length)
-      + `\n  ${applicationTag}\n  ${versionTag}`
-      + xml.slice(modelMatch.index + modelMatch[0].length);
+  for (const item of metadata) {
+    if (!item?.name) continue;
+    const name = escapeXml(item.name);
+    const tag = `<metadata name="${name}">${escapeXml(item.value)}</metadata>`;
+    const existing = new RegExp(`<metadata name="${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}">[^<]*</metadata>`);
+    if (existing.test(xml)) {
+      xml = xml.replace(existing, tag);
+    } else {
+      const modelMatch = /<model\b[^>]*>/.exec(xml);
+      if (!modelMatch) throw new Error("Production root has no <model> element");
+      xml = xml.slice(0, modelMatch.index + modelMatch[0].length)
+        + `\n  ${tag}`
+        + xml.slice(modelMatch.index + modelMatch[0].length);
+    }
   }
   const modelMatch = /<model\b[^>]*>/.exec(xml);
   if (!modelMatch) throw new Error("Production root has no <model> element");
@@ -70,8 +79,7 @@ function patchProductionRoot(archive, rootModel) {
   files[rootName] = encoder.encode(xml);
   return {
     bytes: zipSync(files, { level: 6 }),
-    application,
-    version,
+    metadata: metadata.length,
     namespaces: (rootModel?.namespaces || []).length,
   };
 }
@@ -131,6 +139,9 @@ async function writeNeroued(viewerMeshes, materials, offsetX, offsetY, options =
       materialIndex: mesh.id,
     };
   });
+  const rootMetadataValues = Object.fromEntries(
+    (options.rootModel?.metadata || []).map((item) => [item.name, item.value]),
+  );
   const result = await writer.write3mf({
     materials: materials.map((material) => ({
       name: material.name,
@@ -143,10 +154,20 @@ async function writeNeroued(viewerMeshes, materials, offsetX, offsetY, options =
     vertexPrecision: 6,
     deflateLevel: 4,
     customParts: options.customParts || [],
-    rootMetadata: options.rootMetadata || null,
+    rootMetadata: options.rootModel
+      ? {
+          application: rootMetadataValues.Application,
+          bambu3mfVersion: rootMetadataValues["BambuStudio:3mfVersion"],
+          bambuNamespace: (options.rootModel.namespaces || [])
+            .find((item) => item.prefix === "BambuStudio")?.uri,
+        }
+      : null,
   });
+  const bytes = options.rootModel
+    ? patchProductionRoot(result.bytes, options.rootModel).bytes
+    : result.bytes;
   return {
-    bytes: result.bytes,
+    bytes,
     stats: result.stats,
     timings: result.timings,
     customParts: result.customParts || 0,
@@ -412,8 +433,6 @@ async function writeProjectArchive(message, project, bedWidth, bedDepth) {
       const rootMetadataValues = Object.fromEntries(
         (productionParts.rootModel?.metadata || []).map((item) => [item.name, item.value]),
       );
-      const bambuNamespace = (productionParts.rootModel?.namespaces || [])
-        .find((item) => item.prefix === "BambuStudio")?.uri;
       const neroued = await writeNeroued(
         project.viewerMeshes,
         project.materials,
@@ -422,11 +441,7 @@ async function writeProjectArchive(message, project, bedWidth, bedDepth) {
         {
           production: true,
           customParts: productionParts.customParts,
-          rootMetadata: {
-            application: rootMetadataValues.Application || "BambuStudio-02.09.01.70",
-            bambu3mfVersion: rootMetadataValues["BambuStudio:3mfVersion"] || "1",
-            bambuNamespace,
-          },
+          rootModel: productionParts.rootModel,
         },
       );
       archive = neroued.bytes;
@@ -445,7 +460,7 @@ async function writeProjectArchive(message, project, bedWidth, bedDepth) {
         triangles: neroued.stats.triangles,
         custom_parts: neroued.customParts,
         custom_part_bytes: neroued.customPartBytes,
-        root_application: rootMetadataValues.Application || "BambuStudio-02.09.01.70",
+        root_application: rootMetadataValues.Application || null,
         root_namespaces: productionParts.rootModel?.namespaces?.length || 0,
         root_metadata_writer: true,
         fatcat: productionParts.fatcat,
