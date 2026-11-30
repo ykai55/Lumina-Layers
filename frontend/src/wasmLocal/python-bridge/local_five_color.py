@@ -1,6 +1,7 @@
 """Browser bridge for the shared five-color query engine.
 
-The query, match, recipe validation and swatch recipe assembly all call
+LUT loading and engine construction come from ``core/five_color_loader.py``;
+query, match, recipe validation and swatch recipe assembly call
 ``core/five_color_combination.py`` and ``core/recipe_swatch.py``. This module
 only adapts one MEMFS LUT path to the backend router's response shapes and
 caches the loaded engine by a content handle. It has no browser or MEMFS
@@ -12,22 +13,18 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
-import json
-import os
 import time
 import zipfile
 from dataclasses import asdict
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-import numpy as np
-
-from config import LUTMetadata, get_asset_path
-from core.five_color_combination import (
-    ColorCountDetector,
-    ColorQueryEngine,
-    StackLUTLoader,
-    rgb_to_hex,
+from config import LUTMetadata
+from core.five_color_combination import ColorQueryEngine, rgb_to_hex
+from core.five_color_loader import (
+    FiveColorLutError,
+    LUT_LOAD_FAILED_DETAIL as _LUT_LOAD_FAILED_DETAIL,
+    load_five_color_engine,
 )
 from core.pipeline.preview_color_utils import build_lut_material_types
 from core.recipe_swatch import (
@@ -35,14 +32,6 @@ from core.recipe_swatch import (
     build_recipe_swatch_geometry,
 )
 from utils.lut_manager import LUTManager
-
-_LUT_LOAD_FAILED_DETAIL = (
-    "Unable to load the selected LUT. Check that the file exists and uses a "
-    "supported LUT format."
-)
-_JSON_LUT_MISSING_RGB_DETAIL = (
-    "The selected JSON LUT does not include readable RGB color data."
-)
 
 
 class LocalFiveColorError(ValueError):
@@ -78,156 +67,6 @@ def _lut_handle(file_path: str, display_name: str) -> str:
     return digest.hexdigest()
 
 
-def _file_format(file_path: str) -> str:
-    suffix = Path(file_path).suffix.lower().lstrip(".")
-    if suffix not in {"json", "npy", "npz", "msgpack"}:
-        raise LocalFiveColorError(
-            "unsupported-format",
-            f"Unsupported LUT extension {suffix or '(none)'}",
-        )
-    return suffix
-
-
-def _load_npz_color_count(path: str, rgb_data: np.ndarray) -> int | None:
-    try:
-        with np.load(path, allow_pickle=False) as data:
-            has_metadata = "metadata_json" in data.files
-    except (OSError, ValueError):
-        has_metadata = False
-
-    if has_metadata:
-        _, _, metadata = LUTManager.load_lut_with_metadata(path)
-        return len(metadata.palette) if metadata.palette else None
-
-    detected_count, _ = ColorCountDetector.detect_color_count(rgb_data)
-    return detected_count if detected_count > 0 else None
-
-
-def _extract_sources_from_keyed_json(json_path: str) -> list[str]:
-    try:
-        with open(json_path, "r", encoding="utf-8") as source:
-            data = json.load(source)
-        if isinstance(data, list):
-            entries: list = data
-        elif isinstance(data, dict):
-            entries = data.get("entries", [])
-        else:
-            return []
-        return [
-            entry.get("source", "") if isinstance(entry, dict) else ""
-            for entry in entries
-        ]
-    except (OSError, TypeError, ValueError):
-        return []
-
-
-def _npy_stack_path(color_count: int) -> str | None:
-    """Return the same bundled stack asset the backend route would find."""
-    if color_count not in (5, 6, 8):
-        return None
-    try:
-        return get_asset_path(f"smart_{color_count}color_stacks.npy")
-    except FileNotFoundError:
-        return None
-
-
-def _apply_json_palette(
-    engine: ColorQueryEngine,
-    metadata: LUTMetadata,
-) -> None:
-    if not metadata.palette:
-        return
-    engine._palette_names = [entry.color for entry in metadata.palette]
-    base_from_palette: list[tuple[int, int, int]] = []
-    for entry in metadata.palette:
-        if entry.hex_color:
-            value = entry.hex_color.lstrip("#")
-            if len(value) == 6:
-                base_from_palette.append(
-                    (int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16))
-                )
-            else:
-                base_from_palette.append((128, 128, 128))
-        else:
-            base_from_palette.append((128, 128, 128))
-    engine.base_colors = base_from_palette
-
-
-def _build_engine(
-    file_path: str,
-    file_format: str,
-) -> tuple[ColorQueryEngine, LUTMetadata | None]:
-    if file_format == "npz":
-        success, _message, stack_data, rgb_data = StackLUTLoader.load_npz_file(file_path)
-        if not success:
-            raise LocalFiveColorError("invalid-npz", _LUT_LOAD_FAILED_DETAIL)
-        sources = StackLUTLoader.load_sources_from_json(file_path)
-        engine = ColorQueryEngine(
-            stack_lut=stack_data,
-            lut_rgb=rgb_data,
-            color_count=_load_npz_color_count(file_path, rgb_data),
-            sources=sources,
-        )
-        return engine, None
-
-    if file_format in {"json", "msgpack"}:
-        rgb_data, stack_data, metadata = LUTManager.load_lut_with_metadata(file_path)
-        if rgb_data is None or len(rgb_data) == 0:
-            raise LocalFiveColorError(
-                "invalid-json" if file_format == "json" else "lut-empty",
-                _JSON_LUT_MISSING_RGB_DETAIL if file_format == "json" else _LUT_LOAD_FAILED_DETAIL,
-            )
-        color_count = len(metadata.palette) if metadata.palette else None
-        if color_count is None:
-            inferred_color_count = metadata.extensions.get("inferred_color_count")
-            if isinstance(inferred_color_count, int):
-                color_count = inferred_color_count
-        sources = (
-            _extract_sources_from_keyed_json(file_path)
-            if file_format == "json"
-            else StackLUTLoader.load_sources_from_json(file_path)
-        )
-        stack_recipe_widths = metadata.extensions.get("stack_recipe_widths")
-        if not isinstance(stack_recipe_widths, list):
-            stack_recipe_widths = None
-        engine = ColorQueryEngine(
-            stack_lut=stack_data,
-            lut_rgb=rgb_data,
-            color_count=color_count,
-            sources=sources,
-            stack_recipe_widths=stack_recipe_widths,
-        )
-        engine._lut_metadata = metadata
-        _apply_json_palette(engine, metadata)
-        return engine, metadata
-
-    success, _message, rgb_data = StackLUTLoader.load_lut_rgb(file_path)
-    if not success:
-        raise LocalFiveColorError("invalid-npy", _LUT_LOAD_FAILED_DETAIL)
-
-    color_count, combination_count = ColorCountDetector.detect_color_count(rgb_data)
-    if color_count == 0:
-        raise LocalFiveColorError(
-            "lut-mode-unsupported",
-            f"Unrecognized LUT format: {combination_count} combinations",
-        )
-
-    stack_path = _npy_stack_path(color_count)
-    stack_data = None
-    if stack_path is not None:
-        ok, _message, loaded_stack = StackLUTLoader.load_stack_lut(stack_path)
-        if ok:
-            stack_data = loaded_stack
-
-    engine = ColorQueryEngine(
-        stack_lut=stack_data,
-        lut_rgb=rgb_data,
-        color_count=color_count,
-        sources=StackLUTLoader.load_sources_from_json(file_path),
-    )
-    return engine, None
-
-
 def _load_runtime(
     file_path: str,
     display_name: str,
@@ -238,18 +77,17 @@ def _load_runtime(
         if cached is not None:
             return cached
 
-    file_format = _file_format(file_path)
     try:
-        engine, metadata = _build_engine(file_path, file_format)
-    except LocalFiveColorError:
-        raise
+        loaded = load_five_color_engine(file_path)
+    except FiveColorLutError as exc:
+        raise LocalFiveColorError(exc.code, exc.message) from exc
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         raise LocalFiveColorError("read-failed", _LUT_LOAD_FAILED_DETAIL) from exc
 
     runtime = _FiveColorRuntime(
         handle=_lut_handle(file_path, display_name),
-        engine=engine,
-        metadata=metadata,
+        engine=loaded.engine,
+        metadata=loaded.metadata,
     )
     _FIVE_COLOR_CACHE[runtime.handle] = runtime
     return runtime

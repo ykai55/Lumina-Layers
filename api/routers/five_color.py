@@ -12,7 +12,6 @@ import uuid
 from dataclasses import asdict
 from typing import Annotated
 
-import numpy as np
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
 from api.dependencies import get_file_registry
@@ -39,19 +38,21 @@ from core.five_color_combination import (
     StackLUTLoader,
     rgb_to_hex,
 )
+from core.five_color_loader import (
+    FiveColorLutError,
+    JSON_LUT_MISSING_RGB_DETAIL as _JSON_LUT_MISSING_RGB_DETAIL,
+    LUT_LOAD_FAILED_DETAIL as _LUT_LOAD_FAILED_DETAIL,
+    load_five_color_engine,
+)
 from core.pipeline.preview_color_utils import build_lut_material_types
 from utils.lut_manager import LUTManager
 
+# ColorCountDetector, StackFileManager and StackLUTLoader stay module-level
+# patch seams for existing router tests; construction is shared in
+# core.five_color_loader.
 router = APIRouter(prefix="/api/five-color", tags=["Five-Color"])
 STATELESS_EXPORT_TTL_SECONDS = 8 * 60 * 60
 log = get_logger(__name__)
-_LUT_LOAD_FAILED_DETAIL = (
-    "Unable to load the selected LUT. Check that the file exists and uses a "
-    "supported LUT format."
-)
-_JSON_LUT_MISSING_RGB_DETAIL = (
-    "The selected JSON LUT does not include readable RGB color data."
-)
 _LUT_NOT_FOUND_DETAIL = "Selected LUT was not found or is unavailable."
 SWATCH_EXPORT_FAILED_DETAIL = (
     "Five-color swatch export failed. Check the selected recipes and export "
@@ -94,21 +95,6 @@ def _rollback_swatch_registration(
     _remove_generated_path(generated_path)
 
 
-def _load_npz_color_count(path: str, rgb_data) -> int | None:
-    try:
-        with np.load(path, allow_pickle=False) as data:
-            has_metadata = "metadata_json" in data.files
-    except (OSError, ValueError):
-        has_metadata = False
-
-    if has_metadata:
-        _, _, metadata = LUTManager.load_lut_with_metadata(path)
-        return len(metadata.palette) if metadata.palette else None
-
-    detected_count, _ = ColorCountDetector.detect_color_count(rgb_data)
-    return detected_count if detected_count > 0 else None
-
-
 def clear_engine_cache():
     """Clear the LUT engine cache.
     清空 LUT 引擎缓存。
@@ -125,25 +111,6 @@ def clear_cache():
     """
     clear_engine_cache()
     return {"success": True, "message": "Cache cleared successfully"}
-
-
-def _extract_sources_from_keyed_json(json_path: str) -> list[str]:
-    """Extract per-entry 'source' fields from a Keyed JSON LUT file.
-    从 Keyed JSON LUT 文件中提取每条记录的 source 字段。
-    """
-    import json as _json
-    try:
-        with open(json_path, "r", encoding="utf-8") as f:
-            data = _json.load(f)
-        if isinstance(data, list):
-            entries: list = data
-        elif isinstance(data, dict):
-            entries = data.get("entries", [])
-        else:
-            return []
-        return [e.get("source", "") if isinstance(e, dict) else "" for e in entries]
-    except (OSError, TypeError, ValueError):
-        return []
 
 
 def _load_engine(lut_name: str, project_context: str | None = None) -> tuple[ColorQueryEngine, str]:
@@ -170,89 +137,28 @@ def _load_engine(lut_name: str, project_context: str | None = None) -> tuple[Col
         raise HTTPException(status_code=404, detail=_LUT_NOT_FOUND_DETAIL)
 
     try:
-        if path.endswith(".npz"):
-            success, _msg, stack_data, rgb_data = StackLUTLoader.load_npz_file(path)
-            if not success:
-                raise HTTPException(status_code=500, detail=_LUT_LOAD_FAILED_DETAIL)
-            sources = StackLUTLoader.load_sources_from_json(path)
-            engine = ColorQueryEngine(
-                stack_lut=stack_data,
-                lut_rgb=rgb_data,
-                color_count=_load_npz_color_count(path, rgb_data),
-                sources=sources,
-            )
-        elif path.endswith(".json"):
-            # Keyed JSON format — use LUTManager unified loader
-            rgb_data, stack_data, metadata = LUTManager.load_lut_with_metadata(path)
-            if rgb_data is None or len(rgb_data) == 0:
-                raise HTTPException(status_code=500, detail=_JSON_LUT_MISSING_RGB_DETAIL)
-            # Use palette names for color_count
-            color_count = len(metadata.palette) if metadata.palette else None
-            if color_count is None:
-                inferred_color_count = metadata.extensions.get("inferred_color_count")
-                if isinstance(inferred_color_count, int):
-                    color_count = inferred_color_count
-            # Extract per-entry sources from JSON
-            sources = _extract_sources_from_keyed_json(path)
-            stack_recipe_widths = metadata.extensions.get("stack_recipe_widths")
-            if not isinstance(stack_recipe_widths, list):
-                stack_recipe_widths = None
-            engine = ColorQueryEngine(
-                stack_lut=stack_data, lut_rgb=rgb_data, color_count=color_count,
-                sources=sources,
-                stack_recipe_widths=stack_recipe_widths,
-            )
-            engine._lut_metadata = metadata
-            # Override base_colors from palette hex_color
-            if metadata.palette:
-                engine._palette_names = [e.color for e in metadata.palette]
-                base_from_palette = []
-                for e in metadata.palette:
-                    if e.hex_color:
-                        h = e.hex_color.lstrip("#")
-                        if len(h) == 6:
-                            base_from_palette.append((int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)))
-                        else:
-                            base_from_palette.append((128, 128, 128))
-                    else:
-                        base_from_palette.append((128, 128, 128))
-                engine.base_colors = base_from_palette
-        else:
-            # .npy file
-            success, _msg, rgb_data = StackLUTLoader.load_lut_rgb(path)
-            if not success:
-                raise HTTPException(status_code=500, detail=_LUT_LOAD_FAILED_DETAIL)
-
-            color_count, combination_count = ColorCountDetector.detect_color_count(rgb_data)
-            if color_count == 0:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Unrecognized LUT format: {combination_count} combinations",
-                )
-
-            stack_path = StackFileManager.find_stack_file(color_count)
-            stack_data = None
-            if stack_path is not None:
-                ok, _, loaded_stack = StackLUTLoader.load_stack_lut(stack_path)
-                if ok:
-                    stack_data = loaded_stack
-
-            engine = ColorQueryEngine(
-                stack_lut=stack_data, lut_rgb=rgb_data, color_count=color_count,
-                sources=StackLUTLoader.load_sources_from_json(path)
-            )
-
-        with _engine_cache_lock:
-            _engine_cache[cache_key] = engine
-
-        return engine, lut_name
-
+        loaded = load_five_color_engine(path)
+    except FiveColorLutError as exc:
+        if exc.code == "lut-mode-unsupported":
+            raise HTTPException(status_code=400, detail=exc.message) from exc
+        detail = (
+            _JSON_LUT_MISSING_RGB_DETAIL
+            if exc.code == "invalid-json"
+            else _LUT_LOAD_FAILED_DETAIL
+        )
+        raise HTTPException(status_code=500, detail=detail) from exc
     except HTTPException:
         raise
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         raise HTTPException(
             status_code=500, detail=_LUT_LOAD_FAILED_DETAIL
         ) from exc
+
+    engine = loaded.engine
+    with _engine_cache_lock:
+        _engine_cache[cache_key] = engine
+
+    return engine, lut_name
 
 
 def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:

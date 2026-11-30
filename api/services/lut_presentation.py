@@ -434,9 +434,6 @@ def build_lut_info_from_path(path: str, display_name: str) -> LutInfoResponseV2:
             (LUT 的通道调色板与能力标志)
     """
     detected_mode, color_count = LUTMerger.detect_color_mode(path)
-    inferred_mode = LUTManager.infer_color_mode(Path(path).name, path)
-    color_mode = inferred_mode if detected_mode in {"4-Color", "6-Color"} else detected_mode
-    color_mode = canonicalize_public_color_mode(color_mode)
 
     # 加载元数据（如果 load_lut_with_metadata 可用）
     metadata = LUTMetadata()
@@ -447,6 +444,39 @@ def build_lut_info_from_path(path: str, display_name: str) -> LutInfoResponseV2:
     except (AttributeError, NotImplementedError, Exception):
         # load_lut_with_metadata() 尚未实现时回退使用默认空元数据
         pass
+
+    inferred_mode = LUTManager.infer_color_mode(Path(path).name, path)
+    if (
+        Path(path).suffix.lower() == ".npy"
+        and int(color_count) in {1024, 1296, 2468, 2738}
+    ):
+        color_mode = LUTManager.reconcile_npy_color_mode(
+            f"{detected_mode} {inferred_mode}",
+            int(color_count),
+        )
+    else:
+        color_mode = (
+            metadata.color_mode
+            or (
+                inferred_mode
+                if detected_mode in {"4-Color", "6-Color"}
+                else detected_mode
+            )
+        )
+    color_mode = canonicalize_public_color_mode(color_mode)
+    if (
+        Path(path).suffix.lower() == ".npy"
+        and metadata.color_mode
+        and canonicalize_public_color_mode(metadata.color_mode) != color_mode
+    ):
+        # Legacy NPYs infer the mode from their name, so a directory-only 6c
+        # marker can leave the metadata palette on a smaller color system.
+        metadata = LUTManager.infer_default_metadata(
+            Path(path).stem,
+            path,
+            int(color_count),
+            color_mode=color_mode,
+        )
 
     palette_schema = [
         PaletteEntrySchema(

@@ -18,6 +18,21 @@ const FIXTURES = {
     rows: 1024,
     layers: 5,
     slots: ["White", "Cyan", "Magenta", "Yellow"],
+    slotColors: ["#ffffff", "#0086d6", "#ec008c", "#f4ee2a"],
+    swatches: [
+      "#ffffff",
+      "#80b6ae",
+      "#de808a",
+      "#57abb6",
+      "#49ab9e",
+      "#61b38b",
+      "#d83b76",
+      "#d1286c",
+      "#cd4957",
+      "#7eb765",
+      "#ce6c38",
+      "#e9d709",
+    ],
     rgb: "7ad4a4fc1088a4930cca47383621be94b9a2d63790a48b4605cd66c8b8607ee9",
     stacks: "865a4708302d96c8814a2572c7266ec863018bf2147fa7dabb6f3cfd0e836906",
   },
@@ -27,6 +42,21 @@ const FIXTURES = {
     rows: 1024,
     layers: 5,
     slots: ["White", "Red", "Yellow", "Blue"],
+    slotColors: ["#ffffff", "#dc143c", "#ffe600", "#0064f0"],
+    swatches: [
+      "#ffffff",
+      "#b3828a",
+      "#c2dab3",
+      "#b53211",
+      "#811200",
+      "#701903",
+      "#dbe774",
+      "#e7eb66",
+      "#92c173",
+      "#403a69",
+      "#4e9192",
+      "#0047d0",
+    ],
     rgb: "d5a4e7d225ec5f6b5fddf64ee50b358303268a3b27113cb8ca4acec34ea94273",
     stacks: "865a4708302d96c8814a2572c7266ec863018bf2147fa7dabb6f3cfd0e836906",
   },
@@ -36,6 +66,21 @@ const FIXTURES = {
     rows: 2468,
     layers: 6,
     slots: ["White", "Red", "Yellow", "Blue", "Black"],
+    slotColors: ["#ffffff", "#dc143c", "#ffe600", "#0064f0", "#141414"],
+    swatches: [
+      "#ffffff",
+      "#9fd1c3",
+      "#a9141a",
+      "#ffff63",
+      "#53946a",
+      "#df3a3f",
+      "#ff8167",
+      "#dbd064",
+      "#ff1130",
+      "#ff031c",
+      "#f80a14",
+      "#b25b34",
+    ],
     rgb: "8847ba31d7ac646a3532caef1741445705334740ab3562065103f78ccc09a1fc",
     stacks: "17719a8da0b5d4b9b2e784b402ccec7a458f31844e28c9a2ba7ffc96e56e351f",
   },
@@ -45,6 +90,21 @@ const FIXTURES = {
     rows: 1296,
     layers: 5,
     slots: ["White", "Cyan", "Magenta", "Green", "Yellow", "Black"],
+    slotColors: ["#ffffff", "#0086d6", "#ec008c", "#00ae42", "#f4ee2a", "#000000"],
+    swatches: [
+      "#ffffff",
+      "#767c59",
+      "#bf8259",
+      "#66b8a8",
+      "#964979",
+      "#cdb4c6",
+      "#cc9752",
+      "#ddb498",
+      "#e2c037",
+      "#728984",
+      "#708a88",
+      "#a8b38c",
+    ],
     rgb: "e79b5eb07c7461e5f99b98c33bf0c5c8b2690ca549b8f1d6701d6d18e8d31a88",
     stacks: "e0b829dd96c8afd101dd2959e33ae17440a20af8a6ec1e3dde3a21e6ea266c63",
   },
@@ -54,6 +114,21 @@ const FIXTURES = {
     rows: 1296,
     layers: 5,
     slots: ["White", "Red", "Yellow", "Blue", "Green", "Black"],
+    slotColors: ["#ffffff", "#dc143c", "#ffe600", "#0064f0", "#00ae42", "#000000"],
+    swatches: [
+      "#ffffff",
+      "#70a98c",
+      "#a78063",
+      "#0088dd",
+      "#b4341e",
+      "#b9c0db",
+      "#c88254",
+      "#e1bebb",
+      "#f5cd46",
+      "#0075bd",
+      "#006dbc",
+      "#8cc1ba",
+    ],
     rgb: "d65bdebb5fbbeb516c6047f1d3d586cc54a2ac16862deee4c48ba6f3bd159ee8",
     stacks: "e0b829dd96c8afd101dd2959e33ae17440a20af8a6ec1e3dde3a21e6ea266c63",
   },
@@ -72,8 +147,56 @@ const FIXTURES = {
       "Slot 7 (Deep Blue)",
       "Slot 8 (Green)",
     ],
+    slotColors: [
+      "#ffffff",
+      "#0086d6",
+      "#ec008c",
+      "#f4ee2a",
+      "#000000",
+      "#c12e1f",
+      "#0a2989",
+      "#00ae42",
+    ],
+    swatches: [
+      "#ffffff",
+      "#e52811",
+      "#0068af",
+      "#ef1d16",
+      "#6f94a0",
+      "#0071b3",
+      "#4b2f88",
+      "#8d378c",
+      "#ecc23b",
+      "#d01b0c",
+      "#72a150",
+      "#732111",
+    ],
     rgb: "a23e79f411900ee99cf20136102997cae5a19d9545ef6509c605634700bf9d8e",
     stacks: "688a08fd9d162c26e51b4a56ac65ec7ed3b65b162a76e79e068e8e9dedaef7d2",
+  },
+  "4c-json": {
+    path: "tests/fixtures/lut_regression/Custom/lumina_lut.json",
+    mode: "4-Color (RYBW)",
+    rows: 1024,
+    layers: 5,
+    slots: ["White", "Red", "Yellow", "Blue"],
+    slotColors: ["#ffffff", "#dc143c", "#ffe600", "#0064f0"],
+    swatches: [
+      "#ffffff",
+      "#dc143c",
+      "#ffe600",
+      "#0064f0",
+      "#9fac79",
+      "#b66363",
+      "#acaf47",
+      "#849045",
+      "#6a844f",
+      "#c53428",
+      "#d12d28",
+      "#a02e26",
+    ],
+    rgb: "8facaff34f92fec3beb77a6263f2088c301131bb55262bc8657b7b7fe370b365",
+    stacks: "865a4708302d96c8814a2572c7266ec863018bf2147fa7dabb6f3cfd0e836906",
   },
 } as const;
 
@@ -112,6 +235,8 @@ describe("local LUT bridge", () => {
       expect(runtime.layerCount).toBe(fixture.layers);
       expect(runtime.channelCount).toBe(fixture.slots.length);
       expect(runtime.slotNames).toEqual(fixture.slots);
+      expect(runtime.slotColors).toEqual(fixture.slotColors);
+      expect(runtime.swatches).toEqual(fixture.swatches);
       expect(runtime.baseChannelIndex).toBe(0);
       expect(runtime.backingIndex).toBe(0);
       expect(runtime.rgb).toBeInstanceOf(Uint8Array);
@@ -122,6 +247,72 @@ describe("local LUT bridge", () => {
       expect(sha256Stacks(runtime.stacks)).toBe(fixture.stacks);
     },
   );
+
+  it("matches the shared manager slot and palette decisions for every fixture", () => {
+    const cases = Object.values(FIXTURES).map((fixture) => ({
+      path: fixture.path,
+      mode: fixture.mode,
+      slots: fixture.slots,
+      colors: fixture.slotColors,
+    }));
+    const parity = runPythonBridgeTest(`
+import json
+from pathlib import Path
+
+from local_lut_bridge import load_local_lut
+from utils.lut_manager import LUTManager
+
+CASES = ${JSON.stringify(cases)}
+results = {}
+for case in CASES:
+    path = str(Path(case["path"]).resolve())
+    loaded = load_local_lut(path, require_runtime=True)
+    assert loaded["ok"], loaded
+
+    _rgb, _stacks, metadata = LUTManager.load_lut_with_metadata(path)
+    is_npy = Path(path).suffix.lower() == ".npy"
+    color_mode = metadata.color_mode
+    if is_npy:
+        color_mode = LUTManager.reconcile_npy_color_mode(
+            color_mode,
+            int(_rgb.reshape(-1, 3).shape[0]),
+        )
+    palette = list(metadata.palette) if not is_npy else None
+    names, colors, backing = LUTManager.resolve_slot_definition(
+        color_mode,
+        palette,
+    )
+    results[case["path"]] = {
+        "modeMatch": loaded["color_mode"] == color_mode == case["mode"],
+        "channelMatch": (
+            loaded["channel_count"]
+            == LUTManager.channel_count_for_color_mode(color_mode)
+        ),
+        "slotMatch": loaded["slot_names"] == names == case["slots"],
+        "colorMatch": loaded["slot_colors"] == colors == case["colors"],
+        "backingMatch": loaded["backing_index"] == backing,
+        "baseMatch": loaded["base_channel_index"] == metadata.base_channel_idx,
+        "paletteMatch": (
+            [entry["color"] for entry in loaded["palette"]]
+            == ([] if is_npy else [entry.color for entry in metadata.palette])
+        ),
+    }
+print(json.dumps(results))
+`);
+    for (const result of Object.values(
+      parity as Record<string, Record<string, boolean>>,
+    )) {
+      expect(result).toEqual({
+        modeMatch: true,
+        channelMatch: true,
+        slotMatch: true,
+        colorMatch: true,
+        backingMatch: true,
+        baseMatch: true,
+        paletteMatch: true,
+      });
+    }
+  });
 
   it("reads library metadata without requiring printable recipes", async () => {
     usePythonRunner();

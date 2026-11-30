@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial import KDTree
 
-from config import ColorSystem, get_asset_path
+from config import get_asset_path
 from core.color_matching_hue_aware import HueAwareColorMatcher
 from core.pipeline.processing_ops.lut_color_matcher import (
     _rgb_to_lab,
@@ -90,67 +90,6 @@ def _file_format(file_path: str) -> str:
     return suffix
 
 
-def _channel_count_for_mode(color_mode: str) -> int | None:
-    if color_mode.startswith("BW"):
-        return 2
-    for prefix, count in (
-        ("4-Color", 4),
-        ("5-Color", 5),
-        ("6-Color", 6),
-        ("8-Color", 8),
-    ):
-        if color_mode.startswith(prefix):
-            return count
-    return None
-
-
-def _reconcile_npy_color_mode(color_mode: str, color_count: int) -> str:
-    """Pick the mode variant from the row count when an NPY name is ambiguous.
-
-    Legacy NPYs carry no metadata. The manager infers a mode from the file name,
-    which can miss directory-only markers such as ``6c/``; the canonical row
-    count still identifies the mode and its RYBW/CMYW variant.
-    """
-    upper = color_mode.upper()
-    if color_count == 1296:
-        return (
-            "6-Color (RYBWGK 1296)"
-            if "RYBW" in upper
-            else "6-Color (CMYWGK 1296)"
-        )
-    if color_count == 2738:
-        return "8-Color Max"
-    if color_count == 2468:
-        return "5-Color Extended"
-    if color_count == 32 or 30 <= color_count <= 36:
-        return "BW (Black & White)"
-    if color_count == 1024:
-        return "4-Color (RYBW)" if "RYBW" in upper else "4-Color (CMYW)"
-    return color_mode
-
-
-def _canonical_slot_definition(
-    color_mode: str,
-) -> tuple[list[str], list[str]]:
-    color_conf = ColorSystem.get(color_mode)
-    slots = [str(slot) for slot in (color_conf.get("slots") or [])]
-    preview = color_conf.get("preview") or {}
-    colors: list[str] = []
-    for index in range(len(slots)):
-        rgba = preview.get(index)
-        if rgba and len(rgba) >= 3:
-            colors.append(
-                "#{:02x}{:02x}{:02x}".format(
-                    int(rgba[0]),
-                    int(rgba[1]),
-                    int(rgba[2]),
-                )
-            )
-        else:
-            colors.append("#ffffff")
-    return slots, colors
-
-
 def _normalize_hex(value: object) -> str | None:
     if not isinstance(value, str):
         return None
@@ -168,29 +107,6 @@ def _hex_from_rgb(rgb: np.ndarray) -> str:
         int(max(0, min(255, round(float(rgb[0]))))),
         int(max(0, min(255, round(float(rgb[1]))))),
         int(max(0, min(255, round(float(rgb[2]))))),
-    )
-
-
-def _canonical_slot_index(slots: list[str], color: str) -> int:
-    lowered = color.strip().lower()
-    exact = next(
-        (index for index, slot in enumerate(slots) if slot.lower() == lowered),
-        -1,
-    )
-    if exact >= 0:
-        return exact
-    parenthetical = re.search(r"\(([^()]*)\)", lowered)
-    if parenthetical:
-        inner = parenthetical.group(1).strip()
-        by_parenthetical = next(
-            (index for index, slot in enumerate(slots) if slot.lower() == inner),
-            -1,
-        )
-        if by_parenthetical >= 0:
-            return by_parenthetical
-    return next(
-        (index for index, slot in enumerate(slots) if lowered in slot.lower()),
-        -1,
     )
 
 
@@ -215,42 +131,16 @@ def _palette_entries(metadata) -> list[dict[str, object]]:
     return entries
 
 
-def _slot_definition(
-    color_mode: str,
-    palette: list[dict[str, object]],
-    *,
-    use_palette: bool,
-) -> tuple[list[str], list[str], int]:
-    canonical_slots, canonical_colors = _canonical_slot_definition(color_mode)
-    if not use_palette or not palette:
-        return canonical_slots, canonical_colors, 0
-
-    names = [str(entry["color"]) for entry in palette]
-    colors: list[str] = []
-    for index, entry in enumerate(palette):
-        hex_color = _normalize_hex(entry.get("hexColor"))
-        if hex_color:
-            colors.append(hex_color)
-            continue
-        canonical_index = _canonical_slot_index(canonical_slots, names[index])
-        if canonical_index < 0:
-            canonical_index = index if index < len(canonical_colors) else -1
-        colors.append(
-            canonical_colors[canonical_index]
-            if 0 <= canonical_index < len(canonical_colors)
-            else "#ffffff"
-        )
-    backing_index = next(
-        (index for index, name in enumerate(names) if "white" in name.lower()),
-        0,
-    )
-    return names, colors, backing_index
-
-
 def _swatches(
     palette: list[dict[str, object]],
     rgb: np.ndarray,
 ) -> list[str]:
+    """Build the library's bounded display swatches.
+
+    The backend has no equivalent list: LUT info exposes the full palette and
+    the LUT apply pipeline uses per-slot colors. Sampling the measured rows and
+    de-duplicating them is browser-library presentation only.
+    """
     result: list[str] = []
 
     def add(value: object) -> None:
@@ -489,20 +379,18 @@ def load_local_lut(file_path: str, require_runtime: bool = False) -> dict:
         path.stem,
         str(path),
     )
-    color_mode = (
-        LUTManager._canonicalize_legacy_color_mode(color_mode) or color_mode
-    )
+    color_mode = LUTManager.canonicalize_color_mode(color_mode) or color_mode
     if file_format == "npy":
-        color_mode = _reconcile_npy_color_mode(
+        color_mode = LUTManager.reconcile_npy_color_mode(
             color_mode,
             int(measured_rgb.shape[0]),
         )
-    channel_count = _channel_count_for_mode(color_mode)
+    channel_count = LUTManager.channel_count_for_color_mode(color_mode)
     palette = _palette_entries(metadata) if file_format != "npy" else []
-    slot_names, slot_colors, backing_index = _slot_definition(
+    palette_entries = list(metadata.palette) if file_format != "npy" else []
+    slot_names, slot_colors, backing_index = LUTManager.resolve_slot_definition(
         color_mode,
-        palette,
-        use_palette=file_format != "npy",
+        palette_entries,
     )
 
     result = {
@@ -669,7 +557,7 @@ def _merge_metadata_for_path(path: str) -> object:
             Path(path).stem,
             path,
             color_count,
-            color_mode=_reconcile_npy_color_mode(
+            color_mode=LUTManager.reconcile_npy_color_mode(
                 f"{detected_mode} {LUTManager.infer_color_mode(Path(path).stem, path)}",
                 color_count,
             ),
@@ -984,7 +872,7 @@ def local_lut_details(file_path: str, display_name: str | None = None) -> dict:
         if Path(file_path).suffix.lower() == ".npy":
             detail = replace(
                 detail,
-                color_mode=_reconcile_npy_color_mode(
+                color_mode=LUTManager.reconcile_npy_color_mode(
                     detail.color_mode,
                     int(detail.color_count),
                 ),

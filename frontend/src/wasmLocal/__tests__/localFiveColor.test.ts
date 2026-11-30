@@ -9,6 +9,8 @@ const EIGHT = "tests/fixtures/frozen_assets/luts/8c/Aliz&PLA&8色红-黄-蓝-品
 const FOUR_JSON = "tests/fixtures/lut_regression/Custom/lumina_lut.json";
 const FIVE_EXTENDED =
   "tests/fixtures/lut_regression/Aliz/PETG/5色/Aliz&PETG&5color&红-黄-蓝-白-黑-20260304.npy";
+const SIX =
+  "tests/fixtures/frozen_assets/luts/6c/Aliz&PLA&RYBW&红-蓝-黄-绿-白-黑&20260211.npy";
 
 describe("local five-color engine parity", () => {
   it("matches the backend router for base colors, queries and target matches", () => {
@@ -197,6 +199,85 @@ print(json.dumps({
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+
+  it("builds the router and bridge engines from the same shared loader", () => {
+    const parity = runPythonBridgeTest(`
+import hashlib
+import json
+from pathlib import Path
+
+from api.routers import five_color as router
+from core.five_color_loader import load_five_color_engine
+from local_five_color import _load_runtime
+
+CASES = [
+    ("four-json", ${JSON.stringify(FOUR_JSON)}),
+    ("five-extended", ${JSON.stringify(FIVE_EXTENDED)}),
+    ("six", ${JSON.stringify(SIX)}),
+    ("eight", ${JSON.stringify(EIGHT)}),
+]
+
+def array_hash(array):
+    if array is None:
+        return None
+    return hashlib.sha256(array.tobytes()).hexdigest()
+
+def engine_facts(engine):
+    combinations = engine.get_combinations()
+    if hasattr(combinations, "tolist"):
+        combinations = combinations.tolist()
+    metadata = getattr(engine, "_lut_metadata", None)
+    return {
+        "color_count": int(engine.color_count),
+        "rgb_hash": array_hash(engine.lut_rgb),
+        "stack_hash": array_hash(engine.stack_lut),
+        "sources": list(engine.sources),
+        "base_colors": [
+            [int(value) for value in rgb] for rgb in engine.get_base_colors()
+        ],
+        "color_names": list(engine.get_color_names()),
+        "combinations": combinations,
+        "accepted_lengths": [
+            int(value) for value in engine.accepted_selection_lengths()
+        ],
+        "metadata_mode": metadata.color_mode if metadata is not None else None,
+        "metadata_palette": (
+            [
+                [entry.color, entry.material, entry.hex_color]
+                for entry in metadata.palette
+            ]
+            if metadata is not None
+            else None
+        ),
+    }
+
+results = {}
+for label, relative in CASES:
+    lut_path = str(Path(relative).resolve())
+    load = load_five_color_engine(lut_path)
+    router.resolve_project_lut = lambda name, ctx=None, lut_path=lut_path: lut_path
+    router._engine_cache.clear()
+    router_engine, _display = router._load_engine(label)
+    bridge_runtime = _load_runtime(lut_path, label)
+    router_facts = engine_facts(router_engine)
+    shared_facts = engine_facts(load.engine)
+    bridge_facts = engine_facts(bridge_runtime.engine)
+    results[label] = {
+        "path_bytes": hashlib.sha256(Path(lut_path).read_bytes()).hexdigest(),
+        "same_shared": shared_facts == router_facts,
+        "same_bridge": bridge_facts == router_facts,
+        "color_count": router_facts["color_count"],
+    }
+
+print(json.dumps(results))
+`);
+    expect(parity).toMatchObject({
+      "four-json": { same_shared: true, same_bridge: true, color_count: 4 },
+      "five-extended": { same_shared: true, same_bridge: true, color_count: 5 },
+      six: { same_shared: true, same_bridge: true, color_count: 6 },
+      eight: { same_shared: true, same_bridge: true, color_count: 8 },
+    });
   });
 
   it("keeps the backend router swatch recipes unchanged by the local bridge", () => {

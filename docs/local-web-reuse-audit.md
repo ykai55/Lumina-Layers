@@ -816,7 +816,71 @@ Template evidence:
   `Metadata/lumina_local_generation.json`. The run made zero `/api`,
   `/health`, `/convert` or `/extractor` requests.
 
-## Remaining runtime reimplementations (A10–A14)
+## A12 — LUT bridge metadata helpers
+
+Status: Done on `ykai55/fix/local-lut-loader-reuse`.
+
+The LUT bridge now uses the same mode/slot decisions as the backend instead of
+carrying a second table:
+
+- `utils/lut_manager.py` owns `channel_count_for_color_mode()`,
+  `canonicalize_color_mode()` and `reconcile_npy_color_mode()`. The row-count
+  reconciliation stays in the manager, so the browser bridge and
+  `build_lut_info_from_path()` resolve a directory-only `6c/` NPY to
+  `6-Color (CMYWGK 1296)` or `6-Color (RYBWGK 1296)` from the same code.
+- `LUTManager.resolve_slot_definition()` returns the ordered slot names,
+  lowercase `#rrggbb` colors and backing index. It calls the existing
+  `build_palette_preview_colors()` backend resolver and the shared
+  `infer_material_archive_base_channel_idx()` for the backing channel; an empty
+  palette keeps the `ColorSystem` canonical slots.
+- `build_lut_info_from_path()` now prefers the reconciled NPY mode and rebuilds
+  a legacy NPY palette when the name-inferred palette belongs to a smaller
+  color system. Other LUT formats keep the stored metadata palette.
+- `local_lut_bridge.py` keeps only browser response shaping: the UI palette
+  dictionaries and the bounded library swatch strip. The backend has no
+  equivalent swatch list (LUT info exposes the full palette; apply uses
+  per-slot colors), so sampling/de-duplicating measured rows is presentation,
+  not a decision table. Deleted from the bridge:
+  `_channel_count_for_mode`, `_reconcile_npy_color_mode`,
+  `_canonical_slot_definition`, `_canonical_slot_index` and
+  `_slot_definition`.
+
+Parity: `tests/test_lut_slot_metadata_unit.py` covers the 4/5/6/8-color and
+keyed-JSON fixtures (mode, channel count, slots, colors, backing, base channel
+and LUT info palette). `localLutBridge.test.ts` pins the same fields plus the
+exact swatch lists through the real Python bridge and compares them with
+`LUTManager.resolve_slot_definition()` and
+`build_palette_preview_colors()`.
+
+## A13 — five-color runtime loading
+
+Status: Done on `ykai55/fix/local-lut-loader-reuse`.
+
+`core/five_color_loader.py` is the single LUT-to-`ColorQueryEngine` path for
+the API router and the browser bridge. It owns NPZ/keyed-JSON/NPY/MSGPACK
+loading, palette/color-count application, source extraction and the bundled
+stack-asset lookup. `StackFileManager.find_stack_file()` now falls back to
+`config.get_asset_path()`, so the same helper finds `assets/smart_*_stacks.npy`
+in the backend and `/tmp/python/assets/` in Pyodide.
+
+`api/routers/five_color.py` keeps its URL, cache key, logging and response
+shapes; it maps the shared `FiveColorLutError` codes to the same 400/500
+messages as before. `local_five_color.py` keeps only the MEMFS path, the
+bounded handle cache and the bridge response/transport shapes. Deleted from
+the bridge: its NPZ/keyed-JSON loaders, source extractor, NPY stack-path
+helper, palette override and duplicate engine construction (about 150 lines).
+
+Parity: `localFiveColor.test.ts` loads the four JSON, five-color extended,
+six-color and eight-color fixtures through the router, the shared loader and
+the browser bridge, and compares color count, RGB/stack hashes, sources, base
+colors/names, combinations, accepted widths and metadata. The existing base
+query/match/swatch parity cases remain unchanged. On Chromium 156 CDP (fresh
+static port, no API proxy) the dark-theme run imported and generated 4/5/6/8
+color LUTs, loaded five-color base palettes and match results for all four, and
+downloaded an eight-color recipe swatch with zero `/api`, `/health`, `/convert`
+or `/extractor` requests.
+
+## Remaining runtime reimplementations (A10, A14)
 
 The A1–A8 audit covered the app-side `wasmLocal` modules and the two tracked
 worker overrides. It did not cover the kernel runtime that `sync-wasm-local`
@@ -828,15 +892,13 @@ implementations found there.
 |---|---|---|---|---|
 | A10 mesher | `core/layer_stack_meshing.py` expands palette labels/recipes and roles; the Pyodide mesh worker calls it and hands the per-material arrays to neroued | `core/layered_meshing.py` (2,229 lines), `core/mesh_export_parts.py`, `core/layered_z.py` | Done: the shared mesher runs in Pyodide with the vendored trimesh 5.2.2 wheel plus the existing NumPy/SciPy Pyodide packages; `mesher.mjs` and `mesh-roles.mjs` are no longer synced. | Done |
 | A11 FatCat/3MF project composition | `frontend/src/wasmLocal/localExport.ts` builds only the product facts/process/layer ranges; `python-bridge/local_fatcat.py` calls the shared adapter for target, project, model and layer-range composition, including user project templates. The kernel `fatcat_compose.py`, `tower_adapter.py`, `make_thumbnails.py` and `wipe_tower_placement.py` are excluded from the local runtime. | `utils/fatcat_metadata.py`, `utils/slicer_3mf_support.py`, `core/custom_3mf_templates.py`, `core/template_material_mapping.py`, `core/wipe_tower_placement.py`, `core/machine_registry.py` | Target/request/composition and user templates shared. OrcaSlicer works for the Orca Bambu Lab registry subset; other Orca machine families remain open. | Done for Orca targets and custom templates |
-| A12 LUT metadata helpers | `local_lut_bridge.py` `_channel_count_for_mode`, `_reconcile_npy_color_mode`, `_slot_definition`, `_swatches` | `utils/lut_manager.py` color-mode inference and `config.ColorSystem` slots/palette | Mostly small metadata mapping; move shared decisions into the manager/config instead of keeping a second mode/slot table. | P2 |
-| A13 five-color runtime loading | `local_five_color.py` duplicates NPZ/keyed-JSON loading and engine setup (about 600 lines) | `api/routers/five_color.py` loader/engine setup, `core/five_color_combination.py` | The query engine and swatch layout are already shared; extract the LUT-to-engine loader so the router and the browser use one implementation. | P2 |
 | A14 core 3MF fallback | `integration-app/threemf.mjs` (163 lines) writes a core 3MF when the neroued WASM writer is unavailable | `utils/bambu_3mf_writer.py` (project writer) | Fallback only; decide whether browser fallback is a product requirement or should be removed. The Production path already uses neroued + FatCat. | P3 |
 
 What is **not** a reimplementation:
 
 - `local_pipeline.py`, `local_algorithms.py` call the shared raster/cleanup modules.
 - `local_lut_bridge.py` parsing and matching call `LUTManager`, `match_db_colors` and `HueAwareColorMatcher`.
-- `local_five_color.py` queries call `ColorQueryEngine` and `core/recipe_swatch.py`.
+- `local_five_color.py` loads through `core/five_color_loader.py`, queries call `ColorQueryEngine`, and swatches call `core/recipe_swatch.py`.
 - IndexedDB, Service Worker, browser ZIP, canvas/GLB and worker transport are browser-only infrastructure.
 
 A9 is done: 6×8 and 8×7 now use the shared sampled catalog, and the local
@@ -898,7 +960,12 @@ A10 feasibility and parity:
    blocks land.
 5. ~~A9 dynamic candidate catalog~~ — done. 6×8/8×7 use the shared sampled
    universe and the local layer ceiling is 30.
-6. Resume P1-9 five-color/merge/compare only after A4 is stable.
+6. ~~A12 LUT metadata helpers and A13 five-color runtime loading~~ — done.
+   Mode/slot/backing decisions live in `LUTManager` and `ColorSystem`; the LUT
+   loader is shared by the router and the bridge.
+7. A14 is the remaining runtime fallback: `integration-app/threemf.mjs` still
+   writes a core 3MF when the neroued writer is unavailable. Decide whether
+   that fallback is a product requirement before replacing or removing it.
 
 ## Files that can be deleted after the corresponding bridge
 

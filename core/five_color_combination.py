@@ -141,11 +141,16 @@ class StackFileManager:
         """
         import os
 
+        from config import get_asset_path
+
         stack_path = StackFileManager.STACK_FILE_PATTERN.format(n=color_count)
 
         if os.path.exists(stack_path):
             return stack_path
-        return None
+        try:
+            return get_asset_path(f"smart_{color_count}color_stacks.npy")
+        except FileNotFoundError:
+            return None
 
     @staticmethod
     def validate_stack_format(stack_data: np.ndarray, color_count: int) -> bool:

@@ -651,6 +651,116 @@ class LUTManager:
         return normalized
 
     @staticmethod
+    def canonicalize_color_mode(
+        color_mode: str | None,
+        data: dict[str, Any] | None = None,
+    ) -> str | None:
+        """Public wrapper for the shared legacy-mode canonicalizer."""
+        return LUTManager._canonicalize_legacy_color_mode(color_mode, data)
+
+    @staticmethod
+    def channel_count_for_color_mode(color_mode: str | None) -> int | None:
+        """Return the material channel count for a discrete color mode."""
+        if not isinstance(color_mode, str):
+            return None
+        normalized = color_mode.strip()
+        for prefix, count in (
+            ("BW", 2),
+            ("4-Color", 4),
+            ("5-Color", 5),
+            ("6-Color", 6),
+            ("8-Color", 8),
+        ):
+            if normalized.startswith(prefix):
+                return count
+        return None
+
+    @staticmethod
+    def reconcile_npy_color_mode(color_mode: str | None, color_count: int) -> str:
+        """Pick the NPY mode variant from the row count when the name is ambiguous.
+
+        Legacy NPYs carry no metadata. The manager infers a mode from the file
+        name, which can miss directory-only markers such as ``6c/``; the
+        canonical row count still identifies the mode and its RYBW/CMYW variant.
+        """
+        upper = str(color_mode or "").upper()
+        if color_count == 1296:
+            return (
+                "6-Color (RYBWGK 1296)"
+                if "RYBW" in upper
+                else "6-Color (CMYWGK 1296)"
+            )
+        if color_count == 2738:
+            return "8-Color Max"
+        if color_count == 2468:
+            return "5-Color Extended"
+        if color_count == 32 or 30 <= color_count <= 36:
+            return "BW (Black & White)"
+        if color_count == 1024:
+            return "4-Color (RYBW)" if "RYBW" in upper else "4-Color (CMYW)"
+        return str(color_mode or "")
+
+    @staticmethod
+    def _rgba_to_hex(rgba: object, fallback: str = "#ffffff") -> str:
+        """Format one ColorSystem preview row as a lowercase ``#rrggbb``."""
+        if not isinstance(rgba, (list, tuple)) or len(rgba) < 3:
+            return fallback
+        return "#{:02x}{:02x}{:02x}".format(
+            int(rgba[0]),
+            int(rgba[1]),
+            int(rgba[2]),
+        )
+
+    @classmethod
+    def canonical_slot_definition(
+        cls,
+        color_mode: str,
+    ) -> tuple[list[str], list[str]]:
+        """Return the ColorSystem slot names and preview colors for a mode."""
+        color_conf = ColorSystem.get(color_mode)
+        slots = [str(slot) for slot in (color_conf.get("slots") or [])]
+        preview = color_conf.get("preview") or {}
+        colors = [cls._rgba_to_hex(preview.get(index)) for index in range(len(slots))]
+        return slots, colors
+
+    @classmethod
+    def resolve_slot_definition(
+        cls,
+        color_mode: str,
+        palette: list[PaletteEntry] | None = None,
+    ) -> tuple[list[str], list[str], int]:
+        """Resolve channel names, ``#rrggbb`` colors and the backing channel.
+
+        Palette entries use the same ``build_palette_preview_colors`` resolver
+        as the backend LUT pipeline; an empty palette keeps the canonical
+        ColorSystem slots. The backing index uses the shared material-palette
+        inference used by archive/LUT callers.
+        """
+        canonical_names, canonical_colors = cls.canonical_slot_definition(color_mode)
+        if not palette:
+            return canonical_names, canonical_colors, 0
+
+        from core.pipeline.preview_color_utils import build_palette_preview_colors
+
+        names, preview_colors = build_palette_preview_colors(
+            list(palette),
+            ColorSystem.get(color_mode),
+        )
+        slot_names = [str(name) for name in names]
+        slot_colors = [
+            cls._rgba_to_hex(preview_colors.get(index))
+            for index in range(len(slot_names))
+        ]
+        from core.material_lut_synthesis import infer_material_archive_base_channel_idx
+
+        backing_index = infer_material_archive_base_channel_idx(
+            slot_names,
+            slot_names,
+            preview_colors,
+        )
+        return slot_names, slot_colors, int(backing_index)
+
+    @staticmethod
     def infer_color_mode(display_name: str, file_path: str) -> str:
         """Infer color mode from LUT display name or file path.
         根据 LUT 显示名称或文件路径推断颜色模式。
