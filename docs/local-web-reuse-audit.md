@@ -17,6 +17,11 @@ bridges to existing Lumina code, not to keep growing a second product.
   the parallel implementation is removed.
 - A parallel path is deleted once its bridge works; two active paths are not
   acceptable.
+- The target is one generic local backend bridge (existing routes/core plus a
+  shared request/response/file/session transport), not one adapter per
+  feature. A new feature extends the generic bridge; it must not add another
+  `local_*.py` entry point or copy route logic. If a native dependency blocks
+  the bridge, record the blocker and stop rather than reimplementing.
 
 ## A2 — isolated pixel cleanup
 
