@@ -585,6 +585,34 @@ Summary by disposition:
 No patch-application system was added: the lock makes the whole-file override
 reproducible, and the hunk table makes it reviewable.
 
+## Remaining runtime reimplementations (A9–A14)
+
+The A1–A8 audit covered the app-side `wasmLocal` modules and the two tracked
+worker overrides. It did not cover the kernel runtime that `sync-wasm-local`
+copies into `public/wasm-local`: that runtime was treated as an external
+source and predates the app. The items below are the remaining parallel
+implementations found there.
+
+| ID | Local implementation | Reuse target | Blocker / note | Priority |
+|---|---|---|---|---|
+| A9 catalog builder | `integration-app/catalog_builder.py` (743 lines) reimplements the backend dynamic candidate catalog and owns `DEFAULT_CANDIDATE_BUDGET = 1_048_576` | `core/material_candidate_cache.py`, `core/material_dynamic_solver.py`, `core/material_candidate_sampling.py`, `core/material_color_solver.py` | Backend modules use numba/thread pools/disk caches; extract the pure NumPy catalog/sampling path and share it. Until then 6×8, 8×7 and the 30-layer dynamic solve stay local-policy decisions. | P0 |
+| A10 mesher | `integration-app/mesher.mjs` (1,155 lines) builds layer-stack meshes in JS | `core/layered_meshing.py` (2,229 lines), `core/mesh_export_parts.py` | Backend uses trimesh, scipy.ndimage/sparse and optional numba. Decide between extracting the pure rectangle/split algorithm into a shared module, compiling the backend mesher to WASM, or explicitly keeping a browser mesher as a product boundary. | P1 |
+| A11 FatCat/3MF project composition | `frontend/src/wasmLocal/localExport.ts` builds the project/model request; `integration-app/vendor/fatcat/fatcat_compose.py` composes metadata with hardcoded `BambuStudio` / `02.09.01.70` | `utils/fatcat_metadata.py`, `utils/bambu_3mf_writer.py`, `utils/merged_bambu_3mf_writer.py`, `core/custom_3mf_templates.py` | The Pyodide FatCat wheel has multi-slicer target data, but the local composer is Bambu-only. This is the main blocker for P1-10 Orca targets and custom templates. | P0 for P1-10 |
+| A12 LUT metadata helpers | `local_lut_bridge.py` `_channel_count_for_mode`, `_reconcile_npy_color_mode`, `_slot_definition`, `_swatches` | `utils/lut_manager.py` color-mode inference and `config.ColorSystem` slots/palette | Mostly small metadata mapping; move shared decisions into the manager/config instead of keeping a second mode/slot table. | P2 |
+| A13 five-color runtime loading | `local_five_color.py` duplicates NPZ/keyed-JSON loading and engine setup (about 600 lines) | `api/routers/five_color.py` loader/engine setup, `core/five_color_combination.py` | The query engine and swatch layout are already shared; extract the LUT-to-engine loader so the router and the browser use one implementation. | P2 |
+| A14 core 3MF fallback | `integration-app/threemf.mjs` (163 lines) writes a core 3MF when the neroued WASM writer is unavailable | `utils/bambu_3mf_writer.py` (project writer) | Fallback only; decide whether browser fallback is a product requirement or should be removed. The Production path already uses neroued + FatCat. | P3 |
+
+What is **not** a reimplementation:
+
+- `local_pipeline.py`, `local_algorithms.py` call the shared raster/cleanup modules.
+- `local_lut_bridge.py` parsing and matching call `LUTManager`, `match_db_colors` and `HueAwareColorMatcher`.
+- `local_five_color.py` queries call `ColorQueryEngine` and `core/recipe_swatch.py`.
+- IndexedDB, Service Worker, browser ZIP, canvas/GLB and worker transport are browser-only infrastructure.
+
+Recommended order change: resolve A9 before any 6×8/8×7/30-layer work, and
+resolve A11 before P1-10. A10 needs a separate decision because the backend
+mesher depends on trimesh/numba and cannot be copied into Pyodide as-is.
+
 ## Recommended order
 
 1. ~~A2 isolated cleanup~~ and ~~A3 auto dynamic range~~ — done; LUT Lab scale
