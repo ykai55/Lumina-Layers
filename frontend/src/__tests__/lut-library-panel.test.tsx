@@ -4,6 +4,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import LutLibraryPanel from "../components/LutLibraryPanel";
 import { fetchLutDetailsCatalog, uploadLocalLut } from "../api/lut";
 
+vi.mock("../wasmLocal/localMode", () => ({ LOCAL_ONLY: false }));
+
 vi.mock("../api/lut", () => ({
   fetchLutDetails: vi.fn(),
   fetchLutDetailsCatalog: vi.fn(),

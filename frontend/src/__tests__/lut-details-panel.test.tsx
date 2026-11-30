@@ -5,6 +5,8 @@ import LutDetailsPanel from "../components/LutDetailsPanel";
 import { tRuntime } from "../i18n/runtime";
 import { useLutDetailsStore } from "../stores/lutDetailsStore";
 
+vi.mock("../wasmLocal/localMode", () => ({ LOCAL_ONLY: false }));
+
 const mockFetchLutDetailsCatalog = vi.fn();
 const mockFetchLutDetails = vi.fn();
 

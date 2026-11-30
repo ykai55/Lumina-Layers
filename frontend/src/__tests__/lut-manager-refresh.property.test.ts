@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import * as fc from "fast-check";
 
 // Mock API modules BEFORE importing stores
+vi.mock("../wasmLocal/localMode", () => ({ LOCAL_ONLY: false }));
+
 const mockMergeLuts = vi.fn();
 const mockFetchLutList = vi.fn();
 const mockFetchLutInfo = vi.fn();

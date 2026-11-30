@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { tRuntime } from "../i18n/runtime";
 
+vi.mock("../wasmLocal/localMode", () => ({ LOCAL_ONLY: false }));
+
 const mockFetchLutInfo = vi.fn();
 const mockCompareLuts = vi.fn();
 const mockFetchLutList = vi.fn();

@@ -3,6 +3,8 @@ import type { LutDetailsCatalogGroup, LutDetailsResponse } from "../api/types";
 import { tRuntime } from "../i18n/runtime";
 import { filterLutDetailsCatalog, useLutDetailsStore } from "../stores/lutDetailsStore";
 
+vi.mock("../wasmLocal/localMode", () => ({ LOCAL_ONLY: false }));
+
 const mockFetchLutDetailsCatalog = vi.fn();
 const mockFetchLutDetails = vi.fn();
 
