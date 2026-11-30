@@ -100,8 +100,13 @@ Precise color matching, Hue protection and the five-of-eight color-combination
 query are done, and the P1-9 merge, compare and details paths use the shared
 Python merger and details parser. The frontend-only A5/A6 reuse corrections
 are done. A8 now has a kernel lock, a `--check` mode and a per-hunk
-disposition; its remaining work is to upstream the shared blocks. The next
-queue is that A8 upstreaming plus the remaining A4 differences listed in
+disposition; its remaining work is to upstream the shared blocks. The audit
+also records A9–A14 in the kernel runtime copied by `sync-wasm-local`: the
+dynamic candidate catalog builder (A9, which owns the local `candidate_budget`),
+the JS layer mesher (A10), the Bambu-only FatCat/3MF composition (A11, the
+P1-10 blocker), and smaller LUT/five-color loader and fallback-writer
+duplications (A12–A14). Resolve A9 before any 6×8/8×7 or 30-layer work and A11
+before P1-10. Details and reuse targets are in
 [local-web-reuse-audit.md](local-web-reuse-audit.md).
 
 ## 1. Input and conversion core
