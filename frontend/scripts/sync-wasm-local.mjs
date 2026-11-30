@@ -16,10 +16,12 @@
  * tracked worker override. A kernel update fails before copying until the
  * override was reviewed and the lock was regenerated deliberately.
  */
-import { cp, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { zipSync } from "fflate";
 
 import {
   compareHashes,
@@ -165,6 +167,58 @@ export const PYTHON_ASSETS = [
   [path.join(REPO, "assets/smart_8color_stacks.npy"), "python/assets/smart_8color_stacks.npy"],
 ];
 
+// The generic local backend imports the backend application tree from one
+// deterministic archive. Static Python files are read from the app checkout;
+// vendored third-party wheels stay in offline-runtime/vendor.
+const PYTHON_APP_ARCHIVE = "python-app.zip";
+const PYTHON_APP_PACKAGE_DIRS = ["api", "core", "utils"];
+const PYTHON_APP_EXTRA_FILES = [
+  "config.py",
+  "machine_registry/registry.json",
+  "assets/lut_details_aliases.json",
+  "assets/legacy-lut-migration.json",
+  "assets/smart_5color_stacks.npy",
+  "assets/smart_6color_stacks.npy",
+  "assets/smart_8color_stacks.npy",
+];
+const APP_ARCHIVE_MTIME = new Date(1980, 0, 1, 0, 0, 0);
+
+async function walkAppFiles(directory, prefix) {
+  const collected = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    if (entry.name === "__pycache__" || entry.name.endsWith(".pyc")) continue;
+    const full = path.join(directory, entry.name);
+    const relative = `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) {
+      collected.push(...(await walkAppFiles(full, relative)));
+    } else if (entry.isFile()) {
+      collected.push([relative, full]);
+    }
+  }
+  return collected;
+}
+
+async function pythonAppFiles() {
+  const files = [];
+  for (const directory of PYTHON_APP_PACKAGE_DIRS) {
+    files.push(...(await walkAppFiles(path.join(REPO, directory), directory)));
+  }
+  for (const relative of PYTHON_APP_EXTRA_FILES) {
+    files.push([relative, path.join(REPO, relative)]);
+  }
+  return files.sort(([left], [right]) => left.localeCompare(right));
+}
+
+async function writePythonAppArchive(dest) {
+  const entries = {};
+  for (const [relative, source] of await pythonAppFiles()) {
+    entries[relative] = [new Uint8Array(await readFile(source)), { mtime: APP_ARCHIVE_MTIME }];
+  }
+  const archive = zipSync(entries, { level: 6 });
+  await writeFile(path.join(dest, PYTHON_APP_ARCHIVE), archive);
+  return archive.byteLength;
+}
+
 async function fileSize(file) {
   try {
     return (await stat(file)).size;
@@ -182,6 +236,36 @@ async function assertRuntimeSource() {
     path.join(INTEGRATION, "pipeline-worker.js"),
     "WASM local runtime (set LUMINA_WASM_LOCAL_SOURCE)",
   );
+}
+
+async function assertLocalBackendWheels() {
+  const manifestPath = path.join(HERE, "local-backend-wheels.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf-8"));
+  const wheelDirectory = path.join(
+    SOURCE,
+    "integration-app/offline-runtime/vendor/python-packages",
+  );
+  for (const wheel of manifest.wheels) {
+    const file = path.join(wheelDirectory, wheel.file);
+    let actual = "";
+    try {
+      actual = await sha256File(file);
+    } catch {
+      actual = "";
+    }
+    if (!actual) {
+      throw new Error(
+        `missing vendored local-backend wheel: ${file}\n` +
+          "Copy the pinned wheel into the offline runtime before syncing.",
+      );
+    }
+    if (actual !== wheel.sha256) {
+      throw new Error(
+        `vendored local-backend wheel hash mismatch: ${wheel.file}\n` +
+          `  expected ${wheel.sha256}\n  actual   ${actual}`,
+      );
+    }
+  }
 }
 
 async function copyRuntime(dest) {
@@ -235,6 +319,8 @@ async function copyRuntime(dest) {
     bytes += size;
     count += 1;
   }
+  bytes += await writePythonAppArchive(dest);
+  count += 1;
   return { bytes, count };
 }
 
@@ -337,6 +423,7 @@ async function currentGeneratedHashes(dest) {
   for (const [, target] of PYTHON_ASSETS) {
     hashes[target] = await sha256File(path.join(dest, target));
   }
+  hashes[PYTHON_APP_ARCHIVE] = await sha256File(path.join(dest, PYTHON_APP_ARCHIVE));
   return hashes;
 }
 
@@ -396,6 +483,7 @@ async function verifyGenerated(lock, dest, overridesLocked = true) {
 
 async function updateLock() {
   await assertRuntimeSource();
+  await assertLocalBackendWheels();
   const kernel = await currentKernelHashes();
   const overrides = await currentOverrideHashes();
   const temp = await mkdtemp(path.join(tmpdir(), "lumina-wasm-local-lock-"));
@@ -453,6 +541,7 @@ async function main() {
     throw new Error(`--check and --update-lock cannot be combined\n${USAGE}`);
   }
   await assertRuntimeSource();
+  await assertLocalBackendWheels();
   if (args.includes("--update-lock")) {
     await updateLock();
     return;

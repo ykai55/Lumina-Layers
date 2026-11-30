@@ -1,0 +1,111 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from "axios";
+
+import { createLocalBackendAdapter } from "../localBackendAdapter";
+import { localBackendClient, type LocalBackendResponse } from "../localBackendClient";
+
+function response(overrides: Partial<LocalBackendResponse> = {}): LocalBackendResponse {
+  return {
+    status: 200,
+    headers: [["content-type", "application/json"]],
+    body: new TextEncoder().encode(JSON.stringify({ status: "ok" })).buffer,
+    bodyLength: 13,
+    durationMs: 1,
+    runtimeMs: 1,
+    error: null,
+    traceback: null,
+    ...overrides,
+  };
+}
+
+function config(overrides: Record<string, unknown> = {}): InternalAxiosRequestConfig {
+  return {
+    url: "/convert/puzzle-layout-preview",
+    baseURL: "/api",
+    method: "post",
+    headers: new AxiosHeaders({ "content-type": "application/json" }),
+    data: JSON.stringify({ session_id: "s1" }),
+    responseType: "json",
+    ...overrides,
+  } as unknown as InternalAxiosRequestConfig;
+}
+
+describe("local backend adapter", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    localBackendClient.clearFileUrls();
+  });
+
+  it("keeps the existing URL, method and JSON response shape", async () => {
+    const request = vi.spyOn(localBackendClient, "request").mockResolvedValue(
+      response({ body: new TextEncoder().encode(JSON.stringify({ overlay_url: "/x" })).buffer }),
+    );
+    const result = await createLocalBackendAdapter()(config());
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "POST",
+        path: "/api/convert/puzzle-layout-preview",
+        query: "",
+      }),
+    );
+    expect(result.status).toBe(200);
+    expect(result.data).toEqual({ overlay_url: "/x" });
+  });
+
+  it("turns FormData into generic fields and file entries", async () => {
+    const request = vi.spyOn(localBackendClient, "request").mockResolvedValue(response());
+    const form = new FormData();
+    form.append("session_id", "s1");
+    form.append("image", new File([new Uint8Array([1, 2, 3])], "a.png", { type: "image/png" }));
+    await createLocalBackendAdapter()(
+      config({ data: form, headers: new AxiosHeaders({ accept: "application/json" }) }),
+    );
+    const sent = request.mock.calls[0][0];
+    expect(sent.fields).toEqual([["session_id", "s1"]]);
+    expect(sent.files).toHaveLength(1);
+    expect(sent.files?.[0]).toMatchObject({
+      field: "image",
+      filename: "a.png",
+      contentType: "image/png",
+    });
+    expect(Array.from(new Uint8Array(sent.files![0].data))).toEqual([1, 2, 3]);
+  });
+
+  it("rejects non-2xx responses with an AxiosError response", async () => {
+    vi.spyOn(localBackendClient, "request").mockResolvedValue(
+      response({
+        status: 409,
+        body: new TextEncoder().encode(JSON.stringify({ detail: "Preview data is unavailable" })).buffer,
+      }),
+    );
+    await expect(createLocalBackendAdapter()(config())).rejects.toMatchObject({
+      response: { status: 409, data: { detail: "Preview data is unavailable" } },
+    });
+    await expect(createLocalBackendAdapter()(config())).rejects.toBeInstanceOf(AxiosError);
+  });
+
+  it("resolves backend file URLs to blob URLs without per-feature mapping", async () => {
+    const request = vi
+      .spyOn(localBackendClient, "request")
+      .mockImplementation(async (sent) => {
+        if (sent.path === "/api/files/overlay-1") {
+          return response({
+            headers: [["content-type", "image/png"]],
+            body: new Uint8Array([137, 80, 78, 71]).buffer,
+            bodyLength: 4,
+          });
+        }
+        return response({
+          body: new TextEncoder().encode(
+            JSON.stringify({ overlay_url: "/api/files/overlay-1" }),
+          ).buffer,
+        });
+      });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:local-overlay");
+    const result = await createLocalBackendAdapter()(config());
+    expect(result.data).toEqual({ overlay_url: "blob:local-overlay" });
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ method: "GET", path: "/api/files/overlay-1" }),
+    );
+  });
+});

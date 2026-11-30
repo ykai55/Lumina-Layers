@@ -1,4 +1,5 @@
 import apiClient, { type ApiRequestOptions } from "./client";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
 import type {
   ConvertPreviewRequest,
   ConvertGenerateRequest,
@@ -964,6 +965,8 @@ export function beaconCleanupSessionFiles(
   sessionId: string,
   keepFileIds: string[] = [],
 ): void {
+  // LOCAL_ONLY has no HTTP backend; the local bridge owns session cleanup.
+  if (LOCAL_ONLY) return;
   const base =
     (import.meta.env.VITE_API_BASE_URL as string | undefined) || "/api";
   const url = `${base}/convert/cleanup-session-files`;

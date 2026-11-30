@@ -1,4 +1,5 @@
 import apiClient from "./client";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
 
 const SESSION_API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) || "/api";
@@ -50,6 +51,8 @@ export function beaconCloseSession(
   keepFileIds: string[] = [],
 ): void {
   markSessionCloseRequested(sessionId);
+  // LOCAL_ONLY has no HTTP backend; the local bridge owns session cleanup.
+  if (LOCAL_ONLY) return;
   const body = JSON.stringify({
     session_id: sessionId,
     keep_file_ids: keepFileIds,

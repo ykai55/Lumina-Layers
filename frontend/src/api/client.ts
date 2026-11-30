@@ -6,6 +6,8 @@ import { useActionHistoryStore } from "../stores/actionHistoryStore";
 import { useErrorTicketPromptStore } from "../stores/errorTicketPromptStore";
 import { tRuntime } from "../i18n/runtime";
 import { rememberFeedbackSource } from "../utils/sourceFileOrigins";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
+import { createLocalBackendAdapter } from "../wasmLocal/localBackendAdapter";
 
 export interface ApiRequestOptions {
   suppressClientLog?: boolean;
@@ -34,12 +36,19 @@ const apiClient = axios.create({
 
 // Preview/generate use polling. Independent image processing, catalog reads,
 // and identified batch edits can recover once from an interrupted request.
-apiClient.defaults.adapter = createAsyncJobAdapter(
-  createRequestRetryAdapter(axios.getAdapter(axios.defaults.adapter)),
-);
+// LOCAL_ONLY routes the same client calls to the browser-local ASGI runtime.
+apiClient.defaults.adapter = LOCAL_ONLY
+  ? createLocalBackendAdapter()
+  : createAsyncJobAdapter(
+      createRequestRetryAdapter(axios.getAdapter(axios.defaults.adapter)),
+    );
 
 function isHttpUrl(value: string): boolean {
   return /^https?:\/\//i.test(value);
+}
+
+function isBrowserResourceUrl(value: string): boolean {
+  return /^(?:https?|blob|data):/i.test(value);
 }
 
 function joinUrl(base: string, path: string): string {
@@ -49,7 +58,7 @@ function joinUrl(base: string, path: string): string {
 export function buildApiResourceUrl(relativePath: string): string {
   const base = apiClient.defaults.baseURL ?? "";
   if (!relativePath) return base;
-  if (isHttpUrl(relativePath)) return relativePath;
+  if (isBrowserResourceUrl(relativePath)) return relativePath;
 
   const normalizedPath = relativePath.startsWith("/")
     ? relativePath
