@@ -665,8 +665,17 @@ Parity evidence:
 - `frontend/src/wasmLocal/__tests__/localCatalog.test.ts` runs the real
   `local_catalog.build_catalog` bridge in CPython and compares rows, colors,
   Lab, recipes, counts, reachability, dynamic order and `enum_to_dynamic` with
-  the backend dynamic catalog for the four-material fixture and synthetic
-  6×8/8×7 palettes.
+  the backend dynamic catalog for the four-material fixture, the four-material
+  4×11 layer-DP case, and synthetic 6×8/8×7 palettes. The 4×11 case also
+  asserts `candidate_builds[0].layer_dp.algorithm == "layer_dp"`.
+- Chromium 156 CDP also generated the four-material 4×11 and 4×12 cases after
+  enabling the 30-layer unlock. The worker received `colorLayers: 11/12`
+  (`minLayerCount`/`maxLayerCount` equal to the same value), and the result
+  carried `candidate_builds[0].layer_dp.algorithm == "layer_dp"` with
+  43,284/49,668 DP states. Both 3MFs had four material components and
+  bounding boxes of 48 × 60 × 2.08/2.16 mm; the 12-layer case rendered the
+  12-layer 3D strip in the dark theme. Measured totals were 10.09 s (pipeline
+  7.78 s) and 10.24 s (pipeline 7.89 s); no backend request was observed.
 - SciPy 1.14.1 (the pinned Pyodide wheel) and SciPy 1.18.1 (the backend venv)
   produce identical sampled recipe streams for every 6×8/8×7 chunk seed used
   by the 1,048,576 budget, so the sampled rows do not depend on the host SciPy

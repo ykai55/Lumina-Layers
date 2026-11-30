@@ -15,6 +15,7 @@ interface CatalogParity {
   reachableMatch: boolean;
   candidateBudget: number;
   materialPalette: string[];
+  layerDpAlgorithm: string | null;
 }
 
 const MATERIAL_FIXTURE = `${REPO_ROOT}/tests/fixtures/dynamic_material_materials`;
@@ -199,6 +200,10 @@ try:
         "materialPalette": [
             item["directory_name"] for item in meta["material_palette"]
         ],
+        "layerDpAlgorithm": (
+            (meta.get("candidate_builds") or [{}])[0]
+            .get("layer_dp") or {}
+        ).get("algorithm"),
     }))
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
@@ -224,6 +229,26 @@ describe("browser local catalog parity", () => {
     expect(parity.candidateBudget).toBe(1_048_576);
     expect(parity.materialPalette).toHaveLength(4);
   });
+
+  it("matches the backend layer-DP catalog for the four-material 11-layer fixture", () => {
+    const parity = runPythonBridgeTest(
+      pythonCatalogCase(MATERIAL_FIXTURE, 4, 11),
+    ) as CatalogParity;
+
+    expect(parity.rows).toBeGreaterThan(0);
+    expect(parity.rowsBeforeDedup).toBe(1_048_576);
+    expect(parity.dynamicOrderMatch).toBe(true);
+    expect(parity.enumToDynamicMatch).toBe(true);
+    expect(parity.backingIndexMatch).toBe(true);
+    expect(parity.srgbMatch).toBe(true);
+    expect(parity.labMatch).toBe(true);
+    expect(parity.recipesMatch).toBe(true);
+    expect(parity.minCountsMatch).toBe(true);
+    expect(parity.reachableMatch).toBe(true);
+    expect(parity.candidateBudget).toBe(1_048_576);
+    expect(parity.materialPalette).toHaveLength(4);
+    expect(parity.layerDpAlgorithm).toBe("layer_dp");
+  }, 60_000);
 
   it.each([
     [6, 8],

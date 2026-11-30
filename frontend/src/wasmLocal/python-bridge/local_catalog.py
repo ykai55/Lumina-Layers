@@ -218,6 +218,7 @@ def build_catalog(
         canonical_materials[index]
         for index in canonical_palette_order(canonical_materials)
     ]
+    candidate_builds: list[dict[str, Any]] = []
 
     def recipes_for_layer(layer_count: int) -> np.ndarray:
         selection = select_candidate_recipes(
@@ -236,6 +237,14 @@ def build_catalog(
             layer_dp_min_layer_count=11,
             layer_dp_state_cell_lab=DEFAULT_STATE_CELL_LAB,
             worker_count=1,
+        )
+        candidate_builds.append(
+            {
+                "layer_count": int(layer_count),
+                "rows": int(selection.recipes.shape[0]),
+                "worker_count": int(selection.worker_count),
+                "layer_dp": selection.build_info,
+            }
         )
         return selection.recipes
 
@@ -283,6 +292,7 @@ def build_catalog(
         "recipes_width": int(rows.print_recipes.shape[1]),
         "layer_height_mm": float(layer_height_mm),
         "candidate_budget": int(DYNAMIC_CANDIDATE_BUDGET),
+        "candidate_builds": candidate_builds,
         "material_order_matched": bool(order_matched),
         "materials": [describe_material(material) for material in materials],
         "material_palette": [
