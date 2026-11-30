@@ -45,6 +45,25 @@ Lumina Studio is a Python + React/TypeScript multi-material FDM color workflow b
 - New modes, parameters, printers, or slicers must update their relevant validation, UI, translations, and persisted settings together.
 - Image-conversion parameters must round-trip through share-card schema/export/import and relevant tests.
 
+## Browser-Local Bridge
+
+- Browser-local mode is a bridge to the existing backend, not a second
+  implementation. The target is one generic local runtime and transport for
+  the existing API routes/core, including request/response, files, sessions
+  and state.
+- Do not add feature-specific `local_*.py` entry points, store branches or
+  endpoint logic when the existing route can run through the generic bridge.
+  Extend the shared bridge for a new feature instead of creating a parallel
+  path.
+- If a native dependency blocks the generic bridge, document the exact blocker
+  and stop; do not replace the feature with a local reimplementation.
+- Only browser-only capabilities may be new code: IndexedDB/OPFS, Service
+  Worker, ZIP/download, canvas/GLB and worker transport.
+- Do not use performance, bundle size or load time to justify divergence.
+  Sample only where the backend samples and keep the shared budget semantics.
+- Validate parity against the backend route/core before deleting a parallel
+  path. Do not keep two active implementations of the same feature.
+
 ## Converter Contracts
 
 - LUT changes must preserve all supported formats (`.npy`, keyed `.json`, `.npz`, `.msgpack`) and their RGB, metadata, palette, color mode, base channel, layer order, and recipe stacks.
