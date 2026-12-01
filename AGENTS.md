@@ -63,6 +63,10 @@ Lumina Studio is a Python + React/TypeScript multi-material FDM color workflow b
   Sample only where the backend samples and keep the shared budget semantics.
 - Validate parity against the backend route/core before deleting a parallel
   path. Do not keep two active implementations of the same feature.
+- When delegating browser-local work, include this section in the handoff and
+  require the delegate to check the task against it first. If the task would
+  add a per-feature adapter or reimplement backend logic, the delegate must
+  refuse and report the conflict before writing code.
 
 ## Converter Contracts
 
