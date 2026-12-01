@@ -1,6 +1,6 @@
 {
   "schema": "lumina-local-backend-wheels-v1",
-  "source": "https://pypi.org/ (pure-python wheels), https://cdn.jsdelivr.net/pyodide/v0.28.0/full/, and the local native SVG build",
+  "source": "https://pypi.org/ (pure-python wheels), https://cdn.jsdelivr.net/pyodide/v0.28.0/full/, and local native WASM builds",
   "directory": "integration-app/offline-runtime/vendor/python-packages",
   "wheels": [
     {
@@ -32,6 +32,27 @@
       "version": "0.3.0",
       "file": "lumina_svg_core-0.3.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
       "sha256": "65c70b23a608a070c0ff91616141f17c4ea6b5981244bd74078818836e883cd5"
+    },
+    {
+      "name": "mapbox-earcut",
+      "version": "2.1.0",
+      "file": "mapbox_earcut-2.1.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
+      "sha256": "cfa4c5b2746dbf0f0530b95342392e25e8b6f42841e3fbbeafebcf3edabae397",
+      "license": "ISC"
+    },
+    {
+      "name": "manifold3d",
+      "version": "3.5.5",
+      "file": "manifold3d-3.5.5-cp313-cp313-pyodide_2025_0_wasm32.whl",
+      "sha256": "fe749c3d5162642f2c94901403251c6f1a8ee2ce1093f3819d4267d7dab27244",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "resvg-py",
+      "version": "0.5.0",
+      "file": "resvg_py-0.5.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
+      "sha256": "f544082e19158df7a14f460adc506807361d5dacbf697e32082d8dbbd9d10664",
+      "license": "MIT (wrapper); resvg/usvg MPL-2.0; tiny-skia BSD-3-Clause"
     }
   ]
 }

@@ -12,10 +12,10 @@ five-color query/swatch routes and the project workspace/revision data routes
 run end to end from the existing stores. Calibration boards, single-stage kits,
 puzzle pieces, material recipe swatches and five-color swatches now write real
 3MF files through the same backend writer code. SVG input in vector modeling
-mode now uses the real native geometry engine for preview and hole
-compensation. Full feature migration is not complete. RAW camera input,
-high-fidelity SVG rasterization and the remaining vector-mesh dependencies are
-still blocked.
+mode now uses the real native geometry engine, `mapbox_earcut`, `manifold3d`,
+`resvg_py` and Shapely 2.2 for preview, high-fidelity rasterization, 3D/GLB
+preview and generation. Full feature migration is not complete. RAW camera
+input and the vectorizer still need native builds.
 
 ## WASM coverage
 
@@ -40,9 +40,10 @@ Coverage by capability:
 | Mesh generation | Python + trimesh/SciPy | Covered | None known |
 | 3MF writing | C++ `neroued_3mf` + nanobind | Covered by a vendored Pyodide wheel built from upstream v0.4.2 | None known |
 | Search kernel | Rust | WASM already used | None |
-| SVG vector geometry | C++ `lumina-svg-core` + pybind11 | Covered by a vendored Pyodide wheel built from `native/lumina-svg-core` 0.3.0 | Vector preview and hole compensation work; vector mesh generation still needs Shapely ≥ 2.1 plus `mapbox_earcut`/`manifold3d` |
-| SVG rasterization | Rust `resvg` via `resvg_py` | No wasm32 build yet | Build `resvg_py` for Pyodide; high-fidelity SVG preview/generation remains blocked |
-| Vector geometry | `mapbox_earcut`, `manifold3d` | Upstream JS/WASM builds exist | Python binding/bridge |
+| SVG vector geometry | C++ `lumina-svg-core` + pybind11 | Covered by a vendored Pyodide wheel built from `native/lumina-svg-core` 0.3.0 | Vector preview, generation and hole compensation work |
+| SVG rasterization | Rust `resvg` via `resvg_py` | Covered by a vendored Pyodide wheel built from `resvg-py` 0.5.0 | High-fidelity SVG preview/generation works |
+| Vector geometry | `mapbox_earcut`, `manifold3d` | Covered by vendored Pyodide wheels built from 2.1.0 and 3.5.5 | Vector triangulation, analytic GLB and rasterio+manifold GLB work |
+| Geospatial rasterization | `rasterio` + GDAL | Covered by the pinned Pyodide 0.28 rasterio/GDAL packages | Vector GLB V2 footprint rasterization works |
 | RAW decode | libraw/`rawpy` | No wasm32 build yet | Compile libraw or bridge a WASM decoder |
 | Vectorizer | `neroued_vectorizer` | No wasm32 build yet | Build for Pyodide |
 | Parallelism | numba/OpenMP/pthreads | Single-thread runtime; numba has NumPy fallback | Single-thread builds, or WASM threads with COOP/COEP |
@@ -176,10 +177,10 @@ These are runtime-wide, not feature shims:
 - `LocalWorkerPool` implements `submit`/`submit_timed` by running the same
   top-level worker function in the current interpreter. The route/worker
   contract is unchanged.
-- Module-level shims exist only for native modules that cannot exist in
-  Pyodide: `psutil`, `mapbox_earcut`, `manifold3d` and `resvg_py`. Importing
-  the app works; actually using one raises a clear `NotImplementedError`. They
-  are not reimplementations.
+- Module-level shims exist only for the process-control module `psutil`, which
+  backs desktop-only routes. Importing the app works; actually using process
+  memory control raises a clear error. `mapbox_earcut`, `manifold3d`,
+  `resvg_py` and Shapely 2.2 are real Pyodide wheels loaded before `api.app`.
 - `lumina_svg_core` is the project's own C++/pybind11 extension built as a
   Pyodide side-module wheel. The wheel is loaded before `api.app`, so
   `core.native_svg_adapter`, `core.svg_coordinate_domain` and
@@ -220,10 +221,13 @@ Pyodide-side dependencies are taken from the pinned `pyodide-lock.json`
 (v0.28.0) and vendored under
 `integration-app/offline-runtime/vendor/pyodide/v0.28.0/`: pydantic,
 pydantic-core, annotated-types, typing-extensions, anyio, sniffio, idna, httpx,
-httpcore, h11, certifi, ssl, sqlite3, shapely, lxml, cryptography, cffi,
-pycparser, six, packaging, msgpack, NumPy, OpenCV, Pillow, SciPy, OpenBLAS and
-GEOS. Existing `networkx`, `trimesh` and `colormath` wheels stay in
-`python-packages`; the FatCat wheel stays in `vendor/fatcat`.
+httpcore, h11, certifi, ssl, sqlite3, lxml, cryptography, cffi, pycparser,
+six, packaging, msgpack, NumPy, OpenCV, Pillow, SciPy, OpenBLAS, GEOS,
+Shapely 2.2.0, rasterio 1.4.3, GDAL 3.8.3, affine, attrs, click and cligj.
+Shapely 2.2.0 replaces the 2.0.7 package from the upstream lock; its entry is
+kept in the vendored `pyodide-lock.json`. Existing `networkx`, `trimesh` and
+`colormath` wheels stay in `python-packages`; the FatCat and neroued wheels
+stay in `vendor/fatcat` and `vendor/neroued`.
 
 `sync-wasm-local.mjs` verifies every local-backend wheel hash before copying.
 The wasm-local lock records the added Pyodide files and `python-app.zip`.
@@ -322,18 +326,84 @@ The reproducible command is `scripts/build_lumina_svg_wasm.sh`; it requires
 `EMSDK_DIR`, `PYODIDE_ROOT` and `PYBIND11_INCLUDE`. A clean rebuild takes about
 25 s on this machine and produces the wheel hash above. The only
 geometry-adapter change required for Pyodide was the ragged-offset handoff:
-Shapely 2.0.7's `from_ragged_array` repeats offset differences with the
-platform `intp` width, which is int32 on wasm32, so `core/native_svg_adapter.py`
-now converts the native `uint64` offsets to checked `intp` values before the
-call. The local converter preview action routes SVG input through the existing
-bridge session (`ActionBar`), matching the puzzle path; it does not add a
-second SVG implementation. No C++ source was changed.
+Shapely 2.2's `from_ragged_array` expects int64 offsets on every platform, and
+`intp` is int32 on wasm32, so `core/native_svg_adapter.py` converts the native
+`uint64` offsets to checked int64 values before the call. The local converter
+preview and Generate actions route SVG input through the existing bridge
+session (`ActionBar`), matching the puzzle path; it does not add a second SVG
+implementation. No C++ source was changed.
 
 License: `lumina-svg-core` is Apache-2.0. The wheel carries its `LICENSE`,
 `THIRD_PARTY_NOTICES.md` and the LunaSVG/PlutoVG/Clipper2/FreeType/stb/
 ChromaPrint3D/pybind11 license texts. The Apache-2.0 source and this build
 recipe are part of the repository. Keep the wheel, notices and license files
 together when the browser bundle is distributed.
+
+### Vector/SVG dependency wheels
+
+The remaining vector/SVG Python APIs are provided by real Pyodide wheels built
+from the same upstream versions as the backend venv:
+
+| Wheel | SHA-256 | Size | Upstream / license |
+|---|---|---|---|
+| `mapbox_earcut-2.1.0-cp313-cp313-pyodide_2025_0_wasm32.whl` | `cfa4c5b2746dbf0f0530b95342392e25e8b6f42841e3fbbeafebcf3edabae397` | 38,369 B | `skogler/mapbox_earcut_python` 2.1.0; ISC; `_core.so` 111,479 B |
+| `manifold3d-3.5.5-cp313-cp313-pyodide_2025_0_wasm32.whl` | `fe749c3d5162642f2c94901403251c6f1a8ee2ce1093f3819d4267d7dab27244` | 374,633 B | `elalish/manifold` 3.5.5; Apache-2.0; Clipper2 BSL-1.0; `manifold3d.so` 1,177,074 B |
+| `shapely-2.2.0-cp313-cp313-pyodide_2025_0_wasm32.whl` | `3d962f0b360be905d7ce78685db7274067eb51d09ea8d16fdc161d19408b66c0` | 371,930 B | `shapely/shapely` 2.2.0; BSD-3-Clause; links the Pyodide GEOS 3.12.1 shared library |
+| `resvg_py-0.5.0-cp313-cp313-pyodide_2025_0_wasm32.whl` | `f544082e19158df7a14f460adc506807361d5dacbf697e32082d8dbbd9d10664` | 929,976 B | `baseplate-admin/resvg-py` 0.5.0; MIT wrapper, resvg/usvg MPL-2.0, tiny-skia BSD-3-Clause; `.so` 2,426,954 B |
+
+`rasterio 1.4.3`, `gdal 3.8.3`, `affine 2.4.0`, `attrs 25.2.0`,
+`click 8.2.1` and `cligj 0.7.2` come from the pinned Pyodide 0.28 packages
+and are vendored under `offline-runtime/vendor/pyodide/v0.28.0/`. They feed
+`core/pipeline/vector_glb_preview.py` and `core/pipeline/s11_glb_preview.py`;
+the pinned Pyodide lock already contains every file and hash.
+
+Build recipe: `scripts/build_vector_wasm.sh` with `EMSDK_DIR`, `PYODIDE_ROOT`,
+`RUSTUP_TOOLCHAIN=nightly-2025-02-01` and `PYODIDE_RUNTIME`. The script
+downloads the pinned sdists, builds the four side modules, packages the wheels
+and prints their hashes. Cross-compilation edits, all in the build copy:
+
+1. `mapbox_earcut` uses nanobind 2.12.0 stable ABI (`Py_LIMITED_API`).
+2. `manifold3d` builds the static library with `MANIFOLD_PAR=OFF`,
+   `MANIFOLD_CROSS_SECTION=ON` and the pinned builtin Clipper2, then compiles
+   its nanobind binding manually. `-Wno-c++11-narrowing` covers the wasm32
+   `size_t` check in the MeshGL64 `vert_properties` property.
+3. Shapely 2.2 is built against GEOS 3.12.1 headers and the Pyodide NumPy 2.2.5
+   headers. Cython 3.0.12 output references NumPy 2.3 accessors
+   (`PyDataType_TYPEOBJ` and friends) that the 2.2 headers do not provide yet,
+   so the build supplies the same direct-field accessors as compile definitions.
+4. `resvg_py` is built with maturin and the Pyodide Rust sysroot. Rust 1.86
+   needs the two upstream let-chain expressions rewritten and the
+   `let_chains` feature enabled; no rendering code changes.
+
+Licenses: the wheels and the Pyodide GEOS/rasterio/GDAL packages carry their
+license files under `offline-runtime/vendor/licenses/`. `resvg_py` statically
+links MPL-2.0 resvg/usvg crates; the pinned `Cargo.lock` and this build recipe
+are the corresponding-source record. Keep the wheels, license files and
+`vendor/LICENSES.md` together when the browser bundle is distributed.
+
+Measured Node Pyodide 0.28 run with the generated `python-app.zip` and all
+wheels (3-paint SVG, 48 mm width, 4-color LYBW source LUT):
+
+| Path | Result | Time |
+|---|---|---|
+| `/api/convert/preview` (vector) | HTTP 200, 480 × 384 PNG, analytic GLB registered | 406 ms |
+| `/api/convert/glb-status/{id}` | `ready`, 7,752-byte GLB | 47 ms GLB build |
+| `/api/convert/generate` (vector) | HTTP 200, 126,076-byte 3MF, 4 components | 1.18 s |
+| `/api/convert/preview` (high-fidelity SVG) | HTTP 200, 434 × 339 preview through `resvg_py` | 1.62 s |
+
+These are measurements, not limits.
+
+Remaining limits in this slice:
+
+- `resvg_py` renders vector shapes without system fonts in Pyodide. SVG
+  `<text>` needs an explicit `font_files`/`font_dirs` resource; the current
+  `svg_rasterizer.py` call does not pass one, so text is omitted rather than
+  substituted.
+- Vector batch mode remains raster-only because the local batch plan rejects
+  SVG. Single-file vector preview and Generate use the bridge; batch parity is
+  a separate change.
+- Vectorizer routes and RAW camera input still need `neroued_vectorizer` and
+  `rawpy` native builds.
 
 ## What ran unchanged
 
@@ -379,8 +449,10 @@ fresh static port (`19446`, no API proxy, dark theme): importing a 4-color
 `.npz` LUT and a 3-paint SVG, then clicking `本地预览`, produced a 600 x 480
 bridge preview in 5.1 s. The page-level fetch/XHR probe and CDP
 `Network.requestWillBeSent` recorded zero `/api`, `/health`, `/convert` or
-`/extractor` network requests. The 3D/GLB view is still unavailable because
-vector mesh triangulation remains in the `mapbox_earcut` blocker.
+`/extractor` network requests. The same bridge session now exposes the analytic
+vector GLB through `/api/convert/glb-status/{id}` and the existing
+`LocalScene3DPreview`; Generate uses `/api/convert/generate` and returns the
+normal 3MF download.
 
 Puzzle layout preview through the real ASGI app:
 
@@ -805,20 +877,6 @@ Need generic shims (already provided by the bridge, no feature adapter):
 
 Blocked by native dependencies (the app imports, but the route cannot complete):
 
-- High-fidelity SVG rasterization through `resvg_py`
-  (`/api/convert/preview` and generation for SVG in high-fidelity mode,
-  bounded/tiled raster SVG). Vector-mode SVG analysis and preview use the
-  vendored native wheel and are no longer blocked by `lumina_svg_core`.
-  `resvg_py` is a Rust/pyo3/maturin extension; building it needs the Pyodide
-  Rust sysroot and a full dependency-graph rebuild, and it is not required by
-  the vector path. A measured high-fidelity SVG preview request through the
-  bridge returns HTTP 500 with the worker message
-  `[P03] resvg_py is not available in the local browser runtime`.
-- Vector mesh generation via `mapbox_earcut` / `manifold3d` (vector branches,
-  model surface, segmented GLB). The vendored Shapely 2.0.7 also lacks
-  `orient_polygons` (added in 2.1), so `/api/convert/generate` for vector SVG
-  stops at `core/svg_coordinate_domain.py` before triangulation. The preview
-  PNG and native geometry are unaffected.
 - Vectorizer routes: `neroued_vectorizer` native extension.
 - RAW camera input: `rawpy`; HEIC can be enabled by loading the Pyodide
   `pillow-heif` package if product support is needed. This includes ColorChecker
@@ -948,7 +1006,7 @@ they are generic transport/runtime code, not per-feature adapters.
   with a project LUT, receives a 480 x 384 preview PNG and confirms
   `geometry_backend == "native"` and schema 4 through the real
   `/api/convert/preview` route. The adapter test also guards the `uint64` to
-  platform-`intp` offset handoff that Shapely 2.0.7 requires in wasm32.
+  int64 offset handoff that Shapely 2.2 requires on wasm32.
 - `scripts/build_lumina_svg_wasm.sh` with `EMSDK_DIR`, `PYODIDE_ROOT` and
   `PYBIND11_INCLUDE`: a clean rebuild produced the 745,489-byte wheel with
   SHA-256 `65c70b23a608a070c0ff91616141f17c4ea6b5981244bd74078818836e883cd5`
@@ -991,3 +1049,27 @@ they are generic transport/runtime code, not per-feature adapters.
   and recorded zero `/api`, `/health`, `/convert` or `/extractor` requests and
   zero foreign-network requests. Blob URLs were excluded from the network
   check.
+- `bash scripts/build_vector_wasm.sh` (with `EMSDK_DIR`, `PYODIDE_ROOT`,
+  `RUSTUP_TOOLCHAIN=nightly-2025-02-01`, `PYODIDE_RUNTIME`) builds the four
+  vector wheels. The checked-in recipe produces the hashes in the wheel table
+  above; the local run used Emscripten 4.0.9, Pyodide 0.28 CPython 3.13.2,
+  nanobind 2.12.0, Cython 3.0.12 and maturin 1.10.2.
+- `node scripts/check_vector_wasm.cjs`: the real Pyodide runtime imported
+  `mapbox_earcut` 2.1.0, `manifold3d` 3.5.5, Shapely 2.2.0/GEOS 3.12.1 and
+  `resvg_py` 0.5.0. It returned the same triangle indices as CPython, a
+  192 mm³ manifold extrusion, a 40 × 40 PNG, and an oriented/constrained
+  Shapely polygon with area 96.
+- `python -m pytest tests/test_local_runtime_vector_wasm_unit.py
+  tests/test_local_runtime_svg_unit.py tests/test_native_svg_adapter_unit.py -q`:
+  the real `/api/convert/preview` route returned the vector preview and a
+  registered analytic GLB, `/api/convert/generate` returned a 126 KB 3MF with
+  four components, and the high-fidelity SVG preview returned a PNG through
+  `resvg_py`. The native adapter tests cover the int64 ragged-offset handoff.
+- Node Pyodide 0.28 harness with the generated `python-app.zip`, all wheels and
+  a 48 mm 3-paint SVG: vector preview 406 ms, GLB status `ready` with a
+  7,752-byte GLB, vector generation 1.18 s (126,076-byte 3MF), and
+  high-fidelity SVG preview 1.62 s. The same run loaded the complete
+  33-package backend set in 16.6 s.
+- `python scripts/run_vitest.py run src/wasmLocal/__tests__`: 30 files and 293
+  tests passed, including the ActionBar vector bridge gating and the
+  `LocalScene3DPreview` bridge-URL path.

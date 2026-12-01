@@ -385,8 +385,10 @@ Remaining differences (verified):
   the bridge preview and local LUT/template resources. Projects that require
   native model-surface/vector geometry, RAW input, the vectorizer or a Workshop
   runtime keep the real unsupported-workspace error.
-- SVG: the local path rejects SVG input; the backend rasterizer/vector engine
-  is still not in the browser pipeline.
+- SVG: vector and high-fidelity SVG input route through the generic bridge to
+  the shared `resvg_py`, `lumina_svg_core`, `mapbox_earcut`, `manifold3d`,
+  rasterio and Shapely 2.2 paths. Raster-only batch/local plan validation still
+  rejects SVG, so batch mode remains raster-only.
 - Predictive matching remains backend-only. The five-of-eight
   color-combination query, the 5-Color Extended 2468 LUT apply and Hue
   protection are local; the query stages its IndexedDB LUT through
@@ -909,8 +911,9 @@ and the other Pyodide dependencies come from the pinned `pyodide-lock.json`.
 Generic shims cover the runtime-wide gaps only: single-threaded execution
 (inline threadpool/thread/worker-pool execution), loopback request identity for
 local-origin guards, an optional packaged backend data archive, and native
-modules that cannot exist in Pyodide (`psutil`, `mapbox_earcut`, `manifold3d`,
-`resvg_py`, `lumina_svg_core`).
+modules that cannot exist in Pyodide (`psutil`). `mapbox_earcut`, `manifold3d`,
+`resvg_py`, Shapely 2.2 and `lumina_svg_core` are real Pyodide wheels loaded
+before the app, not shims.
 
 The existing converter store preview action reached the real
 `/api/convert/preview` route with a packed project LUT, then the existing

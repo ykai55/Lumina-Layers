@@ -250,17 +250,18 @@ export default function ActionBar() {
   }, [activeLayerImages])
 
   if (LOCAL_ONLY) {
-    const bridgePuzzle = puzzleEnabled && !batchFiles.length;
+    const bridgeVector = isSvgImageFile(imageFile);
+    const bridgeGenerate = (puzzleEnabled || bridgeVector) && !batchFiles.length;
     const localMaterialCount = selectedMaterialDirNames.length;
     const localMaterialsReady = localSupportsMaterialCount(localMaterialCount);
     const localLutSource = sourceVersion === "legacy";
-    const localSourceReady = bridgePuzzle
+    const localSourceReady = bridgeGenerate
       ? canSubmit
       : localLutSource
         ? localPlan.available
         : canSubmit && localMaterialsReady;
     const localBatchActive = batchFiles.length > 0;
-    const localIssueKey = bridgePuzzle
+    const localIssueKey = bridgeGenerate
       ? singleSubmitHintKey
       : localLutSource
         ? localPlan.issues[0]?.key ?? "local_wasm_issue_lut_selection"
@@ -288,7 +289,7 @@ export default function ActionBar() {
             label={t("slicer_generate_download_3mf")}
             variant="primary"
             onClick={() =>
-              bridgePuzzle
+              bridgeGenerate
                 ? void submitFullPipeline()
                 : openLocalWasmDialog(true)
             }
@@ -298,12 +299,12 @@ export default function ActionBar() {
               isGenerating ||
               localBatchRunning
             }
-            loading={bridgePuzzle && (isLoading || isGenerating)}
+            loading={bridgeGenerate && (isLoading || isGenerating)}
             className="min-h-9 flex-1 px-4 py-2"
             data-testid="local-wasm-open"
           />
           <LocalPreviewButton
-            bridgePreview={bridgePuzzle || isSvgImageFile(imageFile)}
+            bridgePreview={bridgeGenerate}
             canSubmit={canSubmit}
           />
           <Button
@@ -316,14 +317,16 @@ export default function ActionBar() {
             data-testid="local-color-edit"
           />
         </div>
-        {bridgePuzzle && downloadUrl && (
+        {bridgeGenerate && downloadUrl && (
           <section
-            data-testid="local-puzzle-result"
+            data-testid={bridgeVector ? "local-vector-result" : "local-puzzle-result"}
             className="flex flex-col gap-2 rounded-xl border border-[var(--surface-card-outline)] bg-[var(--surface-card)] p-3"
           >
-            <p className="text-xs leading-5 text-slate-600 dark:text-slate-300">
-              {t("puzzle_summary_piece_count")}: {puzzleResolvedPieceCount ?? "—"}
-            </p>
+            {puzzleEnabled && (
+              <p className="text-xs leading-5 text-slate-600 dark:text-slate-300">
+                {t("puzzle_summary_piece_count")}: {puzzleResolvedPieceCount ?? "—"}
+              </p>
+            )}
             {generateWarnings.includes("wipe_tower_manual_adjustment_required") && (
               <StatusBanner tone="warning" title={t("wipe_tower_manual_adjustment_title")}>
                 {t("wipe_tower_manual_adjustment_warning")}

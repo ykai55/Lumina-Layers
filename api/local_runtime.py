@@ -211,13 +211,12 @@ def _module(name: str, attributes: dict[str, Any]) -> types.ModuleType:
 
 
 def _install_missing_native_modules() -> None:
-    """Install generic compatibility shims for native modules absent from Pyodide.
+    """Install the process-control shim that keeps the shared app importable.
 
-    The backend already treats RAW, Numba, HEIF and similar dependencies as
-    optional. These modules are imported eagerly by routes that cannot run in
-    the browser yet, so a module-level shim keeps the shared app importable.
-    Any actual use raises a clear error instead of silently substituting a
-    second implementation.
+    ``psutil`` backs desktop-only routes and has no browser-local equivalent.
+    The other native extensions (``mapbox_earcut``, ``manifold3d``,
+    ``resvg_py`` and ``lumina_svg_core``) are built as real Pyodide wheels and
+    loaded before the app, so they are not shimmed.
     """
 
     if "psutil" not in sys.modules:
@@ -249,35 +248,6 @@ def _install_missing_native_modules() -> None:
                 "wait_procs": lambda procs, timeout=None: ([], list(procs)),
             },
         )
-
-    if "mapbox_earcut" not in sys.modules:
-        def triangulate(*args: Any, **kwargs: Any) -> Any:
-            raise NotImplementedError(
-                "mapbox_earcut is not available in the local browser runtime"
-            )
-
-        sys.modules["mapbox_earcut"] = _module(
-            "mapbox_earcut",
-            {"triangulate_float64": triangulate, "triangulate_float32": triangulate},
-        )
-
-    if "manifold3d" not in sys.modules:
-        class Manifold:
-            def __init__(self, *args: Any, **kwargs: Any) -> None:
-                raise NotImplementedError(
-                    "manifold3d is not available in the local browser runtime"
-                )
-
-        sys.modules["manifold3d"] = _module("manifold3d", {"Manifold": Manifold})
-
-    if "resvg_py" not in sys.modules:
-        def svg_to_bytes(*args: Any, **kwargs: Any) -> Any:
-            raise NotImplementedError(
-                "resvg_py is not available in the local browser runtime"
-            )
-
-        sys.modules["resvg_py"] = _module("resvg_py", {"svg_to_bytes": svg_to_bytes})
-
 
 
 def install_runtime_shims() -> None:

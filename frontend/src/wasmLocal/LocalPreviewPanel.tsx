@@ -156,6 +156,7 @@ export default function LocalPreviewPanel() {
   const bridgePreviewBaseUrl = useConverterStore(
     (state) => state.previewBaseImageUrl ?? state.previewImageUrl,
   );
+  const bridgePreviewGlbUrl = useConverterStore((state) => state.previewGlbUrl);
   const puzzleOverlayUrl = useConverterStore((state) => state.puzzleOverlayUrl);
   const openDialog = useLocalWasmUi((state) => state.openDialog);
   const previewRun = useLocalWasmUi((state) => state.previewRun);
@@ -363,23 +364,65 @@ export default function LocalPreviewPanel() {
               ? t("puzzle_enable")
               : t("local_preview_preview_title")}
           </p>
-          <div className="relative block max-h-[62vh] max-w-full">
-            <img
-              data-testid="local-preview-bridge-base"
-              src={bridgePreviewBaseUrl ?? undefined}
-              alt={t("cal_preview_alt")}
-              className={PREVIEW_IMAGE_CLASS}
-            />
-            {puzzleOverlayUrl && (
-              <img
-                data-testid="local-preview-bridge-overlay"
-                src={puzzleOverlayUrl}
-                alt=""
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+          {bridgePreviewGlbUrl && (
+            <div
+              role="group"
+              aria-label={t("local_preview_mode_label")}
+              className="flex items-center gap-1 rounded-full border border-[var(--surface-card-outline)] bg-[var(--surface-card)] p-0.5"
+            >
+              <Button
+                label={t("local_preview_2d")}
+                variant="ghost"
+                size="sm"
+                active={mode === "2d"}
+                onClick={() => setMode("2d")}
+                data-testid="local-preview-bridge-mode-2d"
               />
-            )}
-          </div>
+              <Button
+                label={t("local_preview_3d")}
+                variant="ghost"
+                size="sm"
+                active={mode === "3d"}
+                onClick={() => setMode("3d")}
+                data-testid="local-preview-bridge-mode-3d"
+              />
+            </div>
+          )}
+          {mode === "3d" && bridgePreviewGlbUrl ? (
+            <LocalScene3DPreview
+              sourceModelUrl={bridgePreviewGlbUrl}
+              label={t("local_preview_3d_model")}
+              fallback={
+                <img
+                  data-testid="local-preview-bridge-base-3d-fallback"
+                  src={bridgePreviewBaseUrl ?? undefined}
+                  alt={t("cal_preview_alt")}
+                  className={PREVIEW_IMAGE_CLASS}
+                />
+              }
+              loadingLabel={t("local_preview_3d_loading")}
+              unavailableLabel={t("local_preview_3d_unavailable")}
+              failedLabel={t("local_preview_3d_failed")}
+            />
+          ) : (
+            <div className="relative block max-h-[62vh] max-w-full">
+              <img
+                data-testid="local-preview-bridge-base"
+                src={bridgePreviewBaseUrl ?? undefined}
+                alt={t("cal_preview_alt")}
+                className={PREVIEW_IMAGE_CLASS}
+              />
+              {puzzleOverlayUrl && (
+                <img
+                  data-testid="local-preview-bridge-overlay"
+                  src={puzzleOverlayUrl}
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                />
+              )}
+            </div>
+          )}
           <p className="max-w-xl text-[11px] leading-4 text-[var(--surface-text-muted)]">
             {t("local_preview_image_hint")}
           </p>

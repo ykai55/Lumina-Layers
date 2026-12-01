@@ -37,7 +37,9 @@ const PYODIDE_PACKAGES = [
   "ssl",
   "msgpack",
   "scipy",
+  "geos",
   "shapely",
+  "rasterio",
   "lxml",
   "cryptography",
   "cffi",
@@ -60,6 +62,9 @@ const PURE_WHEELS = [
   "trimesh-5.2.2-py3-none-any.whl",
   "colormath-3.0.0-py3-none-any.whl",
   "lumina_svg_core-0.3.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
+  "mapbox_earcut-2.1.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
+  "manifold3d-3.5.5-cp313-cp313-pyodide_2025_0_wasm32.whl",
+  "resvg_py-0.5.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
 ];
 
 type PyodideRuntime = {

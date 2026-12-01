@@ -19,7 +19,9 @@ import {
 type LocalScene3DStatus = "loading" | "ready" | "unavailable" | "failed";
 
 interface LocalScene3DPreviewProps {
-  result: LocalWasmResult;
+  result?: LocalWasmResult;
+  /** Bridge-produced GLB URL; skips the local mesh-to-GLB conversion. */
+  sourceModelUrl?: string | null;
   label: string;
   fallback: ReactNode;
   loadingLabel: string;
@@ -30,6 +32,7 @@ interface LocalScene3DPreviewProps {
 
 export default function LocalScene3DPreview({
   result,
+  sourceModelUrl,
   label,
   fallback,
   loadingLabel,
@@ -40,7 +43,7 @@ export default function LocalScene3DPreview({
   const [status, setStatus] = useState<LocalScene3DStatus>("loading");
   const [modelUrl, setModelUrl] = useState<string | null>(null);
   const modelBounds = useMemo(() => {
-    const meshes = selectLocalPreviewMeshes(result.viewerMeshes ?? []);
+    const meshes = selectLocalPreviewMeshes(result?.viewerMeshes ?? []);
     if (meshes.length === 0) return null;
     let minX = Number.POSITIVE_INFINITY;
     let maxX = Number.NEGATIVE_INFINITY;
@@ -58,12 +61,17 @@ export default function LocalScene3DPreview({
   }, [result]);
 
   useEffect(() => {
-    const meshes = result.viewerMeshes ?? [];
     if (!canUseLocalModelWebGL()) {
       setModelUrl(null);
       setStatus("unavailable");
       return;
     }
+    if (sourceModelUrl) {
+      setModelUrl(sourceModelUrl);
+      setStatus("ready");
+      return;
+    }
+    const meshes = result?.viewerMeshes ?? [];
     if (meshes.length === 0) {
       setModelUrl(null);
       setStatus("failed");
@@ -94,7 +102,7 @@ export default function LocalScene3DPreview({
         window.setTimeout(() => URL.revokeObjectURL(ownedUrl), 1500);
       }
     };
-  }, [result]);
+  }, [result, sourceModelUrl]);
 
   return (
     <div
