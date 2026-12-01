@@ -22,6 +22,7 @@ const baseUrl = new URL(
 const PYODIDE_INDEX = `${baseUrl}offline-runtime/vendor/pyodide/v0.28.0/`;
 const PYTHON_PACKAGES = `${baseUrl}offline-runtime/vendor/python-packages/`;
 const FATCAT_WHEEL = `${baseUrl}vendor/fatcat/fatcat_metadata-0.1.8-cp313-cp313-pyodide_2025_0_wasm32.whl`;
+const NEROUED_WHEEL = `${baseUrl}vendor/neroued/neroued_3mf-0.4.2-cp313-cp313-pyodide_2025_0_wasm32.whl`;
 const APP_ARCHIVE = `${baseUrl}python-app.zip`;
 const DATA_ARCHIVE = `${baseUrl}python-data.zip`;
 const APP_ROOT = "/tmp/lumina-app";
@@ -99,6 +100,7 @@ export type LocalBackendWorkerRequest = {
 type BootState = Runtime & {
   bootMs: number;
   packageLoadMs: number;
+  nerouedLoadMs: number;
   appImportMs: number;
   appArchiveBytes: number;
   dataArchiveBytes: number;
@@ -135,6 +137,10 @@ async function boot(): Promise<BootState> {
     await pyodide.loadPackage([`${PYTHON_PACKAGES}${wheel}`]);
   }
   await pyodide.loadPackage([FATCAT_WHEEL]);
+  const nerouedStarted = now();
+  post({ type: "progress", text: "loading 3MF writer…" });
+  await pyodide.loadPackage([NEROUED_WHEEL]);
+  const nerouedLoadMs = now() - nerouedStarted;
   const packageLoadMs = now() - packageStarted;
 
   post({ type: "progress", text: "unpacking backend application…" });
@@ -193,6 +199,7 @@ for path in ('/tmp/lumina-app',):
     pyodide,
     bootMs: now() - started,
     packageLoadMs,
+    nerouedLoadMs,
     appImportMs,
     appArchiveBytes: archive.byteLength,
     dataArchiveBytes,
@@ -202,6 +209,7 @@ for path in ('/tmp/lumina-app',):
     type: "ready",
     boot_ms: state.bootMs,
     package_load_ms: state.packageLoadMs,
+    neroued_load_ms: state.nerouedLoadMs,
     app_import_ms: state.appImportMs,
     app_archive_bytes: state.appArchiveBytes,
     data_archive_bytes: state.dataArchiveBytes,

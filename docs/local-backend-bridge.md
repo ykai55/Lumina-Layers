@@ -1,16 +1,16 @@
 # Generic browser-local backend bridge
 
-Date: 2026-12-01. Branch: `ykai55/feat/local-gradient-single-stage` from `e9f69af`.
+Date: 2026-12-01. Branch: `ykai55/spike/neroued-3mf-wasm` from `8d0561a`.
 
 Status: in use. The existing FastAPI app imports and serves real routes in
 Pyodide through one generic ASGI transport. Puzzle layout preview, the converter
 preview route, preview-cache editing, the LUT extractor, the material library,
 the material recipe/gamut/cache workbench, the Calibration/ColorChecker
-standard-image path and the gradient-card Stage A extract/save path run end to
-end from the existing stores. The single-stage kit generator supplies the
-Gradient Generator tab and stops at the native `neroued_3mf` writer. Full
-feature migration is not complete. RAW camera input and generated files that
-need native writers remain blocked.
+standard-image path, the gradient-card Stage A extract/save path and the native
+`neroued_3mf` writer run end to end from the existing stores. Calibration boards,
+puzzle generation and recipe swatches now write real 3MF files through the same
+backend writer code. Full feature migration is not complete. RAW camera input
+and the remaining native geometry/vector dependencies are still blocked.
 
 ## WASM coverage
 
@@ -33,7 +33,7 @@ Coverage by capability:
 | Core conversion pipeline, raster/LUT/material logic | Python + NumPy/OpenCV/SciPy | Covered by Pyodide + wasm32 wheels | Route parity and state wiring |
 | FastAPI/ASGI routes | Python | Covered | Route-by-route verification |
 | Mesh generation | Python + trimesh/SciPy | Covered | None known |
-| 3MF writing | Rust `neroued` | WASM writer exists; Python `neroued_3mf` binding missing | Build a Pyodide-compatible binding or JS bridge |
+| 3MF writing | C++ `neroued_3mf` + nanobind | Covered by a vendored Pyodide wheel built from upstream v0.4.2 | None known |
 | Search kernel | Rust | WASM already used | None |
 | SVG geometry | C++ `lumina-svg-core`, Rust `resvg` | No wasm32 build yet | Build for Pyodide or bridge to JS/WASM |
 | Vector geometry | `mapbox_earcut`, `manifold3d` | Upstream JS/WASM builds exist | Python binding/bridge |
@@ -149,8 +149,11 @@ These are runtime-wide, not feature shims:
   `NotImplementedError`. They are not reimplementations.
 - FatCat metadata comes from the existing Pyodide wheel
   (`fatcat_metadata_neroued`). It is loaded before `api.app`.
-- `neroued_3mf` is intentionally not shimmed. Routes that write native 3MF
-  fail at the writer boundary instead of producing a different file format.
+- `neroued_3mf` is the upstream C++ writer built with nanobind as a Pyodide
+  wheel. The wheel is loaded before `api.app`, so `utils.bambu_3mf_writer`,
+  `utils.merged_bambu_3mf_writer` and `utils.threemf_io` import the same
+  `Document`/`WriteOptions`/`write_to_file` API as the backend. There is no
+  Python reimplementation and no second 3MF writer.
 
 ## Vendored runtime
 
@@ -187,11 +190,59 @@ GEOS. Existing `networkx`, `trimesh` and `colormath` wheels stay in
 `sync-wasm-local.mjs` verifies every local-backend wheel hash before copying.
 The wasm-local lock records the added Pyodide files and `python-app.zip`.
 
+### Native 3MF writer wheel
+
+The browser runtime loads the upstream C++ writer as a Pyodide side module:
+
+| Item | Value |
+|---|---|
+| Wheel | `vendor/neroued/neroued_3mf-0.4.2-cp313-cp313-pyodide_2025_0_wasm32.whl` |
+| Wheel SHA-256 | `f4e761511153e4d6bc59e6ab3dd6de54b2410c12e6789c3b571c06b263e363f7` |
+| Wheel size | 148,170 bytes |
+| `_neroued_3mf.so` | 460,601 bytes; SHA-256 `42f276ca6e170ed3721219d03cdb1e5aec4eb914668360f1b61a2cf1289312a0` |
+| Upstream | `https://github.com/Neroued/neroued_3mf` v0.4.2, commit `656f87c55caf742cef2e958a7fc5199cdba2c6f0` |
+| Build | Emscripten 4.0.9, Pyodide 0.28 xbuildenv CPython 3.13.2 headers, nanobind 2.12.0 stable ABI (`Py_LIMITED_API=0x030C0000`) |
+
+Build recipe:
+
+1. Copy the upstream tree and apply
+   `neroued-wasm/scripts/patches/external-model-requiredextensions.patch`
+   (the same one-line Production-model patch used by the JS writer).
+2. Compile `src/{types,builder,opc,writer,zip,watermark_detect}.cpp`,
+   `python/src/bind.cpp` and nanobind's `src/nb_combined.cpp` with
+   `-std=c++20 -fwasm-exceptions -fPIC -fvisibility=hidden -O3 -DNDEBUG`,
+   `-DPy_LIMITED_API=0x030C0000`, `-DNEROUED_3MF_HAS_ZLIB=1`, `-sUSE_ZLIB=1`.
+   OpenMP is disabled.
+3. Link one side module with `-sSIDE_MODULE=1 -sSUPPORT_LONGJMP -shared`.
+   The first wasm section must be `dylink.0`; the binding is linked manually
+   rather than through `pyodide build`, matching the working FatCat Pyodide
+   side-module path after its scikit-build-core CMake link was found to omit
+   `dylink.0`.
+4. Package `neroued_3mf/__init__.py`, `neroued_3mf/_neroued_3mf.so`,
+   `py.typed` and the AGPL license into the Pyodide wheel.
+
+A clean rebuild takes about 20.5 s on this machine and produces the same
+module hash. The wheel is copied by the existing
+`integration-app/vendor/neroued` directory entry in `sync-wasm-local.mjs`; its
+hash is in `frontend/scripts/wasm-local.lock.json`. The worker loads it before
+`api.app` and reports `neroued_load_ms` in the ready message. In the Node
+Pyodide harness, `loadPackage` of the writer took 18 ms after the base packages;
+the full browser run exercised `DocumentBuilder`, `add_mesh_object_zero_copy`,
+`build`, `WriteOptions` and `write_to_file` through the real routes.
+
+License: `neroued_3mf` is AGPL-3.0-or-later. The wheel, `LICENSE` and the
+complete corresponding source (upstream revision, the patch above and this
+build recipe) must stay available when the bundle is distributed. Serving the
+WASM writer to browser users is a network interaction under AGPL section 13,
+so users must be offered the corresponding source, including any modifications.
+The app's own license is separate; do not treat the wheel as MIT/BSD or remove
+the notice.
+
 ## What ran unchanged
 
 `api/app.py`, all route modules, `api/routers/converter/preview.py`,
-`api/routers/converter/puzzle.py`, `api/routers/calibration.py` (up to the
-native writer boundary), `api/routers/extractor.py` ColorChecker routes,
+`api/routers/converter/puzzle.py`, `api/routers/calibration.py`,
+`api/routers/extractor.py` ColorChecker routes,
 `api/routers/single_stage.py` gradient-card extract/save routes,
 `core/puzzle.py`, `core/colorchecker/*`, `core/single_stage/*`, `FileRegistry`,
 `SessionStore`, request validation, middleware and response serialization ran
@@ -292,29 +343,27 @@ Material workbench through the real ASGI app:
    `/api/extractor/material-solver-runtime/status` and the dynamic-cache
    prepare/delete routes. Fixed and dynamic cache metadata come from the
    backend's shared cache helpers on the MEMFS material tree;
-4. Generate swatch still calls the real
-   `/api/extractor/generate-material-swatch` route. The route reaches the
-   native `neroued_3mf` writer boundary and fails; the local runtime reports the
-   real `ModuleNotFoundError` instead of producing a substitute file. No
-   download or preview URL is shown.
+4. Generate swatch calls the real
+   `/api/extractor/generate-material-swatch` route. With the writer wheel it
+   returns the normal download and legend preview URLs; the downloaded 3MF has
+   one object per material and passes the watertight validator.
 
-Measured Chromium 156 CDP run on fresh static port `18993` (no API proxy):
-Recipe Query loaded 82 packaged profiles, computed a four-layer recipe
-(`#A48372`), and Generate swatch showed `ModuleNotFoundError: No module named
-'neroued_3mf'` with no download. Gamut Coverage reported 4.3% sRGB coverage
-for four materials and four contribution rows. Solver Cache showed "not built"
-for both the fixed cache and the hybrid runtime cache. The dark theme stayed
-active and the run made zero `/api`, `/health`, `/convert` or `/extractor`
-network requests.
+Before the writer wheel, the measured Chromium 156 run on static port `18993`
+(no API proxy) recorded Recipe Query loading 82 packaged profiles, a four-layer
+recipe (`#A48372`), and Generate swatch reporting `ModuleNotFoundError: No
+module named 'neroued_3mf'` with no download. Gamut Coverage reported 4.3%
+sRGB coverage for four materials and four contribution rows. Solver Cache
+showed "not built" for both the fixed cache and the hybrid runtime cache.
+The current swatch UI run on port `19101` generated and downloaded a
+35,161-byte 3MF with zero backend requests.
 
 Calibration and ColorChecker through the real ASGI app:
 
 1. the existing Calibration Board tab is part of the local navigation. Its
    color mode, block/gap/backing controls and `SlicerSelector` are unchanged;
-   Generate calls the real `/api/calibration/generate` route. The route reaches
-   `utils.bambu_3mf_writer`, fails on the missing native writer and the panel
-   shows the real `ModuleNotFoundError: No module named 'neroued_3mf'` with no
-   download link or preview.
+   Generate calls the real `/api/calibration/generate` route. With the writer
+   wheel it shows the normal status, preview, layer images and download link;
+   the downloaded 3MF is a watertight four-material calibration board.
 2. the existing ColorChecker dialog in the Extractor tab lists
    `/api/extractor/colorchecker-references`; source upload uses the real
    `/api/system/preview-resources` route; auto-detect, warp preview,
@@ -329,12 +378,14 @@ Calibration and ColorChecker through the real ASGI app:
    24 patches. RAW input still uses the same routes and stops at the native
    `rawpy` decoder.
 
-Measured Chromium 156 CDP run on fresh static port `18999` (no API proxy): the
-Calibration Board tab showed the real `neroued_3mf` error and no fake file; the
-Extractor ColorChecker dialog loaded the reference list, auto-detected the 24
-patches at 99% confidence, displayed the calibrated image and metrics, and
-accepted the result (`已校色 ✓`). The dark theme stayed active and the run made
-zero `/api`, `/health`, `/convert` or `/extractor` network requests.
+Before the writer wheel, the Chromium 156 run on static port `18999` (no API
+proxy) showed the real `neroued_3mf` error and no fake file. The current run on
+port `19101` generated a 647,684-byte calibration-board 3MF, showed the preview
+and layer URLs, downloaded it through the existing button and made zero
+`/api`, `/health`, `/convert` or `/extractor` network requests. The Extractor
+ColorChecker dialog still loads the reference list, auto-detects the 24
+patches, displays the calibrated image and metrics, and accepts the result
+(`已校色 ✓`).
 
 Gradient-card generation and extraction through the real ASGI app:
 
@@ -344,8 +395,8 @@ Gradient-card generation and extraction through the real ASGI app:
    `useSingleStageStore`; no local panel or algorithm is added;
 2. Generate posts the existing single-stage palette/substrate/layer-height form
    to `/api/calibration/generate-single-stage-kit`. In Pyodide the route builds
-   the shared kit geometry and stops at `neroued_3mf`; the panel shows the real
-   `ModuleNotFoundError` and registers no download, manifest or preview URL;
+   the shared kit geometry and writes the kit 3MF through the vendored writer;
+   it returns the normal kit ZIP, manifest and preview URLs;
 3. Extract uploads the generated dataset ZIP plus the white and black card
    captures as multipart files to
    `/api/extractor/extract-gradient-card-stage-a`. `core/single_stage`
@@ -360,9 +411,10 @@ Gradient-card generation and extraction through the real ASGI app:
    `/api/extractor/gradient-card-materials` route next to the packaged
    profiles. Writes remain session-scoped and reset on reload.
 
-Measured Chromium 156 CDP run on fresh static port `19007` (no API proxy): the
-Gradient Generator showed `ModuleNotFoundError: No module named 'neroued_3mf'`
-with no download. The Gradient Extractor ran a synthetic 3x2 gradient-card
+Before the writer wheel, the Chromium 156 run on static port `19007` (no API
+proxy) showed `ModuleNotFoundError: No module named 'neroued_3mf'` for the
+single-stage kit. The current Node Pyodide harness returned the kit ZIP and
+manifest in 0.72 s. The Gradient Extractor ran a synthetic 3x2 gradient-card
 dataset through the real Stage A route and displayed RGB `129, 117, 108`, hex
 `#81756C`, mean/max DeltaE00 `0.029/0.354`, linear RMSE `0.0013`, 6 sample
 boxes per substrate and `identity` orientation. The Stage A JSON blob contained
@@ -370,6 +422,53 @@ the real `parameters.channels[0].E` values; saving `Bridge Synthetic PLA`
 reported success and the Material Library listed 83 profiles including that
 archive. The dark theme stayed active and the run made zero `/api`, `/health`,
 `/convert` or `/extractor` network requests.
+
+## Native 3MF writing through the bridge
+
+The writer wheel makes the existing writer routes produce real 3MF archives
+without a feature adapter or a second writer:
+
+- `/api/calibration/generate` returns the normal `CalibrationResponse`
+  (`download_url`, `preview_url`, layer URLs) and a watertight 3MF.
+- `/api/convert/generate-puzzle` reuses a preview session, runs the shared
+  puzzle layout and per-piece workers through `LocalWorkerPool`, and assembles
+  one 3MF with one assembly per piece.
+- `/api/extractor/generate-material-swatch` returns the normal swatch
+  `download_url` and legend `preview_url`; the 3MF has one object per material.
+- `/api/calibration/generate-single-stage-kit` returns the normal kit ZIP and
+  manifest; it was not part of the watertight acceptance set.
+
+Measured Node Pyodide run with the kernel runtime and the generated
+`python-app.zip` (after boot):
+
+| Route | Result | Time | Output |
+|---|---|---|---|
+| Calibration board, 4-color RYBW | HTTP 200 | 3.34 s | 647,686-byte 3MF, 4 objects, 36,992 vertices, 58,608 triangles |
+| Puzzle preview + layout + generate, 2 x 2 | HTTP 200 | 0.55 s + 0.02 s + 13.2 s | 692,656-byte 3MF, 4 assemblies, 12 objects, 26,995 vertices |
+| Material recipe swatch, 4 recipes | HTTP 200 | 0.39 s | 35,266-byte 3MF, 5 objects |
+| Single-stage kit, 1 material | HTTP 200 | 0.72 s | 340,078-byte ZIP with one 456,378-byte 3MF |
+
+Measured Chromium 156 CDP run on a fresh static port (`19102`, no API proxy)
+using a static harness that imports the same `localBackendClient` and worker:
+
+- calibration, puzzle generate and swatch each returned HTTP 200 and real
+  3MF bytes; the puzzle call took 14.5 s including its preview/analysis work;
+- the 3MF validator checked required OPC parts, component/build targets,
+  watertightness, winding, degenerate faces and positive volume for every
+  object; calibration (4 objects), puzzle (12 objects across 4 assemblies) and
+  swatch (5 objects) passed;
+- zero `/api`, `/health`, `/convert` or `/extractor` network requests were
+  observed in the page fetch/XHR probe and CDP `Network.requestWillBeSent`.
+
+The existing converter UI on a fresh static port (`19101`, no API proxy) also
+generated a calibration board (647,684 bytes, four objects) and a material
+recipe swatch (35,161 bytes, five objects), downloaded through the existing
+buttons, with zero backend network requests. The converter page's own
+`本地预览` still runs the local pipeline worker, so its puzzle settings do not
+create the bridge preview session yet; the puzzle route is proven through the
+generic client/worker harness. Standard image generation and the remaining
+writer routes need the same route-by-route parity check before claiming
+full UI coverage.
 
 ## Route inventory
 
@@ -426,26 +525,28 @@ Proven end to end through the bridge:
   `/api/extractor/colorchecker-touch` and
   `/api/extractor/colorchecker-release` for standard raster images, including
   source, warp, calibrated and overlay image downloads through `/api/files/*`.
-- `/api/calibration/generate` is reachable from the local Calibration Board
-  tab. It fails at the native `neroued_3mf` writer boundary; the local runtime
-  returns the real exception and no download/preview file is registered.
-- `/api/calibration/generate-single-stage-kit` is reachable from the existing
-  Gradient Generator tab. It builds the shared kit and stops at the same native
-  `neroued_3mf` writer boundary; the panel shows the real exception and no kit,
-  manifest or preview URL is registered.
-
-Recipe swatch generation reaches `/api/extractor/generate-material-swatch` and
-then fails at the native `neroued_3mf` writer boundary; the local runtime
-returns the real exception without registering a fake download.
+- `/api/calibration/generate` from the local Calibration Board tab. It returns
+  the normal calibration response and a watertight 3MF through the vendored
+  writer; the downloaded file is validated on a fresh static port.
+- `/api/calibration/generate-single-stage-kit` from the existing Gradient
+  Generator tab. It returns the normal kit ZIP, manifest and preview URLs; the
+  route was verified in Pyodide but its kit geometry is not part of the
+  watertight acceptance set.
+- `/api/extractor/generate-material-swatch` from Recipe Query. It returns the
+  normal swatch download and legend preview; the 3MF has one object per
+  material and passes the watertight validator.
+- `/api/convert/generate-puzzle` from a bridge preview session. The shared
+  preview cache, layout, per-piece worker and `assemble_puzzle_3mf` package
+  produce one 3MF with one assembly per piece.
 
 The Calibration Board, Extractor, Material Library, Gradient Generator,
 Gradient Extractor, Recipe Query, Gamut Coverage and Solver Cache tabs are part
 of the local navigation. The existing calibration store/panel, extractor
 store, canvas, panel, material-library panel, gradient-card panels and material
 workbench panels run unchanged; the only LOCAL_ONLY changes are the
-navigation/list/tab gate removals. The calibration panel's Generate and the
-gradient generator keep failing at the native writer; the ColorChecker and
-gradient-card Stage A standard-image paths complete.
+navigation/list/tab gate removals. The calibration panel's Generate now writes
+a real board; the gradient generator returns a real kit ZIP; the ColorChecker
+and gradient-card Stage A standard-image paths complete.
 
 The converter's existing 2D color editor is reachable from the local action bar.
 It opens the same `Color2DOverlay` used by the server page and calls the same
@@ -473,7 +574,7 @@ file/worker shims, but they still need route-by-route parity checks:
 - `/api/lut/*` list/info/colors/upload/merge/compare/details operations that
   use `LUTManager` and the shared merger (no native extension).
 - `/api/five-color/*` query/match/details paths; swatch download writes 3MF
-  and is blocked by the native writer.
+  through the vendored writer and needs a route-parity check.
 - `/api/extractor/colorchecker-reference-normalize` for a browser-parsed custom
   xlsx reference; it uses the same NumPy color conversions as the proven
   standard-image routes and only needs a route-parity check.
@@ -507,14 +608,6 @@ Need generic shims (already provided by the bridge, no feature adapter):
 
 Blocked by native dependencies (the app imports, but the route cannot complete):
 
-- Any route that writes a Bambu/Orca 3MF through `utils/bambu_3mf_writer.py`,
-  `utils/merged_bambu_3mf_writer.py` or `utils/threemf_io.py`: `neroued_3mf`
-  is a native CPython extension. This includes `/api/convert/generate`,
-  `/api/convert/generate-puzzle`, `/api/calibration/generate`,
-  `/api/calibration/generate-single-stage-kit`, color-card export,
-  recipe-swatch export, large-format multi-plate export, single-stage kit
-  export, model-surface export and project delivery that needs a generated
-  3MF.
 - Native SVG analysis/rasterization through `lumina_svg_core` / `resvg_py`
   (`/api/convert/preview` for vector SVG, vector preview, large-format SVG).
 - Vector geometry via `mapbox_earcut` / `manifold3d` (vector branches, model
@@ -527,19 +620,20 @@ Blocked by native dependencies (the app imports, but the route cannot complete):
 - Workshop routes: `psutil` process control plus external `uv`/subprocess
   backends; cloud/feedback routes that require external HTTP services.
 
-Puzzle-specific blocker list for full generate:
+Puzzle status:
 
-- `/api/convert/generate-puzzle` reuses the preview session and shared puzzle
-  layout, then calls `worker_generate_model` per piece. The bridge already
-  provides the inline worker pool and session/file transport. The remaining
-  blocker is the per-piece 3MF writer (`neroued_3mf`) and the final
-  `assemble_puzzle_3mf` package. `fatcat_metadata_neroued` itself is available
-  from the existing Pyodide wheel.
-- The local page currently previews through the local pipeline worker, so the
-  puzzle hook has no backend session unless the bridge-backed preview path is
-  used. A follow-up should let the local preview action create the generic
-  session (or make local pipeline output available to the bridge) instead of
-  adding a puzzle-specific session endpoint.
+- `/api/convert/generate-puzzle` reuses a bridge preview session and shared
+  puzzle layout, then calls `worker_generate_model` per piece. The inline
+  worker pool, session/file transport, per-piece 3MF writer and final
+  `assemble_puzzle_3mf` package now run in Pyodide; the measured 2 x 2 run
+  returned a 692,656-byte 3MF with four assemblies and passed the watertight
+  validator.
+- The converter page's local preview still runs the local pipeline worker, so
+  its puzzle settings do not create the generic backend preview session. A
+  follow-up should let the local preview action create that session (or make
+  local pipeline output available to the bridge) instead of adding a
+  puzzle-specific session endpoint. The route itself is proven through the
+  generic client/worker harness; this UI wiring is the remaining puzzle gap.
 
 ## Reducing the existing per-feature adapters
 
@@ -554,16 +648,16 @@ parity is confirmed for each feature:
    the backend route. The shared `core.material_candidate_universe` remains the
    implementation either way.
 3. `local_five_color.py`: replace query/match/details with the existing
-   `/api/five-color/*` routes; keep only the browser library/store until
-   swatch 3MF writing is available.
+   `/api/five-color/*` routes; the swatch writer is now available through the
+   generic bridge.
 4. `local_template.py` / `local_fatcat.py`: replace template import and FatCat
-   composition with the existing project/template routes once the writer
+   composition with the existing project/template routes now that the writer
    boundary is solved; the shared `core.custom_3mf_templates` and
    `utils.fatcat_metadata` stay.
-5. `local_mesh.py` and the mesh/FatCat worker overrides: keep until a generic
-   browser writer can serve `utils.bambu_3mf_writer`/`utils.threemf_io`. This
-   is the largest remaining blocker and must not be replaced with a second
-   writer.
+5. `local_mesh.py` and the mesh/FatCat worker overrides: the generic
+   `utils.bambu_3mf_writer`/`utils.threemf_io` path now exists in Pyodide, so
+   these browser-local mesh/export paths are candidates for removal after
+   route parity. Keep only one writer; do not add a second implementation.
 
 The browser worker/client/adapter and the Pyodide compatibility layer remain;
 they are generic transport/runtime code, not per-feature adapters.
@@ -577,12 +671,12 @@ they are generic transport/runtime code, not per-feature adapters.
   material/stage-file downloads, a material-archive preview session driven
   through crop, auto-detect, color/region replace, history, free colors, reset,
   gradient groups, layer images, editor-project export/restore and session-file
-  cleanup, the recipe/gamut/cache route shapes, the native recipe-swatch
-  writer failure, the ColorChecker reference/upload/detect/warp/calibrate/
-  confirm/release flow with JPEG/PNG downloads, the calibration board
-  route's real `neroued_3mf` error without a download, the gradient-card
+  cleanup, the recipe/gamut/cache route shapes, the mocked native
+  recipe-swatch writer failure, the ColorChecker reference/upload/detect/warp/
+  calibrate/confirm/release flow with JPEG/PNG downloads, the mocked
+  calibration-board writer failure without a download, the gradient-card
   Stage A upload/extract/Stage A JSON/warp PNG/save/material-library flow, and
-  the single-stage kit route's real `neroued_3mf` error without a download.
+  the mocked single-stage kit writer failure without a download.
 - `python -m pytest tests/test_colorchecker_resource_lifecycle_unit.py
   tests/test_colorchecker_adapter_unit.py
   tests/test_colorchecker_image_io_unit.py -q` covers the shared route and
@@ -599,12 +693,20 @@ they are generic transport/runtime code, not per-feature adapters.
   Stage A JSON/warp blob downloads, material-save fields, the saved archive
   download and the single-stage kit's real 500 detail.
 - `pnpm exec tsc -b`, `pnpm build:local`, and
-  `node frontend/scripts/sync-wasm-local.mjs --check`. This slice changes only
-  the local navigation/tab gates and tests, so the wasm-local lock is unchanged.
-- Chromium 156 CDP static harness on a fresh static port (`19007`, no API
-  proxy): the Gradient Generator tab showed the real `neroued_3mf` error with
-  no download; the Gradient Extractor tab ran a synthetic 3x2 dataset through
-  Stage A, displayed the RGB/hex/DeltaE00/RMSE/sample-box result, read the
-  Stage A JSON blob, saved the archive, and listed the saved profile in the
-  Material Library (83 profiles). The dark theme stayed active and the run made
-  zero backend network requests.
+  `node frontend/scripts/sync-wasm-local.mjs --check`. The writer wheel is part
+  of `vendor/neroued`, so the wasm-local lock records its SHA-256 and the
+  license notice.
+- Node Pyodide harness with the kernel runtime and generated `python-app.zip`:
+  `import neroued_3mf` returned v0.4.2; calibration, puzzle preview/layout/
+  generate, material swatch and single-stage kit all returned HTTP 200 with
+  real 3MF/ZIP bytes. The calibration, puzzle and swatch archives passed the
+  watertight/winding/degenerate/build-target validator.
+- Chromium 156 CDP static harness on a fresh static port (`19102`, no API
+  proxy): calibration, puzzle generate and swatch returned HTTP 200 and real
+  3MF bytes; zero `/api`, `/health`, `/convert` or `/extractor` network
+  requests were observed in the page fetch/XHR probe and CDP
+  `Network.requestWillBeSent`. The real app on port `19101` generated and
+  downloaded a calibration board and a material recipe swatch through the
+  existing buttons, also with zero backend requests. The converter page's
+  puzzle settings still use the local pipeline preview; the puzzle route was
+  proven through the generic client/worker harness.
