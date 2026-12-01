@@ -17,6 +17,11 @@ bridges to existing Lumina code, not to keep growing a second product.
   the parallel implementation is removed.
 - A parallel path is deleted once its bridge works; two active paths are not
   acceptable.
+- Desktop/OS capabilities are outside local-Web migration. Installed-slicer
+  detection and launch, Workshop process backends, native filesystem/dialog
+  routes and desktop-only settings stay desktop/backend; the browser-local
+  runtime rejects them with a stable `desktop_only` error and the local UI does
+  not expose their actions. They are not counted as missing Web features.
 - The target is one generic local backend bridge (existing routes/core plus a
   shared request/response/file/session transport), not one adapter per
   feature. A new feature extends the generic bridge; it must not add another

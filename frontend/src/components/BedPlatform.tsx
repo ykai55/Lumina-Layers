@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { getMachineBedModelUrl } from "../api/system";
 import { electronAPI } from "../integrations/electron";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
 import { useConverterStore } from "../stores/converter";
 import { useSettingsStore } from "../stores/settingsStore";
 import { getSlicerLogoSource } from "../utils/slicerBranding";
@@ -194,7 +195,7 @@ export default function BedPlatform({
     deviceProfileId,
     bedDims.w,
     bedDims.h,
-    nativeGeometryEnabled,
+    nativeGeometryEnabled && !LOCAL_ONLY,
   );
 
   // Find current bed dimensions and its printer-specific visual palette.

@@ -66,6 +66,33 @@ already covered by WASM. The remaining work is concentrated in a small set of
 native modules and in OS-level product features; it is not a reason to rewrite
 those features in JavaScript.
 
+## Desktop-only boundary
+
+Browser-local mode only serves capabilities that can run in the browser. A
+data-driven policy in `api/local_runtime.py` rejects requests that need the
+installed desktop app before they reach the ASGI application:
+
+- `/api/slicer` — installed slicer detection, custom executable paths and
+  launching a local slicer process;
+- `/api/workshop/v1` — Creative Workshop module install, runtime and backend
+  process control;
+- `/api/system/machine-registry/bed-model` — an STL read from the user's
+  installed slicer;
+- `/api/system/3mf-templates` — the desktop template store on the host
+  filesystem.
+
+The response is HTTP 501 with the stable body
+`{"detail": "...", "code": "desktop_only"}`. Browser-safe system routes such as
+health, bed sizes, registry/device data, and the project/workflow routes that
+run through the bridge are not blocked. The browser-local UI does not expose
+the corresponding desktop actions: Workshop and Settings are not local tabs,
+the calibration tab uses a browser download instead of `SlicerSelector`, and
+interface scale, generated-file directory and native bed model controls are
+gated off.
+
+These capabilities are not local-Web migration gaps. They depend on OS
+processes, installed applications or host paths and stay desktop/backend only.
+
 ## Decision: ASGI, not a route dispatcher
 
 The browser runtime imports the real `api.app:app` (219 registered routes) and
@@ -946,3 +973,21 @@ they are generic transport/runtime code, not per-feature adapters.
   the bridge in 5.1 s. The page-level fetch/XHR probe and CDP
   `Network.requestWillBeSent` recorded zero `/api`, `/health`, `/convert` or
   `/extractor` network requests.
+- `python -m pytest tests/test_local_runtime_unit.py -q`: the new desktop-only
+  transport test blocks `/api/slicer/*`, `/api/workshop/v1/*`,
+  `/api/system/machine-registry/bed-model` and `/api/system/3mf-templates`
+  with the stable `desktop_only` response, while `/api/health` and
+  `/api/system/slicers` still return 200. The full file ran 13 tests.
+- `python scripts/run_vitest.py run src/wasmLocal/__tests__ src/__tests__/*slicer* src/__tests__/*workshop*`:
+  30 files and 293 tests passed. The new
+  `local-desktop-boundary*.test.tsx` tests add 2 files and 4 tests for the
+  local calibration action, hidden desktop settings, local navigation and
+  native-bed suppression. The desktop calibration and interface-scale suites
+  also pass in the hybrid test mode (`VITE_LOCAL_ONLY=0`).
+- Chromium 156 CDP on fresh static port `19461` (built local bundle, no API
+  proxy, Chinese UI): the local navigation listed the 13 browser tabs and no
+  Workshop or Settings entry; the Calibration Board showed its browser download
+  action and no slicer selector, generated and downloaded a 647,689-byte 3MF,
+  and recorded zero `/api`, `/health`, `/convert` or `/extractor` requests and
+  zero foreign-network requests. Blob URLs were excluded from the network
+  check.

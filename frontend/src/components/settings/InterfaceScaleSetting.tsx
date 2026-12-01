@@ -10,6 +10,7 @@ import {
   type InterfaceScalePreference,
 } from "../../integrations/electron";
 import Dropdown from "../ui/Dropdown";
+import { LOCAL_ONLY } from "../../wasmLocal/localMode";
 
 /**
  * Desktop-only interface scale. The desktop host keeps the value because it
@@ -18,7 +19,7 @@ import Dropdown from "../ui/Dropdown";
  */
 export default function InterfaceScaleSetting() {
   const { t } = useI18n();
-  const available = canChooseInterfaceScale();
+  const available = !LOCAL_ONLY && canChooseInterfaceScale();
   const [preference, setPreference] = useState<InterfaceScalePreference | null>(null);
   const [failed, setFailed] = useState(false);
 

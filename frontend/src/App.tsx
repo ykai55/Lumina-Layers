@@ -626,7 +626,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
           </div>
         )}
         {activeTab === 'vectorizer' && <VectorizerPanel />}
-        {(workshopMounted || activeTab === "workshop") && <div className={activeTab === "workshop" ? "h-full min-h-0" : "hidden"}><WorkshopPanel /></div>}
+        {!LOCAL_ONLY && (workshopMounted || activeTab === "workshop") && <div className={activeTab === "workshop" ? "h-full min-h-0" : "hidden"}><WorkshopPanel /></div>}
         {activeTab === 'settings' && <SettingsPanel />}
         </div>
       </main>

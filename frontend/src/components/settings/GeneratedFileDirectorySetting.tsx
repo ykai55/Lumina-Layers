@@ -7,6 +7,7 @@ import {
 } from "../../integrations/electron";
 import Button from "../ui/Button";
 import HelpDot from "../ui/HelpDot";
+import { LOCAL_ONLY } from "../../wasmLocal/localMode";
 
 /**
  * Desktop-only setting for the folder generated-file save dialogs open in.
@@ -22,7 +23,7 @@ export default function GeneratedFileDirectorySetting() {
   const [picking, setPicking] = useState(false);
   const [pickFailed, setPickFailed] = useState(false);
 
-  if (!canPickGeneratedFileDirectory()) {
+  if (LOCAL_ONLY || !canPickGeneratedFileDirectory()) {
     return null;
   }
 

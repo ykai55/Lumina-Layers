@@ -22,7 +22,11 @@ from api.dependencies import (
     get_worker_pool,
     session_store,
 )
-from api.local_runtime import create_local_app, handle_asgi_request
+from api.local_runtime import (
+    DESKTOP_ONLY_DETAIL,
+    create_local_app,
+    handle_asgi_request,
+)
 from core.single_stage.kit import SingleStageSpec
 
 
@@ -131,6 +135,42 @@ def test_asgi_transport_json_multipart_and_files(tmp_path: Path) -> None:
     )
     assert plain["status"] == 200
     assert json.loads(_body(plain)) == {"ok": True}
+
+
+def test_desktop_only_routes_are_blocked_while_browser_safe_routes_run(
+    tmp_path: Path,
+) -> None:
+    app = create_local_app()
+    responses = tmp_path / "responses"
+    blocked = [
+        ("GET", "/api/slicer/detect", ""),
+        ("POST", "/api/slicer/launch", ""),
+        ("POST", "/api/slicer/custom-path/validate", ""),
+        ("GET", "/api/workshop/v1/catalog", ""),
+        ("GET", "/api/system/machine-registry/bed-model", "device_profile_id=fixture"),
+        ("GET", "/api/system/3mf-templates", ""),
+        ("DELETE", "/api/system/3mf-templates/fixture", ""),
+    ]
+    for method, path, query in blocked:
+        response = _run(
+            handle_asgi_request(
+                app,
+                _payload(method, path, responses, query=query),
+            )
+        )
+        assert response["status"] == 501
+        assert response["desktop_only"] is True
+        assert json.loads(_body(response)) == {
+            "detail": DESKTOP_ONLY_DETAIL,
+            "code": "desktop_only",
+        }
+
+    for path in ("/api/health", "/api/system/slicers"):
+        response = _run(
+            handle_asgi_request(app, _payload("GET", path, responses))
+        )
+        assert response["status"] == 200, _body(response)
+        assert not response.get("desktop_only")
 
 
 def test_puzzle_layout_route_and_file_registry_through_transport(tmp_path: Path) -> None:

@@ -4,12 +4,14 @@ import { useI18n } from "../i18n/context";
 import { CalibrationColorMode } from "../api/types";
 import { useState } from "react";
 import LayerMaskViewerDialog from "./ui/LayerMaskViewerDialog";
+import Button from "./ui/Button";
 import HelpDot from "./ui/HelpDot";
 import Dropdown from "./ui/Dropdown";
 import Slider from "./ui/Slider";
 import Switch from "./ui/Switch";
 import SlicerSelector from "./sections/SlicerSelector";
 import { useWorkspaceMode } from "../hooks/useWorkspaceMode";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
 import {
   StatusBanner,
   mutedSectionCardClass,
@@ -62,6 +64,29 @@ export default function CalibrationPanel() {
   const exportsZipPackage =
     color_mode === CalibrationColorMode.FIVE_COLOR_EXT ||
     color_mode === CalibrationColorMode.EIGHT_COLOR;
+  const [localDownloading, setLocalDownloading] = useState(false);
+
+  const handleLocalOutput = async () => {
+    setLocalDownloading(true);
+    try {
+      let url = downloadUrl;
+      if (!url) {
+        await submitLegacyGenerate();
+        const state = useCalibrationStore.getState();
+        if (state.error) return;
+        url = state.downloadUrl;
+      }
+      if (!url) return;
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } finally {
+      setLocalDownloading(false);
+    }
+  };
 
   return (
     <motion.aside
@@ -162,24 +187,44 @@ export default function CalibrationPanel() {
             </div>
 
 
-            <SlicerSelector
-              threemfDiskPath={threemfDiskPath}
-              downloadUrl={downloadUrl}
-              canSubmit={!isLoading}
-              largeFormat={exportsZipPackage}
-              onAutoGenerate={async () => {
-                await submitLegacyGenerate();
-                const state = useCalibrationStore.getState();
-                return state.downloadUrl ?? state.threemfDiskPath ?? null;
-              }}
-              getLatestDownloadUrl={() =>
-                useCalibrationStore.getState().downloadUrl
-              }
-              getLatestThreemfDiskPath={() =>
-                useCalibrationStore.getState().threemfDiskPath
-              }
-              onArtifactAction={() => undefined}
-            />
+            {LOCAL_ONLY ? (
+              <Button
+                data-testid="local-calibration-output"
+                label={t(
+                  downloadUrl
+                    ? exportsZipPackage
+                      ? "slicer_download_zip"
+                      : "slicer_download_3mf"
+                    : exportsZipPackage
+                      ? "slicer_generate_download_zip"
+                      : "slicer_generate_download_3mf",
+                )}
+                variant="primary"
+                onClick={() => void handleLocalOutput()}
+                disabled={isLoading}
+                loading={isLoading || localDownloading}
+                className="w-full"
+              />
+            ) : (
+              <SlicerSelector
+                threemfDiskPath={threemfDiskPath}
+                downloadUrl={downloadUrl}
+                canSubmit={!isLoading}
+                largeFormat={exportsZipPackage}
+                onAutoGenerate={async () => {
+                  await submitLegacyGenerate();
+                  const state = useCalibrationStore.getState();
+                  return state.downloadUrl ?? state.threemfDiskPath ?? null;
+                }}
+                getLatestDownloadUrl={() =>
+                  useCalibrationStore.getState().downloadUrl
+                }
+                getLatestThreemfDiskPath={() =>
+                  useCalibrationStore.getState().threemfDiskPath
+                }
+                onArtifactAction={() => undefined}
+              />
+            )}
           </section>
         </div>
 

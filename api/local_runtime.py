@@ -6,9 +6,10 @@ the worker passes an HTTP-shaped request in, the real ASGI app handles it, and
 the response comes back as status, headers and a MEMFS body file.
 
 The runtime is deliberately feature-agnostic. It knows about HTTP, files,
-sessions and the two Pyodide limitations that the whole backend shares:
-single-threaded execution and missing native modules. It does not know about
-converter features, puzzle pieces or LUT modes.
+sessions, the two Pyodide limitations that the whole backend shares
+(single-threaded execution and missing native modules), and the data-driven
+desktop-only route boundary. It does not know about converter features, puzzle
+pieces or LUT modes.
 
 Browser-only infrastructure (Pyodide boot, wheel unpacking, worker messages,
 MEMFS path transfer) stays in ``frontend/src/wasmLocal``.
@@ -32,6 +33,23 @@ from typing import Any, Iterable
 LOCAL_RUNTIME_ROOT = "/tmp/lumina-local-backend"
 LOCAL_RUNTIME_RESPONSE_DIR = f"{LOCAL_RUNTIME_ROOT}/responses"
 
+# Capabilities that need the installed desktop app. Prefix entries match the
+# exact route and every child route below it. Browser-safe system routes
+# (health, bed sizes, registry/device data) and the project/workflow routes run
+# through the bridge are intentionally absent.
+DESKTOP_ONLY_ROUTE_ROOTS: tuple[str, ...] = (
+    "/api/slicer",  # installed slicer detection, custom paths and launch
+    "/api/workshop/v1",  # module install/runtime/backend process control
+    "/api/system/machine-registry/bed-model",  # native STL from an installed slicer
+    "/api/system/3mf-templates",  # desktop template store on the host filesystem
+)
+DESKTOP_ONLY_STATUS = 501
+DESKTOP_ONLY_CODE = "desktop_only"
+DESKTOP_ONLY_DETAIL = (
+    "This feature is available only in the Lumina desktop app, not in the "
+    "browser-local runtime."
+)
+
 _RUNTIME_INSTALLED = False
 _RUNTIME_APP: Any | None = None
 
@@ -40,6 +58,36 @@ def is_pyodide() -> bool:
     """Return whether this interpreter is Pyodide's WebAssembly CPython."""
 
     return sys.platform == "emscripten" or "pyodide" in sys.modules
+
+
+def desktop_only_route_root(path: str) -> str | None:
+    """Return the desktop-only policy root for a request path, if any."""
+
+    for root in DESKTOP_ONLY_ROUTE_ROOTS:
+        if path == root or path.startswith(f"{root}/"):
+            return root
+    return None
+
+
+def _desktop_only_response(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return the stable error for a capability outside browser-local mode."""
+
+    body = json.dumps(
+        {"detail": DESKTOP_ONLY_DETAIL, "code": DESKTOP_ONLY_CODE}
+    ).encode("utf-8")
+    response_dir = Path(str(payload.get("response_dir") or LOCAL_RUNTIME_RESPONSE_DIR))
+    response_dir.mkdir(parents=True, exist_ok=True)
+    request_id = str(payload.get("request_id") or uuid.uuid4().hex)
+    body_path = response_dir / f"response-{request_id}.bin"
+    body_path.write_bytes(body)
+    return {
+        "status": DESKTOP_ONLY_STATUS,
+        "headers": [["content-type", "application/json"]],
+        "body_path": str(body_path),
+        "body_length": len(body),
+        "duration_ms": 0.0,
+        "desktop_only": True,
+    }
 
 
 class LocalWorkerPool:
@@ -342,6 +390,9 @@ async def handle_asgi_request(app: Any, payload: dict[str, Any]) -> dict[str, An
     query = str(payload.get("query") or "")
     if query.startswith("?"):
         query = query[1:]
+
+    if desktop_only_route_root(path) is not None:
+        return _desktop_only_response(payload)
 
     headers: list[tuple[bytes, bytes]] = []
     for name, value in payload.get("headers") or []:
