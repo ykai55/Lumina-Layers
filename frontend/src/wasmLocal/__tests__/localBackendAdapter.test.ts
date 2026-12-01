@@ -484,4 +484,192 @@ describe("local backend adapter", () => {
       "GET /api/files/overlay-preview",
     ]));
   });
+
+  it("runs gradient-card Stage A, material save and reports the native kit error", async () => {
+    const requestedPaths: string[] = [];
+    const request = vi
+      .spyOn(localBackendClient, "request")
+      .mockImplementation(async (sent) => {
+        requestedPaths.push(`${sent.method} ${sent.path}`);
+        if (sent.path === "/api/files/stage-a-params") {
+          return response({
+            body: new TextEncoder().encode(
+              JSON.stringify({ parameters: { channels: [{ color_name: "PLA Basic" }] } }),
+            ).buffer,
+          });
+        }
+        if (sent.path.startsWith("/api/files/") && sent.path.includes("warp")) {
+          return response({
+            headers: [["content-type", "image/png"]],
+            body: new Uint8Array([137, 80, 78, 71]).buffer,
+            bodyLength: 4,
+          });
+        }
+        if (sent.path === "/api/extractor/extract-gradient-card-stage-a") {
+          return response({
+            body: new TextEncoder().encode(
+              JSON.stringify({
+                session_id: "gradient-session",
+                status: "ok",
+                message: "Gradient card Stage A material extracted successfully",
+                stage_a_params_url: "/api/files/stage-a-params",
+                white_warp_preview_url: "/api/files/white-warp",
+                black_warp_preview_url: "/api/files/black-warp",
+                fit_summary: {
+                  overall_validation: { mean_delta_e: 0.03 },
+                },
+                material_summary: {
+                  sample_count: 12,
+                  estimated_rgb: [129, 117, 108],
+                },
+                warnings: [],
+              }),
+            ).buffer,
+          });
+        }
+        if (sent.path === "/api/extractor/save-gradient-card-material") {
+          return response({
+            body: new TextEncoder().encode(
+              JSON.stringify({
+                status: "ok",
+                message: "Gradient card material saved successfully",
+                material_file_url: "/api/files/material-archive",
+                stage_a_params_url: "/api/files/stage-a-params",
+                material_summary: {
+                  directory_name: "Bridge Lab/Synthetic PLA",
+                  verification_count: 1,
+                },
+                contribution: null,
+              }),
+            ).buffer,
+          });
+        }
+        if (sent.path === "/api/calibration/generate-single-stage-kit") {
+          return response({
+            status: 500,
+            body: new TextEncoder().encode(
+              JSON.stringify({
+                detail: "ModuleNotFoundError: No module named 'neroued_3mf'",
+              }),
+            ).buffer,
+          });
+        }
+        return response({
+          body: new TextEncoder().encode(JSON.stringify({ material_name: "Synthetic PLA" })).buffer,
+        });
+      });
+    vi.spyOn(URL, "createObjectURL")
+      .mockReturnValueOnce("blob:local-stage-a")
+      .mockReturnValueOnce("blob:local-white-warp")
+      .mockReturnValueOnce("blob:local-black-warp")
+      .mockReturnValueOnce("blob:local-material-archive");
+
+    const stageForm = new FormData();
+    stageForm.append(
+      "dataset_zip",
+      new File([new Uint8Array([80, 75, 3, 4])], "kit.zip", { type: "application/zip" }),
+    );
+    stageForm.append(
+      "white_image",
+      new File([new Uint8Array([137, 80, 78, 71])], "white.png", { type: "image/png" }),
+    );
+    stageForm.append(
+      "black_image",
+      new File([new Uint8Array([137, 80, 78, 71])], "black.png", { type: "image/png" }),
+    );
+    stageForm.append(
+      "white_corner_points",
+      JSON.stringify([[0, 0], [599, 0], [599, 399], [0, 399]]),
+    );
+    stageForm.append(
+      "black_corner_points",
+      JSON.stringify([[0, 0], [599, 0], [599, 399], [0, 399]]),
+    );
+    stageForm.append("image_source", "raw");
+    const extracted = await createLocalBackendAdapter()(
+      config({
+        url: "/extractor/extract-gradient-card-stage-a",
+        data: stageForm,
+        headers: new AxiosHeaders(),
+      }),
+    );
+    const stageSent = request.mock.calls[0][0];
+    expect(stageSent).toMatchObject({
+      method: "POST",
+      path: "/api/extractor/extract-gradient-card-stage-a",
+      fields: [
+        ["white_corner_points", "[[0,0],[599,0],[599,399],[0,399]]"],
+        ["black_corner_points", "[[0,0],[599,0],[599,399],[0,399]]"],
+        ["image_source", "raw"],
+      ],
+    });
+    expect(stageSent.files?.map((file) => file.field)).toEqual([
+      "dataset_zip",
+      "white_image",
+      "black_image",
+    ]);
+    expect(stageSent.files?.[0]).toMatchObject({
+      filename: "kit.zip",
+      contentType: "application/zip",
+    });
+    expect(extracted.data).toMatchObject({
+      session_id: "gradient-session",
+      stage_a_params_url: "blob:local-stage-a",
+      white_warp_preview_url: "blob:local-white-warp",
+      black_warp_preview_url: "blob:local-black-warp",
+      material_summary: { sample_count: 12, estimated_rgb: [129, 117, 108] },
+    });
+
+    const saveForm = new FormData();
+    saveForm.append("session_id", "gradient-session");
+    saveForm.append("material_name", "Synthetic PLA");
+    saveForm.append("brand", "Bridge Lab");
+    const saved = await createLocalBackendAdapter()(
+      config({
+        url: "/extractor/save-gradient-card-material",
+        data: saveForm,
+        headers: new AxiosHeaders(),
+      }),
+    );
+    const saveSent = request.mock.calls
+      .map(([sent]) => sent)
+      .find((sent) => sent.path === "/api/extractor/save-gradient-card-material");
+    expect(saveSent?.fields).toEqual([
+      ["session_id", "gradient-session"],
+      ["material_name", "Synthetic PLA"],
+      ["brand", "Bridge Lab"],
+    ]);
+    expect(saved.data).toMatchObject({
+      material_file_url: "blob:local-material-archive",
+      material_summary: { directory_name: "Bridge Lab/Synthetic PLA" },
+      contribution: null,
+    });
+
+    await expect(
+      createLocalBackendAdapter()(
+        config({
+          url: "/calibration/generate-single-stage-kit",
+          data: JSON.stringify({
+            palette: [{ material: "PLA Basic" }],
+            material_default: "PLA Basic",
+            layer_height_mm: 0.08,
+          }),
+        }),
+      ),
+    ).rejects.toMatchObject({
+      response: {
+        status: 500,
+        data: { detail: "ModuleNotFoundError: No module named 'neroued_3mf'" },
+      },
+    });
+    expect(requestedPaths).toEqual(expect.arrayContaining([
+      "POST /api/extractor/extract-gradient-card-stage-a",
+      "GET /api/files/stage-a-params",
+      "GET /api/files/white-warp",
+      "GET /api/files/black-warp",
+      "POST /api/extractor/save-gradient-card-material",
+      "GET /api/files/material-archive",
+      "POST /api/calibration/generate-single-stage-kit",
+    ]));
+  });
 });

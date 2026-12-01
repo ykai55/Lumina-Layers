@@ -7,6 +7,8 @@ const LOCAL_TABS: Array<{ id: TabId; labelKey: string }> = [
   { id: "calibration", labelKey: "tab.calibration" },
   { id: "extractor", labelKey: "tab.extractor" },
   { id: "material-library", labelKey: "tab.materialLibrary" },
+  { id: "gradient-card-generate", labelKey: "tab.gradientCardGenerate" },
+  { id: "gradient-card-extract", labelKey: "tab.gradientCardExtract" },
   { id: "material-recipe", labelKey: "tab.materialRecipe" },
   { id: "material-gamut", labelKey: "tab.materialGamut" },
   { id: "material-cache", labelKey: "tab.materialCache" },

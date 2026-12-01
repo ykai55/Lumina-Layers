@@ -741,6 +741,8 @@ const LOCAL_ONLY_TABS = [
   "calibration",
   "extractor",
   "material-library",
+  "gradient-card-generate",
+  "gradient-card-extract",
   "material-recipe",
   "material-gamut",
   "material-cache",

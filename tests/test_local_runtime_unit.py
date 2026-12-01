@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import uuid
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +23,7 @@ from api.dependencies import (
     session_store,
 )
 from api.local_runtime import create_local_app, handle_asgi_request
+from core.single_stage.kit import SingleStageSpec
 
 
 @pytest.fixture(autouse=True)
@@ -1446,3 +1448,383 @@ def test_calibration_native_writer_error_is_visible_through_transport(
     assert body["detail"] == "ModuleNotFoundError: No module named 'neroued_3mf'"
     assert "download_url" not in body
     assert "preview_url" not in body
+
+
+def _linear_to_srgb_uint8(arr: np.ndarray) -> np.ndarray:
+    clipped = np.clip(arr.astype(np.float64), 0.0, 1.0)
+    srgb = np.where(
+        clipped <= 0.0031308,
+        12.92 * clipped,
+        1.055 * np.power(clipped, 1.0 / 2.4) - 0.055,
+    )
+    return np.clip(np.round(srgb * 255.0), 0, 255).astype(np.uint8)
+
+
+def _gradient_card_spec() -> SingleStageSpec:
+    return SingleStageSpec(
+        grid_cols=3,
+        grid_rows=2,
+        block_mm=10.0,
+        gap_mm=0.0,
+        margin_mm=0.0,
+        pixel_mm=1.0,
+        layer_height_mm=0.1,
+        base_mm=1.0,
+        max_step_layers=6,
+        step_layers=(0, 1, 2, 3, 4, 6),
+        shrink_xy_mm=0.0,
+    )
+
+
+def _write_gradient_card_manifest(zip_path: Path, spec: SingleStageSpec) -> None:
+    manifest = {
+        "schema_version": "1.0",
+        "workflow": "single-stage-kit",
+        "material_default": "PLA Basic",
+        "substrate_id": "white",
+        "substrate_display_name": "White",
+        "spec": {
+            "grid_cols": spec.grid_cols,
+            "grid_rows": spec.grid_rows,
+            "block_mm": spec.block_mm,
+            "gap_mm": spec.gap_mm,
+            "margin_mm": spec.margin_mm,
+            "pixel_mm": spec.pixel_mm,
+            "layer_height_mm": spec.layer_height_mm,
+            "base_mm": spec.base_mm,
+            "max_step_layers": spec.max_step_layers,
+            "step_layers": list(spec.step_layers),
+            "shrink_xy_mm": spec.shrink_xy_mm,
+        },
+    }
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+
+
+def _build_gradient_card_capture(
+    spec: SingleStageSpec,
+    substrate_linear: np.ndarray,
+    e_linear: np.ndarray,
+    k_linear: np.ndarray,
+) -> np.ndarray:
+    pixels_per_mm = 20
+    width = int(round(spec.board_width_mm * pixels_per_mm))
+    height = int(round(spec.board_height_mm * pixels_per_mm))
+    image = np.tile(
+        _linear_to_srgb_uint8(substrate_linear.reshape(1, 3)),
+        (height, width, 1),
+    )
+    step_matrix = np.asarray(spec.step_layers, dtype=np.float64).reshape(
+        spec.grid_rows,
+        spec.grid_cols,
+    )
+    for row in range(spec.grid_rows):
+        for col in range(spec.grid_cols):
+            thickness_mm = step_matrix[row, col] * spec.layer_height_mm
+            linear_rgb = e_linear + (substrate_linear - e_linear) * np.exp(
+                -k_linear * thickness_mm,
+            )
+            srgb = _linear_to_srgb_uint8(linear_rgb.reshape(1, 3))[0]
+            x0 = int(
+                round(
+                    (spec.margin_mm + col * (spec.block_mm + spec.gap_mm))
+                    * pixels_per_mm
+                )
+            )
+            y0 = int(
+                round(
+                    (spec.margin_mm + row * (spec.block_mm + spec.gap_mm))
+                    * pixels_per_mm
+                )
+            )
+            x1 = int(
+                round(
+                    (
+                        spec.margin_mm
+                        + col * (spec.block_mm + spec.gap_mm)
+                        + spec.block_mm
+                    )
+                    * pixels_per_mm
+                )
+            )
+            y1 = int(
+                round(
+                    (
+                        spec.margin_mm
+                        + row * (spec.block_mm + spec.gap_mm)
+                        + spec.block_mm
+                    )
+                    * pixels_per_mm
+                )
+            )
+            image[y0:y1, x0:x1] = srgb
+    return image
+
+
+def _gradient_card_fixture(tmp_path: Path) -> dict[str, object]:
+    spec = _gradient_card_spec()
+    zip_path = tmp_path / "kit.zip"
+    _write_gradient_card_manifest(zip_path, spec)
+    white_capture = _build_gradient_card_capture(
+        spec,
+        np.array([0.86, 0.88, 0.9], dtype=np.float64),
+        np.array([0.22, 0.18, 0.15], dtype=np.float64),
+        np.array([1.7, 1.4, 1.2], dtype=np.float64),
+    )
+    black_capture = _build_gradient_card_capture(
+        spec,
+        np.array([0.08, 0.09, 0.1], dtype=np.float64),
+        np.array([0.22, 0.18, 0.15], dtype=np.float64),
+        np.array([1.7, 1.4, 1.2], dtype=np.float64),
+    )
+    white_path = tmp_path / "white.png"
+    black_path = tmp_path / "black.png"
+    white_path.write_bytes(_image_bytes(white_capture))
+    black_path.write_bytes(_image_bytes(black_capture))
+    corners = [
+        [0, 0],
+        [white_capture.shape[1] - 1, 0],
+        [white_capture.shape[1] - 1, white_capture.shape[0] - 1],
+        [0, white_capture.shape[0] - 1],
+    ]
+    return {
+        "zip_path": zip_path,
+        "white_path": white_path,
+        "black_path": black_path,
+        "corners": corners,
+    }
+
+
+def _image_bytes(image: np.ndarray) -> bytes:
+    buffer = io.BytesIO()
+    Image.fromarray(image, mode="RGB").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def test_gradient_card_stage_a_and_material_save_through_transport(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    app = create_local_app()
+    materials_root = tmp_path / "materials"
+    monkeypatch.setattr(
+        "core.single_stage.material_files.MATERIALS_DIR",
+        str(materials_root),
+    )
+    monkeypatch.setenv("LUMINA_RUNTIME_CACHE_DIR", str(tmp_path / "cache"))
+    fixture = _gradient_card_fixture(tmp_path)
+
+    extracted = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/extract-gradient-card-stage-a",
+                tmp_path / "responses",
+                fields=[
+                    ["white_corner_points", json.dumps(fixture["corners"])],
+                    ["black_corner_points", json.dumps(fixture["corners"])],
+                ],
+                files=[
+                    {
+                        "field": "dataset_zip",
+                        "filename": "kit.zip",
+                        "content_type": "application/zip",
+                        "path": str(fixture["zip_path"]),
+                    },
+                    {
+                        "field": "white_image",
+                        "filename": "white.png",
+                        "content_type": "image/png",
+                        "path": str(fixture["white_path"]),
+                    },
+                    {
+                        "field": "black_image",
+                        "filename": "black.png",
+                        "content_type": "image/png",
+                        "path": str(fixture["black_path"]),
+                    },
+                ],
+            ),
+        )
+    )
+    assert extracted["status"] == 200
+    extracted_body = json.loads(_body(extracted))
+    assert extracted_body["status"] == "ok"
+    assert extracted_body["session_id"]
+    assert extracted_body["material_summary"]["sample_count"] == 12
+    assert extracted_body["material_summary"]["warp_width_px"] == 600
+    assert extracted_body["material_summary"]["warp_height_px"] == 400
+    assert np.allclose(
+        extracted_body["material_summary"]["estimated_rgb"],
+        [129, 117, 108],
+        atol=2,
+    )
+    assert extracted_body["fit_summary"]["overall_validation"]["mean_delta_e"] < 0.2
+
+    stage_a = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "GET",
+                extracted_body["stage_a_params_url"],
+                tmp_path / "responses",
+            ),
+        )
+    )
+    assert stage_a["status"] == 200
+    stage_a_body = json.loads(_body(stage_a))
+    assert stage_a_body["parameters"]["channels"][0]["color_name"] == "PLA Basic"
+    assert len(stage_a_body["parameters"]["channels"][0]["E"]) == 3
+
+    for key in ("white_warp_preview_url", "black_warp_preview_url"):
+        warp = _run(
+            handle_asgi_request(
+                app,
+                _payload("GET", extracted_body[key], tmp_path / "responses"),
+            )
+        )
+        assert warp["status"] == 200
+        assert _body(warp)[:8] == b"\x89PNG\r\n\x1a\n"
+
+    saved = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/save-gradient-card-material",
+                tmp_path / "responses",
+                fields=[
+                    ["session_id", extracted_body["session_id"]],
+                    ["material_name", "Synthetic PLA"],
+                    ["brand", "Bridge Lab"],
+                ],
+            ),
+        )
+    )
+    assert saved["status"] == 200
+    saved_body = json.loads(_body(saved))
+    assert saved_body["material_summary"]["directory_name"] == (
+        "Bridge Lab/Synthetic PLA"
+    )
+    assert saved_body["material_summary"]["verification_count"] == 1
+    assert saved_body["contribution"] is None
+    material_file = _run(
+        handle_asgi_request(
+            app,
+            _payload("GET", saved_body["material_file_url"], tmp_path / "responses"),
+        )
+    )
+    assert material_file["status"] == 200
+    assert json.loads(_body(material_file))["material_name"] == "Synthetic PLA"
+
+    listed = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "GET",
+                "/api/extractor/gradient-card-materials",
+                tmp_path / "responses",
+                query="include_file_urls=true",
+            ),
+        )
+    )
+    assert listed["status"] == 200
+    listed_body = json.loads(_body(listed))
+    assert [item["directory_name"] for item in listed_body["materials"]] == [
+        "Bridge Lab/Synthetic PLA"
+    ]
+    assert listed_body["materials"][0]["estimated_rgb"] == [129, 117, 108]
+    archive = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "GET",
+                listed_body["materials"][0]["material_file_url"],
+                tmp_path / "responses",
+            ),
+        )
+    )
+    assert archive["status"] == 200
+    assert json.loads(_body(archive))["material_name"] == "Synthetic PLA"
+
+    closed = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/session/close",
+                tmp_path / "responses",
+                headers=[["content-type", "application/json"]],
+                body=json.dumps({"session_id": extracted_body["session_id"]}).encode(
+                    "utf-8"
+                ),
+            ),
+        )
+    )
+    assert closed["status"] == 200
+    assert _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "GET",
+                extracted_body["stage_a_params_url"],
+                tmp_path / "responses",
+            ),
+        )
+    )["status"] == 200
+
+
+def test_single_stage_kit_reports_the_native_writer_error_through_transport(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    app = create_local_app()
+
+    def _missing_native_writer():
+        raise ModuleNotFoundError("No module named 'neroued_3mf'")
+
+    monkeypatch.setattr("utils.bambu_3mf_writer._n3mf", None)
+    monkeypatch.setattr(
+        "utils.bambu_3mf_writer._get_n3mf",
+        _missing_native_writer,
+    )
+    response = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/calibration/generate-single-stage-kit",
+                tmp_path / "responses",
+                headers=[["content-type", "application/json"]],
+                body=json.dumps(
+                    {
+                        "palette": [
+                            {
+                                "color": "Sample",
+                                "material": "PLA Basic",
+                                "hex_color": "#808080",
+                                "color_name": "Sample",
+                            }
+                        ],
+                        "substrate_id": "white",
+                        "substrate_display_name": "White",
+                        "material_default": "PLA Basic",
+                        "layer_height_mm": 0.08,
+                        "printer_id": "bambu-h2d",
+                        "slicer": "BambuStudio",
+                        "nozzle_size": "0.4",
+                        "device_profile_id": (
+                            "BambuStudio:bbl:bambu-lab-h2d:0.4"
+                        ),
+                    }
+                ).encode("utf-8"),
+            ),
+        )
+    )
+    assert response["status"] == 500
+    body = json.loads(_body(response))
+    assert body["detail"] == "ModuleNotFoundError: No module named 'neroued_3mf'"
+    assert "kit_download_url" not in body
+    assert "preview_url" not in body
+    assert "manifest_url" not in body

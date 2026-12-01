@@ -901,9 +901,9 @@ implementations found there.
 
 ## A15 — generic local backend bridge
 
-Status: in use on `ykai55/feat/local-calibration-bridge` from `311c447`. See
-[local-backend-bridge.md](local-backend-bridge.md) for the contract, vendored
-wheels, measurements and blocker inventory.
+Status: in use on `ykai55/feat/local-gradient-single-stage` from `e9f69af`.
+See [local-backend-bridge.md](local-backend-bridge.md) for the contract,
+vendored wheels, measurements and blocker inventory.
 
 The browser runtime imports the real `api.app:app` (219 routes) and runs it
 through one generic ASGI transport instead of adding a `local_*.py` entry point
@@ -961,13 +961,28 @@ files to blob URLs; the dialog renders the shared DeltaE00, patch and luminance
 summary. No calibration-specific adapter, store branch or copied route logic
 was added.
 
-The extractor/material-library, preview-editing, material-workbench and
-calibration/ColorChecker slices added no feature-specific `local_*.py`, store
-branch or copied route logic. Their only new browser-side work is the generic
-backend data archive unpack, the generic binary response handling, local error
-detail and the existing navigation/tab/editor entry enablement. RAW camera
-input still needs `rawpy`; the standard-image ColorChecker routes use the same
-bridge, but their RAW decode path has the same native blocker.
+Gradient-card generation/extraction and the single-stage kit use the same
+bridge. The local navigation exposes the existing Gradient Generator and
+Gradient Extractor tabs. Generation posts the existing palette form to
+`/api/calibration/generate-single-stage-kit`, builds the shared kit and stops at
+the native `neroued_3mf` writer; the panel shows that real error with no kit,
+manifest or preview download. Extraction uploads the kit ZIP plus white/black
+captures to `/api/extractor/extract-gradient-card-stage-a`; the shared
+`core/single_stage` code performs the warp, orientation search and Stage A fit,
+and the adapter resolves the Stage A JSON and warp PNGs to blob URLs. Saving
+uses `/api/extractor/save-gradient-card-material` and writes the archive into
+the MEMFS material tree; the existing Material Library lists it through the
+same bridge. No gradient-card-specific adapter, store branch or copied route
+logic was added.
+
+The extractor/material-library, preview-editing, material-workbench,
+calibration/ColorChecker and gradient-card/single-stage slices added no
+feature-specific `local_*.py`, store branch or copied route logic. Their only
+new browser-side work is the generic backend data archive unpack, the generic
+binary response handling, local error detail and the existing navigation/tab/
+editor entry enablement. RAW camera input still needs `rawpy`; the
+standard-image ColorChecker routes use the same bridge, but their RAW decode
+path has the same native blocker.
 
 What is **not** a reimplementation:
 
@@ -1042,10 +1057,13 @@ A10 feasibility and parity:
    writes a core 3MF when the neroued writer is unavailable. Decide whether
    that fallback is a product requirement before replacing or removing it.
 8. A15 is in use: the generic ASGI bridge imports and runs the real backend
-   app in Pyodide, and the converter preview, puzzle preview, LUT extractor and
-   material library run through it. Next, move the local preview action and the
-   LUT/five-color adapters onto it after parity, then solve the native 3MF
-   writer boundary before deleting the mesh/FatCat adapters.
+   app in Pyodide, and the converter preview, puzzle preview, LUT extractor,
+   material library, material workbench, calibration/ColorChecker and
+   gradient-card Stage A extract/save run through it. The single-stage kit
+   generator reaches the same native writer boundary. Next, move the local
+   preview action and the LUT/five-color adapters onto it after parity, then
+   solve the native 3MF writer boundary before deleting the mesh/FatCat
+   adapters.
 
 ## Files that can be deleted after the corresponding bridge
 

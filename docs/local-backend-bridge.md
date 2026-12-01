@@ -1,14 +1,16 @@
 # Generic browser-local backend bridge
 
-Date: 2026-12-01. Branch: `ykai55/feat/local-calibration-bridge` from `311c447`.
+Date: 2026-12-01. Branch: `ykai55/feat/local-gradient-single-stage` from `e9f69af`.
 
 Status: in use. The existing FastAPI app imports and serves real routes in
 Pyodide through one generic ASGI transport. Puzzle layout preview, the converter
 preview route, preview-cache editing, the LUT extractor, the material library,
-the material recipe/gamut/cache workbench and the Calibration/ColorChecker
-standard-image path run end to end from the existing stores. Full feature
-migration is not complete. RAW camera input and generated files that need
-native writers remain blocked.
+the material recipe/gamut/cache workbench, the Calibration/ColorChecker
+standard-image path and the gradient-card Stage A extract/save path run end to
+end from the existing stores. The single-stage kit generator supplies the
+Gradient Generator tab and stops at the native `neroued_3mf` writer. Full
+feature migration is not complete. RAW camera input and generated files that
+need native writers remain blocked.
 
 ## WASM coverage
 
@@ -190,9 +192,10 @@ The wasm-local lock records the added Pyodide files and `python-app.zip`.
 `api/app.py`, all route modules, `api/routers/converter/preview.py`,
 `api/routers/converter/puzzle.py`, `api/routers/calibration.py` (up to the
 native writer boundary), `api/routers/extractor.py` ColorChecker routes,
-`core/puzzle.py`, `core/colorchecker/*`, `FileRegistry`, `SessionStore`,
-request validation, middleware and response serialization ran without a feature
-adapter.
+`api/routers/single_stage.py` gradient-card extract/save routes,
+`core/puzzle.py`, `core/colorchecker/*`, `core/single_stage/*`, `FileRegistry`,
+`SessionStore`, request validation, middleware and response serialization ran
+without a feature adapter.
 
 Puzzle layout preview through the real ASGI app:
 
@@ -333,6 +336,41 @@ patches at 99% confidence, displayed the calibrated image and metrics, and
 accepted the result (`已校色 ✓`). The dark theme stayed active and the run made
 zero `/api`, `/health`, `/convert` or `/extractor` network requests.
 
+Gradient-card generation and extraction through the real ASGI app:
+
+1. The local navigation includes the existing Gradient Generator and Gradient
+   Extractor tabs. They mount `GradientCardGeneratePanel` and
+   `GradientCardExtractPanel` with `useCalibrationStore` and
+   `useSingleStageStore`; no local panel or algorithm is added;
+2. Generate posts the existing single-stage palette/substrate/layer-height form
+   to `/api/calibration/generate-single-stage-kit`. In Pyodide the route builds
+   the shared kit geometry and stops at `neroued_3mf`; the panel shows the real
+   `ModuleNotFoundError` and registers no download, manifest or preview URL;
+3. Extract uploads the generated dataset ZIP plus the white and black card
+   captures as multipart files to
+   `/api/extractor/extract-gradient-card-stage-a`. `core/single_stage`
+   performs the shared OpenCV warp, orientation search, Beer-Lambert fit and
+   Stage A sampling. The adapter resolves the Stage A JSON and both warp PNGs
+   to blob URLs, and the panel renders the shared RGB/hex, DeltaE00, RMSE,
+   orientation and sample-box data;
+4. Save posts the existing session/material form to
+   `/api/extractor/save-gradient-card-material`. The route writes the archive
+   into the MEMFS material tree and invalidates the material-library cache. The
+   existing Material Library tab lists the saved profile through the same
+   `/api/extractor/gradient-card-materials` route next to the packaged
+   profiles. Writes remain session-scoped and reset on reload.
+
+Measured Chromium 156 CDP run on fresh static port `19007` (no API proxy): the
+Gradient Generator showed `ModuleNotFoundError: No module named 'neroued_3mf'`
+with no download. The Gradient Extractor ran a synthetic 3x2 gradient-card
+dataset through the real Stage A route and displayed RGB `129, 117, 108`, hex
+`#81756C`, mean/max DeltaE00 `0.029/0.354`, linear RMSE `0.0013`, 6 sample
+boxes per substrate and `identity` orientation. The Stage A JSON blob contained
+the real `parameters.channels[0].E` values; saving `Bridge Synthetic PLA`
+reported success and the Material Library listed 83 profiles including that
+archive. The dark theme stayed active and the run made zero `/api`, `/health`,
+`/convert` or `/extractor` network requests.
+
 ## Route inventory
 
 The app imports every route. Runtime viability depends on the route's actual
@@ -365,6 +403,12 @@ Proven end to end through the bridge:
 - `/api/extractor/gradient-card-materials` list with
   `include_file_urls=true`, including the registered `material.json` and
   `stage_A_parameters.json` downloads.
+- `/api/extractor/extract-gradient-card-stage-a` from the existing Gradient
+  Extractor tab for standard raster captures, including the Stage A JSON
+  download and both warp PNG downloads through `/api/files/*`.
+- `/api/extractor/save-gradient-card-material` from the same tab; the saved
+  archive appears through the existing material-library list and download
+  routes. All writes stay in the MEMFS/session material tree.
 - `/api/extractor/material-recipe-preview` from the existing Recipe Query tab.
 - `/api/extractor/material-gamut/coverage` and
   `/api/extractor/material-gamut/contributions` from the existing Gamut
@@ -385,17 +429,23 @@ Proven end to end through the bridge:
 - `/api/calibration/generate` is reachable from the local Calibration Board
   tab. It fails at the native `neroued_3mf` writer boundary; the local runtime
   returns the real exception and no download/preview file is registered.
+- `/api/calibration/generate-single-stage-kit` is reachable from the existing
+  Gradient Generator tab. It builds the shared kit and stops at the same native
+  `neroued_3mf` writer boundary; the panel shows the real exception and no kit,
+  manifest or preview URL is registered.
 
 Recipe swatch generation reaches `/api/extractor/generate-material-swatch` and
 then fails at the native `neroued_3mf` writer boundary; the local runtime
 returns the real exception without registering a fake download.
 
-The Calibration Board, Extractor, Material Library, Recipe Query, Gamut
-Coverage and Solver Cache tabs are part of the local navigation. The existing
-calibration store/panel, extractor store, canvas, panel, material-library panel
-and material workbench panels run unchanged; the only LOCAL_ONLY change is the
-navigation/list gate removal. The calibration panel's Generate action keeps
-failing at the native writer; the ColorChecker standard-image path completes.
+The Calibration Board, Extractor, Material Library, Gradient Generator,
+Gradient Extractor, Recipe Query, Gamut Coverage and Solver Cache tabs are part
+of the local navigation. The existing calibration store/panel, extractor
+store, canvas, panel, material-library panel, gradient-card panels and material
+workbench panels run unchanged; the only LOCAL_ONLY changes are the
+navigation/list/tab gate removals. The calibration panel's Generate and the
+gradient generator keep failing at the native writer; the ColorChecker and
+gradient-card Stage A standard-image paths complete.
 
 The converter's existing 2D color editor is reachable from the local action bar.
 It opens the same `Color2DOverlay` used by the server page and calls the same
@@ -529,22 +579,32 @@ they are generic transport/runtime code, not per-feature adapters.
   gradient groups, layer images, editor-project export/restore and session-file
   cleanup, the recipe/gamut/cache route shapes, the native recipe-swatch
   writer failure, the ColorChecker reference/upload/detect/warp/calibrate/
-  confirm/release flow with JPEG/PNG downloads, and the calibration board
-  route's real `neroued_3mf` error without a download.
+  confirm/release flow with JPEG/PNG downloads, the calibration board
+  route's real `neroued_3mf` error without a download, the gradient-card
+  Stage A upload/extract/Stage A JSON/warp PNG/save/material-library flow, and
+  the single-stage kit route's real `neroued_3mf` error without a download.
 - `python -m pytest tests/test_colorchecker_resource_lifecycle_unit.py
   tests/test_colorchecker_adapter_unit.py
   tests/test_colorchecker_image_io_unit.py -q` covers the shared route and
   ColorChecker core behavior unchanged.
+- `python -m pytest tests/test_single_stage_unit.py
+  tests/test_single_stage_canary_integration_unit.py
+  tests/test_single_stage_pt2_canary_integration_unit.py
+  tests/test_stage_a_* tests/test_calibration_integration_unit.py -q` keeps
+  the single-stage/gradient-card route and core suites green.
 - `python -m pytest` for the preview/replace/editor and material route suites
   stays green.
-- `python scripts/run_vitest.py run src/wasmLocal/__tests__ src/__tests__/*calibration* src/__tests__/*colorchecker*`:
-  the local bridge adapter test covers the ColorChecker reference list, source
-  upload, detect/warp/calibrate form payloads and source/warp/calibrated/overlay
-  blob downloads.
+- `python scripts/run_vitest.py run src/wasmLocal/__tests__ src/__tests__/*gradient* src/__tests__/*single*`:
+  the local bridge adapter test covers gradient-card Stage A multipart uploads,
+  Stage A JSON/warp blob downloads, material-save fields, the saved archive
+  download and the single-stage kit's real 500 detail.
 - `pnpm exec tsc -b`, `pnpm build:local`, and
-  `node frontend/scripts/sync-wasm-local.mjs --check`. The wasm-local lock
-  records the regenerated `python-app.zip` for the generic error-detail change.
-- Chromium 156 CDP static harness on a fresh static port (`18999`, no API
-  proxy): the Calibration Board tab, the ColorChecker reference list, warp
-  preview, calibration metrics and confirmation in the dark theme, with zero
-  backend network requests.
+  `node frontend/scripts/sync-wasm-local.mjs --check`. This slice changes only
+  the local navigation/tab gates and tests, so the wasm-local lock is unchanged.
+- Chromium 156 CDP static harness on a fresh static port (`19007`, no API
+  proxy): the Gradient Generator tab showed the real `neroued_3mf` error with
+  no download; the Gradient Extractor tab ran a synthetic 3x2 dataset through
+  Stage A, displayed the RGB/hex/DeltaE00/RMSE/sample-box result, read the
+  Stage A JSON blob, saved the archive, and listed the saved profile in the
+  Material Library (83 profiles). The dark theme stayed active and the run made
+  zero backend network requests.
