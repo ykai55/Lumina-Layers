@@ -1,8 +1,14 @@
 import { zipSync } from "fflate";
 import { serializeProject } from "./archive";
+import {
+  browserRequest,
+  browserTransaction,
+  openBrowserDatabase,
+} from "./browserStorage";
 import { newProjectIdentity } from "./identity";
 import type { ProjectSnapshot } from "./types";
 import type { SaveOutcome } from "../utils/saveGeneratedFile";
+import { LOCAL_ONLY } from "../wasmLocal/localMode";
 
 export interface ProjectFileHandle {
   name: string;
@@ -51,23 +57,27 @@ export const nativeProjects = (window as unknown as { electronAPI?: { projects?:
 export interface OpenedProjectFile { bytes: Uint8Array; entry?: ProjectFileEntry; requestId?: string; handle?: ProjectFileHandle }
 
 async function database(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open("lumina-project-files-v1", 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("files", { keyPath: "fileEntryId" });
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
-  });
+  return openBrowserDatabase(
+    "lumina-project-files-v1",
+    1,
+    (db) => {
+      if (!db.objectStoreNames.contains("files")) {
+        db.createObjectStore("files", { keyPath: "fileEntryId" });
+      }
+    },
+    "The recent-project database",
+  );
 }
 async function catalogOperation<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await database();
   try {
-    return await new Promise<T>((resolve, reject) => {
-      const transaction = db.transaction("files", mode);
-      const request = action(transaction.objectStore("files"));
-      transaction.oncomplete = () => resolve(request.result);
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
-    });
+    const transaction = db.transaction("files", mode);
+    const done = browserTransaction(transaction);
+    const [result] = await Promise.all([
+      browserRequest(action(transaction.objectStore("files"))),
+      done,
+    ]);
+    return result;
   } finally { db.close(); }
 }
 export function listProjectFiles(): Promise<ProjectFileEntry[]> {
@@ -183,7 +193,10 @@ export async function saveProjectFile(snapshot: ProjectSnapshot, entry: ProjectF
       if (candidate.handle && await handle.isSameEntry(candidate.handle)) { sameEntry = candidate; break; }
     }
     const saved = await rememberProject(snapshot, { bytes, handle, entry: sameEntry });
-    return { persisted: Boolean(handle), entry: saved };
+    // In browser-local mode the IndexedDB catalog owns the saved bytes, so a
+    // completed catalog write is a real save even when the download fallback
+    // was used. The hybrid page still distinguishes a file write from a copy.
+    return { persisted: Boolean(handle) || LOCAL_ONLY, entry: saved };
   } catch (error) {
     // A completed writable is the save receipt. Losing the optional catalog
     // must not lose the handle or lie about the file that was just written.

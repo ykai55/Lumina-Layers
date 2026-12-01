@@ -546,6 +546,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
           </div>
         )}
       </header>
+      {LOCAL_ONLY && <ProjectWorkspace collapseWhenEmpty className={headerPaddingXClass} />}
       {LOCAL_ONLY && <LocalLutNav />}
       {!LOCAL_ONLY && !reproMode.enabled && <div inert={infoOpen} aria-hidden={infoOpen || undefined} className="shrink-0">
         <ProjectWorkspace className={headerPaddingXClass} style={

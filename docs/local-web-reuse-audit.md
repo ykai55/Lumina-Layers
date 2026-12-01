@@ -375,6 +375,11 @@ Remaining differences (verified):
   all-air material matrix.
 - Crop/edit: replacement regions, recipe overrides, free colours and colour
   remaps stay backend-only; `inspectLocalWasm` rejects them.
+- Project workspace: the existing center, save/open, recent catalog and revision
+  history are shared UI over generic IndexedDB stores; converter restore uses
+  the bridge preview and local LUT/template resources. Projects that require
+  native model-surface/vector geometry, RAW input, the vectorizer or a Workshop
+  runtime keep the real unsupported-workspace error.
 - SVG: the local path rejects SVG input; the backend rasterizer/vector engine
   is still not in the browser pipeline.
 - Predictive matching remains backend-only. The five-of-eight

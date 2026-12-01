@@ -1828,3 +1828,165 @@ def test_single_stage_kit_reports_the_native_writer_error_through_transport(
     assert "kit_download_url" not in body
     assert "preview_url" not in body
     assert "manifest_url" not in body
+
+
+def test_project_templates_revisions_and_workflow_checkpoints_through_transport(
+    tmp_path: Path,
+) -> None:
+    """Project data and checkpoint files use the same ASGI/file contract."""
+
+    from api.project_workflows import pack_workflow_session
+    from config import SUPPORTED_SLICERS
+    from core.projects.container import build_project_bytes
+    from core.projects.schema import ProjectSnapshot, WorkflowDocument
+
+    app = create_local_app()
+    responses = tmp_path / "responses"
+
+    template_path = tmp_path / "template.json"
+    template_path.write_text(
+        json.dumps(
+            {
+                "_lumina_template_slicer": SUPPORTED_SLICERS[0]["id"],
+                "layer_height": "0.12",
+            }
+        ),
+        encoding="utf-8",
+    )
+    captured = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/projects/templates",
+                responses,
+                files=[
+                    {
+                        "field": "template",
+                        "filename": "template.json",
+                        "content_type": "application/json",
+                        "path": str(template_path),
+                    }
+                ],
+            ),
+        )
+    )
+    assert captured["status"] == 200
+    template = json.loads(_body(captured))
+    assert template["template_id"].startswith("project:")
+
+    loaded = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "GET",
+                f"/api/projects/templates/{template['template_id']}",
+                responses,
+            ),
+        )
+    )
+    assert loaded["status"] == 200
+    assert json.loads(_body(loaded))["layer_height"] == "0.12"
+
+    snapshot = ProjectSnapshot.new(
+        name="Bridge project",
+        workflow_kinds=("converter",),
+        documents=(
+            WorkflowDocument(
+                document_id="converter.main",
+                kind="converter",
+                schema_version=2,
+                payload={"name": "Bridge project"},
+            ),
+        ),
+    )
+    project_bytes = build_project_bytes(snapshot)
+    revision_path = tmp_path / "revision.lum"
+    revision_path.write_bytes(project_bytes)
+    frozen = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/projects/revisions",
+                responses,
+                files=[
+                    {
+                        "field": "project",
+                        "filename": "revision.lum",
+                        "content_type": "application/zip",
+                        "path": str(revision_path),
+                    }
+                ],
+            ),
+        )
+    )
+    assert frozen["status"] == 200
+    revision = json.loads(_body(frozen))
+    assert revision["project_id"] == snapshot.project_id
+    assert revision["revision_id"] == snapshot.revision_id
+
+    from api.project_export import revision_bytes
+
+    assert revision_bytes(revision["file_id"], file_registry) == project_bytes
+
+    params_path = tmp_path / "stage_a_params.json"
+    params_path.write_text('{"version": 1}', encoding="utf-8")
+    checkpoint = pack_workflow_session(
+        "single-stage",
+        {
+            "single_stage_dataset_summary": {"files": 1},
+            "stage_a_params_path": str(params_path),
+        },
+    )
+    checkpoint_path = tmp_path / "checkpoint.zip"
+    checkpoint_path.write_bytes(checkpoint)
+    restored = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/projects/workflows/single-stage",
+                responses,
+                files=[
+                    {
+                        "field": "checkpoint",
+                        "filename": "checkpoint.zip",
+                        "content_type": "application/zip",
+                        "path": str(checkpoint_path),
+                    }
+                ],
+            ),
+        )
+    )
+    assert restored["status"] == 200
+    restored_data = json.loads(_body(restored))
+    assert restored_data["session_id"]
+    params_download = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "GET",
+                restored_data["urls"]["stage_a_params_path"],
+                responses,
+            ),
+        )
+    )
+    assert params_download["status"] == 200
+    assert _body(params_download) == params_path.read_bytes()
+
+    recaptured = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "GET",
+                f"/api/projects/workflows/single-stage/{restored_data['session_id']}",
+                responses,
+            ),
+        )
+    )
+    assert recaptured["status"] == 200
+    with zipfile.ZipFile(io.BytesIO(_body(recaptured))) as archive:
+        header = json.loads(archive.read("checkpoint.json"))
+        assert header["kind"] == "single-stage"
+        assert header["fields"]["single_stage_dataset_summary"] == {"files": 1}

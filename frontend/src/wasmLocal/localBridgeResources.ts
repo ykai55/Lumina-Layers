@@ -12,11 +12,25 @@
 
 import type { ConverterState } from "../stores/converter/types";
 import { boundProjectResources } from "../stores/converter/project";
+import { listLocalLutCatalog } from "./localLutCatalog";
 import { getLocalLutFile } from "./localLutStorage";
 
 export interface LocalBridgePreviewResources {
   lut: File | null;
   materials: File | null;
+}
+
+/** Read an IndexedDB LUT by the display name used in project checkpoints. */
+export async function readLocalProjectLut(name: string): Promise<File | null> {
+  const match = (await listLocalLutCatalog()).find(
+    (entry) => entry.displayName === name,
+  );
+  if (!match) return null;
+  const stored = await getLocalLutFile(match.entry.id);
+  if (!stored) return null;
+  return new File([stored.bytes], stored.entry.fileName, {
+    type: "application/octet-stream",
+  });
 }
 
 /** Resolve the resource files the existing preview route expects. */

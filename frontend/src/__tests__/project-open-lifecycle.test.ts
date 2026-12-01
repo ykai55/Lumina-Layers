@@ -59,6 +59,21 @@ it.each(["file", "recovery"] as const)("activates %s with the correct save point
   expect(useWidgetStore.getState().activeTab).toBe("converter");
 });
 
+it("keeps the saved file entry when restoring a revision of that project", async () => {
+  const next = snapshot();
+  const entry: files.ProjectFileEntry = {
+    fileEntryId: "saved-file", ...next.manifest, thumbnail: undefined, lastOpenedAt: next.manifest.modifiedAt, pinned: false,
+  };
+  vi.spyOn(files, "rememberProject").mockResolvedValue(entry);
+  useProjectUi.setState({ entry });
+  await recoverProject({ key: "draft", projectId: next.project.projectId, revisionId: next.project.revisionId,
+    savedAt: next.manifest.modifiedAt, snapshot: next });
+  expect(useProjectUi.getState().entry).toBe(entry);
+  expect(useProjectSessionStore.getState()).toMatchObject({
+    status: "idle", activeProjectId: next.project.projectId, dirty: true, savedRevisionId: null,
+  });
+});
+
 it("keeps the current project identity when adapter restoration fails", async () => {
   const before = useProjectSessionStore.getState();
   vi.mocked(projectAdapterRegistry.restore).mockRejectedValueOnce(new Error("restore failed"));

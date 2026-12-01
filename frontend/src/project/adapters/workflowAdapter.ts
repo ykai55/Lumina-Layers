@@ -6,7 +6,7 @@ import { captureProjectSettings, PROJECT_SETTING_KEYS } from "../../stores/conve
 import { DEFAULT_SETTINGS } from "../../stores/settingsStore";
 import { fileAsset, projectFile } from "../assets";
 import { decodeStructuredClone, encodeStructuredClone } from "../structuredCloneCodec";
-import { captureProjectTemplate, restoreProjectTemplate } from "../resources";
+import { captureProjectTemplate, resolveProjectLutSource, restoreProjectTemplate } from "../resources";
 import { setWorkflowRuntime, workflowHeaders, workflowRuntime, workflowSettings, type WorkflowRuntime } from "../workflowRuntime";
 import type { JsonObject, JsonValue, ProjectAsset, ProjectSnapshot, WorkflowDocument } from "../types";
 import { assertRestoreIsCurrent, type PreparedProjectRestore, type ProjectAdapter, type ProjectRestoreContext } from "./types";
@@ -117,12 +117,12 @@ export function createWorkflowAdapter<S extends object>(spec: WorkflowSpec<S>): 
       payload.colorchecker[key] = await add(new File([result.data], "calibrated.png", { type: "image/png" }), "resource");
     }
     for (const name of [...new Set(spec.lutNames?.(state) ?? [])].filter(Boolean)) {
-      let file = workflowRuntime(spec.kind)?.lutFiles[name];
-      if (!file) {
-        const response = await apiClient.post<Blob>("/lut/project-source", { source_kind: "legacy_single", lut_name: name }, { headers: workflowHeaders(spec.kind), responseType: "blob" });
-        file = new File([response.data], "source.lut.zip", { type: "application/zip" });
-      }
-      payload.luts[name] = await add(file, "resource");
+      const file = await resolveProjectLutSource(
+        name,
+        workflowRuntime(spec.kind)?.lutFiles[name],
+        workflowHeaders(spec.kind),
+      );
+      if (file) payload.luts[name] = await add(file, "resource");
     }
     return { document: { documentId: `${spec.kind}.main`, kind: spec.kind, schemaVersion: 2, payload: payload as unknown as JsonObject, inputRevisionIds: [], resourceRefs: assets.map((asset) => asset.assetId), requiredCapabilities: [`workflow.${spec.kind}-v2`] }, assets };
   }

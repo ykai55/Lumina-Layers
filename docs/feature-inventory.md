@@ -46,7 +46,7 @@ session does not infer status from the old "current state" wording.
 | P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors, auto color detection, backing infill, auto dynamic range, separate backing, precise matching, Hue protection and the backend 10 px/mm high-fidelity grid done; 30-layer unlock open |
 | P0-5 local 3D preview | Done |
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
-| P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
+| P1-7 project import/export | Done: browser `.lum` import and export, the existing project workspace mounted in `LOCAL_ONLY`, recent-project storage, revision history with restore, and reload persistence using generic IndexedDB project/revision stores. Converter restore uses the shared adapter and bridge preview; local LUT/template assets are bound or re-imported as normal project resources. Projects with native model-surface, vector, RAW or Workshop content remain outside the local subset. |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
 | P1-9 LUT management + five-color | Done: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/5/6/8-color LUT apply, including 5-Color Extended (2468) with six-layer air-padded recipes, run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; Precise color matching (LUT-constrained quantization) and Hue protection use the same shared `LuminaImageProcessor` call as the backend, with the controls persisted in `.lum` and batch manifests. LUT Manager merge, LUT Compare and LUT Details run against the browser-local library through the shared `LUTMerger`/`LUTManager` in Pyodide, and merged LUTs are saved back to IndexedDB as self-describing files. The existing Five-Color Query tab stages the selected local LUT through the existing `/api/lut/upload` route and then loads base colors, queries recipe indices, matches a target hex and generates recipe swatches through the real `/api/five-color/*` routes; the vendored `neroued_3mf` writer produces the swatch package. |
 | P1-10 Orca/other targets + custom templates | Partial: OrcaSlicer targets for the Bambu Lab registry subset and browser-local custom 3MF templates work through the shared FatCat adapter (A11); other OrcaSlicer machine families remain open |
@@ -127,7 +127,7 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 | Multiple images / batch | The existing batch file list runs sequentially in the local page; one Production 3MF per successful image, a `manifest.json` with per-file status/errors, and a nested ZIP for separate-backing images | Local now | JS queue + Pyodide/WASM | None |
 | Width, height, aspect, pixel density | Works in the local page | Local now | JS + Pyodide | None |
 | `.lum` project import | Browser parser and LOCAL_ONLY import of the primary image, embedded materials, dimensions, colour layers and Bambu device; parser lives in `frontend/src/wasmLocal` | Local now | JS + fflate | None |
-| `.lum` project export/save | LOCAL_ONLY writes the supported converter subset as a content-addressed `.lum` ZIP, reusing an imported material archive or building one from the offline catalog; revision history and the project workspace remain backend `/projects` | Local now (export only) | JS + fflate + Web Crypto | Local backend for revisions |
+| `.lum` project export/save | LOCAL_ONLY writes the supported converter subset as a content-addressed `.lum` ZIP, reusing an imported material archive or building one from the offline catalog. The existing project workspace saves through the same serializer and keeps the archive plus revision snapshots in IndexedDB; the toolbar and revision history survive a reload | Local now | JS + fflate + Web Crypto + IndexedDB | None for browser-local projects |
 | Production 3MF export | Works for the local four-, six-, and eight-material paths | Local now | Rust/WASM `neroued-3mf` + Pyodide FatCat + shared Python mesher | None |
 | Custom 3MF template / project embed | Browser-local template library imports, selects and applies project 3MF settings through the shared FatCat template policy; `.lum` exports embed the template settings | Local now | IndexedDB + Pyodide FatCat | None; the local `.lum` envelope is not accepted by the hybrid workspace |
 | Slicer detection, open, GUI slicing | Backend/Electron and external applications | External only | BambuStudio / OrcaSlicer | External application |
@@ -191,7 +191,7 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 | Printer, nozzle and build-plate selection | Compact BambuStudio picker in the local action bar; the hybrid app still uses `/api/system` | Local now | Bundled static subset of `machine_registry/registry.json` | None |
 | Batch / multiple images | Runs the existing multi-image list sequentially on the shared worker pair and writes `lumina-local-batch-<timestamp>.zip`; failures stay in `manifest.json` and successful outputs remain | Local now | Sequential JS queue + workers + fflate | None |
 | Project import | LOCAL_ONLY accepts a `.lum` file in the existing uploader, parses it with fflate and maps the supported converter subset | Local now (import) | JS + fflate | None |
-| Project save/load/revisions | LOCAL_ONLY exports the supported converter subset as `.lum`; save targets, revision history and the full project workspace remain backend `/projects` | Local now (export) / backend for revisions | JS + backend project storage | Local backend |
+| Project save/load/revisions | The existing project workspace is mounted in `LOCAL_ONLY`; saves write `.lum` bytes and revision snapshots to generic IndexedDB stores, the recent list and revision history survive reload, and restore reuses the shared project adapters. Converter restore uses the bridge preview and binds local LUT/template resources | Local now | JS + IndexedDB + Pyodide bridge | None for browser-local projects; native model/vector/Workshop project content remains blocked |
 | Project sharing / contribution | Community/contribution service | External only | HTTP | Contribution service |
 | Custom 3MF template | Browser-local IndexedDB library imports a project 3MF through the shared template parser; export applies the template through the shared FatCat policy and `.lum` embeds its settings | Local now | IndexedDB + Pyodide FatCat | None; hybrid `.lum` template restore is not supported for the local envelope |
 | Embedded project materials | Imported `.lum` projects bind the embedded `materials.zip` as the generation resource; local export reuses it instead of rebuilding from the catalog | Local now (import/export) | JS zip + Pyodide | None |
@@ -351,9 +351,21 @@ optional enhancements, not prerequisites.
      an imported material archive, otherwise it builds the ZIP from the offline
      material catalog. It uses SHA-256 content-addressed resources and makes no
      backend request.
-   - Revision history, save targets, cloud project storage and the full project
-     workspace remain backend/hybrid work.
-   - Local project persistence and a local project workspace are still open.
+   - The existing project workspace is mounted in `LOCAL_ONLY`. The recent
+     project list, saved `.lum` bytes and revision history live in generic
+     IndexedDB stores keyed by `projectId` and `projectId:revisionId`; a
+     browser-local catalog write counts as a persisted save. The project center
+     lists revisions and restores them through the same shared adapter path as
+     opening a file.
+   - Converter restore uses the real `/api/convert/preview` bridge when the
+     snapshot had a preview. A browser-local LUT is bound as the normal
+     `project_lut` resource, a browser template is stored as the project
+     template asset and re-imported into the local template library, and
+     selected materials use the browser material bundle. Extractor and
+     single-stage checkpoints restore through `/api/projects/workflows`.
+   - Projects that need native model surface, vector geometry, RAW input,
+     vectorizer or Workshop runtimes keep the real unsupported-workspace error;
+     they are not replaced by a local implementation.
 8. **Batch and multi-image queue**
    - Done: the existing multi-image batch state runs inside the local page
      without a backend. Each file is planned against the same material/settings
@@ -454,7 +466,7 @@ optional enhancements, not prerequisites.
 | `local-device` | P0-3 static device profiles and picker | P0 | None |
 | `local-fixes` | P0-4 material-source controls are wired; LUT precision/Hue are wired through the shared matcher/quantizer; 30-layer exact/sampling remains P1-6 | P0 | P1-9 merge/compare and five-color query |
 | `local-colors` | P1-6 6/8 correctness with limited layers | P1 | Local preview/validation harness |
-| `local-project` | P1-7 project import/export: `.lum` import and local export landed; revisions and the project workspace open | P1 | `.lum` parser + local persistence |
+| `local-project` | P1-7 project import/export: `.lum` import/export, project workspace, IndexedDB save/list/open and revision history/restore are local; native model/vector/RAW/Workshop project content remains blocked | P1 | Project/IndexedDB + Pyodide bridge |
 | `local-lut` | P1-9 LUT management + five-color | P1 | LUT bundle/local storage |
 | `local-geometry` | P2-11 geometry ports | P2 | Preview/3MF validation |
 | `local-vector` | P2-12/14 vector input and vectorizer | P2 | Native/WASM build work |

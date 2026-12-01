@@ -22,10 +22,12 @@ import EditorHistoryControls from "./EditorHistoryControls";
 import ProjectDeviceDialog from "./ProjectDeviceDialog";
 import { availableRecoveries } from "../../project/recentProjects";
 import { projectErrorMessage } from "../../project/errors";
+import { LOCAL_ONLY } from "../../wasmLocal/localMode";
 
 type Choice = "save" | "discard" | "cancel";
+const LOCAL_PROJECT_KINDS = new Set(["converter", "calibration", "extractor", "single-stage", "five-color", "lut-manager", "lut-compare", "lut-details"]);
 const DEV_RELOAD_ENTRY = "lumina-dev-reload-entry";
-export default function ProjectWorkspace({ children, className = "px-4", style }: { children?: ReactNode; className?: string; style?: CSSProperties }) {
+export default function ProjectWorkspace({ children, className = "px-4", style, collapseWhenEmpty = false }: { children?: ReactNode; className?: string; style?: CSSProperties; collapseWhenEmpty?: boolean }) {
   const { t } = useI18n();
   const ui = useProjectUi();
   const activeTab = useWidgetStore((state) => state.activeTab);
@@ -194,10 +196,13 @@ export default function ProjectWorkspace({ children, className = "px-4", style }
   const showProjectToolbar =
     catalogKind === null && activeTab !== "material-library" && activeTab !== "lut-library";
   const panel = "m-auto rounded-2xl border panel-divider bg-[var(--surface-panel-strong)] p-6 text-slate-900 dark:text-slate-100 backdrop:bg-slate-950/50";
+  const currentProjectId = ui.entry?.projectId ?? ui.draftId;
+  const revisions = ui.recoveries.filter((record) => record.projectId === currentProjectId);
+  const showToolbar = !collapseWhenEmpty || Boolean(catalogKind || showProjectToolbar || children);
   return <>
     <ProjectResourceLeases />
     {deviceKind && <ProjectDeviceDialog kind={deviceKind} onClose={() => setDeviceKind(null)} />}
-    <div ref={toolbarRow} data-testid="workspace-toolbar" style={style} className={`relative z-40 flex min-h-11 shrink-0 items-center gap-4 border-b panel-divider bg-slate-200 py-1 dark:bg-slate-950 ${className}`}>
+    {showToolbar && <div ref={toolbarRow} data-testid="workspace-toolbar" style={style} className={`relative z-40 flex min-h-11 shrink-0 items-center gap-4 border-b panel-divider bg-slate-200 py-1 dark:bg-slate-950 ${className}`}>
       <div data-testid="sub-tab-row" className={`flex min-w-0 flex-1 items-center ${subTabRowJustifyClass(alignment)}`}>{children}</div>
       {(catalogKind || showProjectToolbar) && (
         <div ref={toolbarActions} className="flex shrink-0 items-center gap-2">
@@ -211,14 +216,14 @@ export default function ProjectWorkspace({ children, className = "px-4", style }
           )}
         </div>
       )}
-    </div>
+    </div>}
     {(sharing.error || session.lastError || ui.recoveryError) && <div role="alert" className="flex items-center gap-3 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-100"><span className="flex-1">{sharing.error || (projectError && <>{projectErrorMessage(projectError, t)}<details className="mt-1 text-xs"><summary className="cursor-pointer">{t("project_error_details")}</summary><p className="mt-1 break-words">{projectError}</p></details></>)}</span><Button label={t("common_close")} size="sm" variant="ghost" onClick={() => { sharing.dismissError(); useProjectSessionStore.getState().setStatus("idle"); useProjectUi.setState({ recoveryError: null }); }} /></div>}
     <TransientBanner message={sharing.notice} onDismiss={sharing.dismissNotice} />
     <dialog ref={center} aria-label={t(creating ? "project_new" : "project_center")} className={`${panel} ${creating ? "w-[min(28rem,92vw)]" : "w-[min(60rem,92vw)]"} max-h-[88vh]`} onCancel={() => useProjectUi.setState({ centerOpen: false })}>
       <div className="mb-6 flex items-start justify-between gap-4"><div className="min-w-0"><h2 className="text-2xl font-semibold tracking-tight">{t(creating ? "project_new" : "project_center")}</h2>{!creating && <p className="mt-2 text-sm text-[var(--surface-text-muted)]">{t("project_center_detail")}</p>}</div><Button label={t("common_close")} className="shrink-0" variant="ghost" onClick={() => useProjectUi.setState({ centerOpen: false })} /></div>
       {creating ? <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (!busy) perform(() => guard(() => newProject(newKind, newName || t("project_untitled")))); }}>
         <label className="block space-y-2 text-sm"><span>{t("project_name")}</span><input autoFocus value={newName} onChange={(event) => setNewName(event.target.value)} className={`${workstationInputClass} w-full`} disabled={busy} /></label>
-        <label className="block space-y-2 text-sm"><span>{t("project_workflow")}</span><select value={newKind} onChange={(event) => setNewKind(event.target.value)} className={`${workstationInputClass} w-full`} disabled={busy}>{Object.keys(PROJECT_TABS).filter((kind) => projectAdapterRegistry.get(kind)).map((kind) => <option key={kind} value={kind}>{t(`project_kind_${kind}`)}</option>)}</select></label>
+        <label className="block space-y-2 text-sm"><span>{t("project_workflow")}</span><select value={newKind} onChange={(event) => setNewKind(event.target.value)} className={`${workstationInputClass} w-full`} disabled={busy}>{Object.keys(PROJECT_TABS).filter((kind) => projectAdapterRegistry.get(kind) && (!LOCAL_ONLY || LOCAL_PROJECT_KINDS.has(kind))).map((kind) => <option key={kind} value={kind}>{t(`project_kind_${kind}`)}</option>)}</select></label>
         <Button label={t("project_create")} type="submit" variant="primary" className="w-full" disabled={busy} />
       </form> : <div className="grid gap-6 md:grid-cols-[15rem_1fr]">
         <div className="space-y-5 border-b panel-divider pb-5 md:border-b-0 md:border-r md:pr-5">
@@ -228,6 +233,22 @@ export default function ProjectWorkspace({ children, className = "px-4", style }
             <Button label={t("project_export_bundle")} className="w-full" disabled={busy} onClick={() => perform(exportCurrentProject)} />
             <p className="break-all text-xs text-[var(--surface-text-muted)]">{ui.entry?.path ?? (ui.entry?.handle?.name || t("project_location_unsaved"))}</p>
             <Button label={t("project_device_settings")} className="w-full" disabled={busy} onClick={() => { useProjectUi.setState({ centerOpen: false }); setDeviceKind(activeWorkflow()); }} />
+          </section>
+          <section data-testid="project-revisions" className="space-y-2 border-t panel-divider pt-5">
+            <h3 className="font-semibold">{t("project_revisions")}</h3>
+            <p className="text-xs leading-5 text-[var(--surface-text-muted)]">{t("project_revision_detail")}</p>
+            <div className="max-h-48 space-y-1 overflow-auto">
+              {revisions.length ? revisions.map((record) => {
+                const currentRevision = record.revisionId === session.savedRevisionId;
+                return <div key={record.key} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-[var(--surface-well)]">
+                  <div className="min-w-0">
+                    <div className="truncate font-medium">{new Date(record.savedAt).toLocaleString()}</div>
+                    <div className="truncate text-[var(--surface-text-muted)]">{record.revisionId.slice(0, 12)}{currentRevision ? ` · ${t("project_revision_current")}` : ""}</div>
+                  </div>
+                  <Button label={t("project_restore")} variant="ghost" size="sm" disabled={busy || (currentRevision && !session.dirty)} onClick={() => perform(() => guard(() => recoverProject(record)))} />
+                </div>;
+              }) : <div className="rounded-lg border border-dashed panel-divider px-3 py-4 text-center text-xs text-[var(--surface-text-muted)]">{t("project_no_revisions")}</div>}
+            </div>
           </section>
           <div className="border-t panel-divider pt-5"><Button label={t("project_new")} className="w-full" disabled={busy} onClick={showNew} /></div>
         </div>

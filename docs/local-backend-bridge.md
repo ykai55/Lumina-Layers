@@ -7,12 +7,12 @@ Pyodide through one generic ASGI transport. Puzzle layout preview, the converter
 preview route, preview-cache editing, the LUT extractor, the material library,
 the material recipe/gamut/cache workbench, the Calibration/ColorChecker
 standard-image path, the gradient-card Stage A extract/save path, the native
-`neroued_3mf` writer and the five-color query/swatch routes run end to end from
-the existing stores. Calibration boards, single-stage kits, puzzle pieces,
-material recipe swatches and five-color swatches now write real 3MF files
-through the same backend writer code. Full feature migration is not complete.
-RAW camera input and the remaining native geometry/vector dependencies are
-still blocked.
+`neroued_3mf` writer, the five-color query/swatch routes and the project
+workspace/revision data routes run end to end from the existing stores.
+Calibration boards, single-stage kits, puzzle pieces, material recipe swatches
+and five-color swatches now write real 3MF files through the same backend writer
+code. Full feature migration is not complete. RAW camera input and the
+remaining native geometry/vector dependencies are still blocked.
 
 ## WASM coverage
 
@@ -425,6 +425,55 @@ reported success and the Material Library listed 83 profiles including that
 archive. The dark theme stayed active and the run made zero `/api`, `/health`,
 `/convert` or `/extractor` network requests.
 
+Project workspace and revisions through the real ASGI app:
+
+1. `ProjectWorkspace`, `ProjectToolbar`, `ProjectResourceLeases`,
+   `ProjectDeviceDialog` and the existing project/revision stores are mounted
+   in `LOCAL_ONLY`; there is no browser-only project page or second adapter.
+2. `frontend/src/project/browserStorage.ts` provides the generic IndexedDB
+   transaction helpers. The existing recent-project catalog
+   (`lumina-project-files-v1`) and revision store
+   (`lumina-project-recovery-v1`) keep their record shapes and keys. A project
+   is keyed by `projectId`; each revision is keyed by `projectId:revisionId`.
+   Browser-local saves treat a completed catalog write as persisted, so the
+   project toolbar, references and revision history survive a page reload.
+3. Converter saving uses the shared `captureCurrentProject()` and `.lum`
+   serializer. In local mode a selected IndexedDB LUT is bound as the normal
+   `project_lut` file, and selected materials use the existing browser material
+   bundle. A browser template is written into the project as its normal
+   template asset and imported back into the local template library on restore.
+4. Opening a saved project runs the same shared converter adapter. Restore
+   creates a real `/api/convert/preview` session when the saved snapshot had a
+   preview; version restore reuses the same adapter and keeps the catalog entry
+   bound to the project. Extractor and single-stage checkpoints use
+   `/api/projects/workflows/{kind}` and their downloads use the normal
+   `/api/files` blob rewrite.
+5. Project center "Revision history" lists the persisted snapshots. Restoring
+   an older one runs the same transaction/rollback path as opening a file; the
+   next save appends a new revision. The revision cap is 24 per project, and a
+   failed catalog write never claims a persisted save.
+
+Measured Chromium 156 CDP run on a fresh static port (`19321`, no API proxy,
+dark theme) using the existing UI:
+
+- created a converter project, uploaded a raster source, saved at `88 mm`,
+  then saved a second revision at `66 mm`; revision history showed 1 and then 2
+  snapshots;
+- restored the older revision, verified the width returned to `88.0 mm`, and
+  saved it as a new revision;
+- reloaded the page, confirmed the recent-project entry and all 4 revisions
+  were still in IndexedDB, reopened the project and verified the converter width
+  and image returned;
+- the page-level fetch/XHR probe and CDP `Network.requestWillBeSent` recorded
+  zero `/api`, `/health`, `/convert` or `/extractor` network requests. The only
+  runtime request family was `/wasm-local/*`.
+
+Blocked project content keeps the real error instead of a local substitute: a
+project whose converter document requires native model surface or vector
+geometry, an SVG/RAW/vectorizer asset or a Workshop runtime is outside the local
+subset. The project reader reports the unsupported workspace; it does not
+reimplement those native paths.
+
 ## Native 3MF writing through the bridge
 
 The writer wheel makes the existing writer routes produce real 3MF archives
@@ -547,6 +596,13 @@ Proven end to end through the bridge:
 - `/api/convert/generate-puzzle` from the existing converter page. Enabling
   puzzle mode makes the normal preview and Generate actions create a bridge
   preview session and call this route; the 3MF has one assembly per piece.
+- `/api/projects/templates` GET/POST, `/api/projects/revisions`,
+  `/api/projects/workflows/{kind}` GET/POST, `/api/projects/lut-context` and
+  `/api/projects/colorchecker` from the existing project workspace. Revision
+  files stay private and are consumed by the generation route for embedding;
+  workflow restores rebuild sessions and their normal `/api/files` downloads.
+- `/api/system/printers` and `/api/system/slicers` for the existing project
+  device dialog.
 
 The Calibration Board, Extractor, Material Library, Gradient Generator,
 Gradient Extractor, Recipe Query, Five-Color, Gamut Coverage and Solver Cache
@@ -588,8 +644,6 @@ file/worker shims, but they still need route-by-route parity checks:
 - `/api/extractor/colorchecker-reference-normalize` for a browser-parsed custom
   xlsx reference; it uses the same NumPy color conversions as the proven
   standard-image routes and only needs a route-parity check.
-- `/api/projects/*` paths that only validate/read/write project documents and
-  session files; generated-file embedding depends on the writer.
 - `/api/system/*` metadata/read-only paths; platform/process diagnostics may
   return unavailable values through the generic shims.
 
@@ -728,6 +782,20 @@ they are generic transport/runtime code, not per-feature adapters.
   600 px. Zero `/api`, `/health`, `/convert` or `/extractor` network requests
   were observed in the page fetch/XHR probe and CDP
   `Network.requestWillBeSent`.
+- `python -m pytest tests/test_local_runtime_unit.py -q` also covers project
+  template capture/restore, private revision creation and `revision_bytes`,
+  single-stage checkpoint restore with an 8-hour download, and checkpoint
+  re-capture through the transport.
+- `python scripts/run_vitest.py run src/wasmLocal/__tests__ src/__tests__/*project* src/__tests__/*workspace*`
+  covers the project adapter, recent-project catalog, revision store, converter
+  local resources and the local backend adapter; the slice ran 293 tests across
+  30 files. `local-project-workspace.test.ts` reopens the catalog and revision
+  database in place to verify project and revision bytes survive a reload.
+- Chromium 156 CDP on fresh static port `19321` (no API proxy, dark theme)
+  created and saved two project revisions, restored the older one, saved it,
+  reloaded, reopened the project and kept 4 revisions. The restored converter
+  width was `88.0 mm`; zero `/api`, `/health`, `/convert` or `/extractor`
+  network requests were observed.
 - The same converter UI generated the five-color swatch through
   `/api/five-color/generate-swatch` after uploading the IndexedDB LUT through
   the existing `/api/lut/upload` route; the 31,978-byte 3MF passed the same

@@ -731,4 +731,78 @@ describe("local backend adapter", () => {
       "GET /api/files/puzzle-3mf",
     ]);
   });
+
+  it("sends project archives and reads workflow checkpoints through the same adapter", async () => {
+    const checkpoint = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
+    const request = vi
+      .spyOn(localBackendClient, "request")
+      .mockImplementation(async (sent) => {
+        if (sent.path.startsWith("/api/projects/workflows/")) {
+          return response({
+            headers: [["content-type", "application/zip"]],
+            body: checkpoint.buffer,
+            bodyLength: checkpoint.byteLength,
+          });
+        }
+        return response({
+          body: new TextEncoder().encode(
+            JSON.stringify({
+              file_id: "revision-file",
+              project_id: "project-1",
+              revision_id: "revision-1",
+            }),
+          ).buffer,
+        });
+      });
+
+    const revisionForm = new FormData();
+    revisionForm.append(
+      "project",
+      new File([new Uint8Array([1, 2, 3])], "revision.lum", {
+        type: "application/zip",
+      }),
+    );
+    const revision = await createLocalBackendAdapter()(
+      config({
+        url: "/projects/revisions",
+        data: revisionForm,
+        headers: new AxiosHeaders(),
+      }),
+    );
+    expect(revision.data).toEqual({
+      file_id: "revision-file",
+      project_id: "project-1",
+      revision_id: "revision-1",
+    });
+    expect(request.mock.calls[0][0]).toMatchObject({
+      method: "POST",
+      path: "/api/projects/revisions",
+      files: [
+        {
+          field: "project",
+          filename: "revision.lum",
+          contentType: "application/zip",
+        },
+      ],
+    });
+
+    const checkpointResponse = await createLocalBackendAdapter()(
+      config({
+        url: "/projects/workflows/single-stage/session-1",
+        method: "get",
+        data: undefined,
+        responseType: "blob",
+        headers: new AxiosHeaders(),
+      }),
+    );
+    expect(request.mock.calls[1][0]).toMatchObject({
+      method: "GET",
+      path: "/api/projects/workflows/single-stage/session-1",
+    });
+    expect(checkpointResponse.data).toBeInstanceOf(Blob);
+    expect((checkpointResponse.data as Blob).type).toBe("application/zip");
+    expect(
+      new Uint8Array(await (checkpointResponse.data as Blob).arrayBuffer()),
+    ).toEqual(checkpoint);
+  });
 });

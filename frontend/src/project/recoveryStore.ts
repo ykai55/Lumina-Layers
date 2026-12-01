@@ -1,3 +1,10 @@
+import {
+  browserDelete,
+  browserGet,
+  browserGetAll,
+  browserPut,
+  openBrowserDatabase,
+} from "./browserStorage";
 import type { ProjectSnapshot } from "./types";
 
 const DATABASE_NAME = "lumina-project-recovery-v1";
@@ -35,24 +42,43 @@ export class RecoveryStorageError extends Error {
   }
 }
 
+function storageError(
+  code: RecoveryStorageErrorCode,
+  message: string,
+  error: unknown,
+): RecoveryStorageError {
+  const name =
+    typeof error === "object" && error !== null && "name" in error
+      ? String((error as { name?: unknown }).name)
+      : "";
+  return new RecoveryStorageError(
+    code === "save-failed" && name === "QuotaExceededError"
+      ? "quota-exceeded"
+      : code,
+    message,
+    { cause: error },
+  );
+}
+
 function openDatabase(): Promise<IDBDatabase> {
-  if (typeof indexedDB === "undefined") {
-    return Promise.reject(
-      new RecoveryStorageError("unavailable", "IndexedDB is unavailable"),
+  return openBrowserDatabase(
+    DATABASE_NAME,
+    DATABASE_VERSION,
+    (db) => {
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, { keyPath: "key" });
+      }
+    },
+    "The project recovery database",
+  ).catch((error) => {
+    if (error instanceof RecoveryStorageError) throw error;
+    throw storageError(
+      error instanceof Error && /unavailable/i.test(error.message)
+        ? "unavailable"
+        : "open-failed",
+      "Recovery database could not be opened",
+      error,
     );
-  }
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-    request.onerror = () =>
-      reject(
-        new RecoveryStorageError("open-failed", "Recovery database could not be opened", {
-          cause: request.error,
-        }),
-      );
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(STORE_NAME, { keyPath: "key" });
-    };
-    request.onsuccess = () => resolve(request.result);
   });
 }
 
@@ -68,23 +94,9 @@ export async function saveRecoverySnapshot(
     snapshot,
   };
   try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(STORE_NAME, "readwrite");
-      const failure = () => {
-        const error = transaction.error;
-        const code: RecoveryStorageErrorCode =
-          error?.name === "QuotaExceededError" ? "quota-exceeded" : "save-failed";
-        reject(
-          new RecoveryStorageError(code, "Recovery snapshot could not be saved", {
-            cause: error,
-          }),
-        );
-      };
-      transaction.onerror = failure;
-      transaction.onabort = failure;
-      transaction.oncomplete = () => resolve();
-      transaction.objectStore(STORE_NAME).put(record);
-    });
+    await browserPut(db, STORE_NAME, record);
+  } catch (error) {
+    throw storageError("save-failed", "Recovery snapshot could not be saved", error);
   } finally {
     db.close();
   }
@@ -95,24 +107,17 @@ export async function loadRecoverySnapshot(
   revisionId: string,
 ): Promise<RecoveryRecord | null> {
   const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const request = db
-      .transaction(STORE_NAME, "readonly")
-      .objectStore(STORE_NAME)
-      .get(projectId + ":" + revisionId);
-    request.onerror = () => {
-      db.close();
-      reject(
-        new RecoveryStorageError("read-failed", "Recovery snapshot could not be read", {
-          cause: request.error,
-        }),
-      );
-    };
-    request.onsuccess = () => {
-      db.close();
-      resolve((request.result as RecoveryRecord | undefined) ?? null);
-    };
-  });
+  try {
+    return await browserGet<RecoveryRecord>(
+      db,
+      STORE_NAME,
+      projectId + ":" + revisionId,
+    );
+  } catch (error) {
+    throw storageError("read-failed", "Recovery snapshot could not be read", error);
+  } finally {
+    db.close();
+  }
 }
 
 export async function removeRecoverySnapshot(
@@ -121,23 +126,13 @@ export async function removeRecoverySnapshot(
 ): Promise<void> {
   const db = await openDatabase();
   try {
-    await new Promise<void>((resolve, reject) => {
-      const transaction = db.transaction(STORE_NAME, "readwrite");
-      transaction.onerror = () =>
-        reject(
-          new RecoveryStorageError("remove-failed", "Recovery snapshot could not be removed", {
-            cause: transaction.error,
-          }),
-        );
-      transaction.onabort = () =>
-        reject(
-          new RecoveryStorageError("remove-failed", "Recovery snapshot removal was aborted", {
-            cause: transaction.error,
-          }),
-        );
-      transaction.oncomplete = () => resolve();
-      transaction.objectStore(STORE_NAME).delete(projectId + ":" + revisionId);
-    });
+    await browserDelete(db, STORE_NAME, projectId + ":" + revisionId);
+  } catch (error) {
+    throw storageError(
+      "remove-failed",
+      "Recovery snapshot could not be removed",
+      error,
+    );
   } finally {
     db.close();
   }
@@ -146,10 +141,25 @@ export async function removeRecoverySnapshot(
 export async function listRecoverySnapshots(): Promise<RecoveryRecord[]> {
   const db = await openDatabase();
   try {
-    return await new Promise((resolve, reject) => {
-      const request = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).getAll();
-      request.onsuccess = () => resolve((request.result as RecoveryRecord[]).sort((a, b) => b.savedAt.localeCompare(a.savedAt)));
-      request.onerror = () => reject(new RecoveryStorageError("read-failed", "Recovery snapshots could not be read", { cause: request.error }));
-    });
-  } finally { db.close(); }
+    const records = await browserGetAll<RecoveryRecord>(db, STORE_NAME);
+    return records.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  } catch (error) {
+    throw storageError(
+      "read-failed",
+      "Recovery snapshots could not be read",
+      error,
+    );
+  } finally {
+    db.close();
+  }
+}
+
+/** Revisions are the immutable snapshots already kept for recovery. */
+export async function listProjectRevisions(
+  projectId?: string | null,
+): Promise<RecoveryRecord[]> {
+  const records = await listRecoverySnapshots();
+  return projectId
+    ? records.filter((record) => record.projectId === projectId)
+    : records;
 }

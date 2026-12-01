@@ -27,11 +27,12 @@ python scripts/run_vitest.py run
 
 Set `VITE_LOCAL_ONLY=1` in `frontend/.env.local` for a serverless build. `App.tsx`
 then keeps the original converter page (`AppContent`) but skips `AppReadiness`
-and its `/health` check. The project workspace, primary tabs, scene, batch flow
-and backend-only panels are not mounted; the upload/settings panel, action bar,
-LUT extractor, material library, gradient-card generator/extractor and material
-recipe/gamut/cache workbench stay reachable, and the action bar's generate action
-opens the local export dialog.
+and its `/health` check. The existing project toolbar and project center are
+mounted with their normal save/open/recent/revision controls, backed by
+IndexedDB. The primary tabs, scene, batch flow and backend-only panels are not
+mounted; the upload/settings panel, action bar, LUT extractor, material library,
+gradient-card generator/extractor and material recipe/gamut/cache workbench stay
+reachable, and the action bar's generate action opens the local export dialog.
 The page makes no `/health`,
 `/api`, `/convert` or `/extractor` network requests; it loads the shell and
 `/wasm-local/*`, and the service worker may prefetch `/offline-materials/*` for
@@ -129,9 +130,12 @@ catalog the material picker uses. Resources are content-addressed with SHA-256,
 so export needs Web Crypto (HTTPS or localhost) and fails with a clear message
 on an insecure origin. Export rejects the same unsupported states as import,
 plus a missing image or material palette, instead of writing a partial project.
-It runs entirely in the page and makes no backend request. Revision history,
-save targets, cloud project storage and the full project workspace remain
-backend/hybrid features.
+It runs entirely in the page and makes no backend request. The existing
+project toolbar opens the same project center; saved `.lum` bytes and revision
+snapshots live in IndexedDB, the recent list and revision history survive a
+reload, and restoring a revision uses the shared project adapters. Projects with
+native model-surface, vector, RAW, vectorizer or Workshop content stay outside
+the local subset and report the real unsupported workspace.
 
 The action bar also carries a compact **Local LUTs** button and dialog. It is a
 browser-only LUT library: import, list, delete and apply 4-, 6- and 8-color
