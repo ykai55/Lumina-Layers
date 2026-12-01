@@ -125,13 +125,13 @@ function parseBody(
   const headers = new AxiosHeaders();
   for (const [name, value] of response.headers) headers.set(name, value);
   const contentType = headers.get("content-type");
-  const text = new TextDecoder().decode(response.body);
   if (responseType === "arraybuffer") return response.body;
   if (responseType === "blob") {
     return new Blob([response.body], {
       type: typeof contentType === "string" ? contentType : undefined,
     });
   }
+  const text = new TextDecoder().decode(response.body);
   if (responseType === "text") return text;
   if (responseType === "json") {
     return text ? JSON.parse(text) : null;

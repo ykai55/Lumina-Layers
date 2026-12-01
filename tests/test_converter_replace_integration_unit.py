@@ -905,11 +905,16 @@ class TestReplaceColorCanary:
         assert receipt_response.status_code == 200, receipt_response.text
         receipt_body = receipt_response.json()
         assert receipt_body["status"] == "committed"
-        assert receipt_body["result"]["replacement_regions"][0] == {
+        replacement = receipt_body["result"]["replacement_regions"][0]
+        assert {
+            key: replacement[key]
+            for key in ("quantized_hex", "matched_hex", "replacement_hex")
+        } == {
             "quantized_hex": "#ffffff",
             "matched_hex": "#ffffff",
             "replacement_hex": "#0000ff",
         }
+        assert isinstance(replacement.get("source_scope"), dict)
 
         canary_records = [
             record
@@ -1021,12 +1026,15 @@ class TestReplaceColorCanary:
             np.asarray(published_cache["material_matrix"]),
             old_matrix,
         )
-        assert session_data["replacement_regions"] == [
-            {
-                "selected_color": "#ffffff",
-                "replacement_color": "#0000ff",
-            }
-        ]
+        replacement = session_data["replacement_regions"][0]
+        assert {
+            key: replacement[key]
+            for key in ("selected_color", "replacement_color")
+        } == {
+            "selected_color": "#ffffff",
+            "replacement_color": "#0000ff",
+        }
+        assert isinstance(replacement.get("source_scope"), dict)
         assert session_data["editor_content_revision"] > 1
         receipt = next(iter(session_data["editor_commit_receipts"].values()))
         assert receipt["status"] == "committed"
@@ -1108,12 +1116,15 @@ class TestReplaceColorCanary:
         assert is_preview_cache_artifact_ref(cache_ref)
         hydrated = hydrate_preview_cache(cache_ref, fields={"matched_rgb"})
         np.testing.assert_array_equal(hydrated["matched_rgb"][0, 0], [0, 0, 255])
-        assert session_data["replacement_regions"] == [
-            {
-                "selected_color": "#ffffff",
-                "replacement_color": "#0000ff",
-            }
-        ]
+        replacement = session_data["replacement_regions"][0]
+        assert {
+            key: replacement[key]
+            for key in ("selected_color", "replacement_color")
+        } == {
+            "selected_color": "#ffffff",
+            "replacement_color": "#0000ff",
+        }
+        assert isinstance(replacement.get("source_scope"), dict)
         assert session_data["editor_content_revision"] > 1
 
 

@@ -7407,6 +7407,10 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "已上传的图片",
     en: "Uploaded image",
   },
+  local_color_edit_hint: {
+    zh: "打开 2D 颜色调整；裁剪、选色、区域替换和分层预览由本地后端桥接运行，不上传图片。",
+    en: "Open 2D color editing; crop, color selection, region replacement and layer previews run through the local backend bridge without uploading the image.",
+  },
   local_preview_run: {
     zh: "本地预览",
     en: "Local preview",
@@ -13084,8 +13088,8 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     en: "Backing thickness is fixed at 1.2 mm (the local path supports only this thickness)",
   },
   local_only_quantize_range: {
-    zh: "本地生成支持 {min}–{max} 种量化颜色，默认 {default}；自动取色需要转换服务，本地不可用。",
-    en: "Local generation supports {min}–{max} quantized colors, {default} by default; auto color detection needs the conversion backend and is unavailable locally.",
+    zh: "本地生成支持 {min}–{max} 种量化颜色，默认 {default}；自动取色通过本地后端桥接运行。",
+    en: "Local generation supports {min}–{max} quantized colors, {default} by default; auto color detection runs through the local backend bridge.",
   },
   local_only_quantize_unlock_hint: {
     zh: "本地生成最高使用 {max} 种量化颜色；8192 色解锁只影响服务端生成。",

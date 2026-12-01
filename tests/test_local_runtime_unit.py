@@ -9,11 +9,47 @@ import uuid
 from pathlib import Path
 
 import numpy as np
+import pytest
 from fastapi import FastAPI, File, Form, UploadFile
 from PIL import Image
 
+from api.app import app as shared_app
+from api.dependencies import (
+    file_registry,
+    get_file_registry,
+    get_session_store,
+    get_worker_pool,
+    session_store,
+)
 from api.local_runtime import create_local_app, handle_asgi_request
-from api.dependencies import file_registry, session_store
+
+
+@pytest.fixture(autouse=True)
+def _local_runtime_dependencies():
+    """Keep the local runtime on its own store, registry and inline pool.
+
+    Other route suites install module-level dependency overrides during
+    collection; the shared app would otherwise resolve the transport against
+    their stores or a mocked worker pool.
+    """
+
+    app = create_local_app()
+    local_pool = app.state.local_worker_pool
+    previous = {
+        dependency: shared_app.dependency_overrides.get(dependency)
+        for dependency in (get_session_store, get_file_registry, get_worker_pool)
+    }
+    shared_app.dependency_overrides[get_session_store] = lambda: session_store
+    shared_app.dependency_overrides[get_file_registry] = lambda: file_registry
+    shared_app.dependency_overrides[get_worker_pool] = lambda: local_pool
+    try:
+        yield
+    finally:
+        for dependency, value in previous.items():
+            if value is None:
+                shared_app.dependency_overrides.pop(dependency, None)
+            else:
+                shared_app.dependency_overrides[dependency] = value
 
 
 def _run(coro):
@@ -502,6 +538,357 @@ def test_extractor_routes_and_files_through_transport(
         installed_files = list((tmp_path / "custom_luts").glob("*.json"))
         assert len(installed_files) == 1
         assert installed_files[0].read_text(encoding="utf-8")
+    finally:
+        for session_id in session_ids:
+            file_registry.cleanup_session(session_id)
+            session_store.close(session_id)
+
+
+def test_preview_editing_routes_through_transport(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    app = create_local_app()
+    fixtures = Path(__file__).parent / "fixtures" / "dynamic_material_materials"
+    for module in (
+        "config",
+        "core.single_stage.material_files",
+        "core.material_lut_provider",
+        "core.material_lut_synthesis",
+        "core.material_cache",
+    ):
+        monkeypatch.setattr(f"{module}.MATERIALS_DIR", str(fixtures))
+    monkeypatch.setattr("config.TEMP_DIR", str(tmp_path))
+    monkeypatch.setattr("api.file_registry.TEMP_DIR", str(tmp_path))
+    monkeypatch.setattr("api.preview_cache_artifacts.TEMP_DIR", str(tmp_path))
+    monkeypatch.setattr("api.routers.converter.preview.TEMP_DIR", str(tmp_path))
+
+    def json_request(method: str, path: str, value: dict | None = None, **overrides):
+        return _run(
+            handle_asgi_request(
+                app,
+                _payload(
+                    method,
+                    path,
+                    tmp_path / "responses",
+                    headers=[["content-type", "application/json"]],
+                    body=None if value is None else json.dumps(value).encode("utf-8"),
+                    **overrides,
+                ),
+            )
+        )
+
+    def preview():
+        return _run(
+            handle_asgi_request(
+                app,
+                _payload(
+                    "POST",
+                    "/api/convert/preview",
+                    tmp_path / "responses",
+                    fields=[
+                        ["source_kind", "legacy_single"],
+                        ["lut_name", "__material_archive__"],
+                        ["material_source", "material_archive"],
+                        ["selected_materials", "white"],
+                        ["selected_materials", "red"],
+                        ["selected_materials", "yellow"],
+                        ["selected_materials", "blue"],
+                        ["material_layer_count", "5"],
+                        ["material_layer_height_mm", "0.08"],
+                        ["target_width_mm", "48"],
+                        ["color_mode", "4-Color (RYBW)"],
+                        ["quantize_colors", "16"],
+                        ["modeling_mode", "high-fidelity"],
+                        ["is_dark", "true"],
+                    ],
+                    files=[_write_upload(tmp_path, "image.png", _png_bytes())],
+                ),
+            )
+        )
+
+    session_ids: list[str] = []
+    try:
+        preview_response = preview()
+        assert preview_response["status"] == 200
+        created = json.loads(_body(preview_response))
+        session_id = created["session_id"]
+        session_ids.append(session_id)
+        assert created["preview_url"].startswith("/api/files/")
+        preview_file = _run(
+            handle_asgi_request(
+                app,
+                _payload("GET", created["preview_url"], tmp_path / "responses"),
+            )
+        )
+        assert preview_file["status"] == 200
+        assert _body(preview_file)[:8] == b"\x89PNG\r\n\x1a\n"
+
+        crop = _run(
+            handle_asgi_request(
+                app,
+                _payload(
+                    "POST",
+                    "/api/convert/crop",
+                    tmp_path / "responses",
+                    fields=[
+                        ["x", "10"],
+                        ["y", "10"],
+                        ["width", "80"],
+                        ["height", "60"],
+                    ],
+                    files=[_write_upload(tmp_path, "crop.png", _png_bytes())],
+                ),
+            )
+        )
+        assert crop["status"] == 200
+        cropped = json.loads(_body(crop))
+        cropped_file = _run(
+            handle_asgi_request(
+                app,
+                _payload("GET", cropped["cropped_url"], tmp_path / "responses"),
+            )
+        )
+        assert cropped_file["status"] == 200
+        assert _body(cropped_file)[:8] == b"\x89PNG\r\n\x1a\n"
+
+        auto = _run(
+            handle_asgi_request(
+                app,
+                _payload(
+                    "POST",
+                    "/api/convert/auto-detect-colors",
+                    tmp_path / "responses",
+                    fields=[["target_width_mm", "48"]],
+                    files=[_write_upload(tmp_path, "auto.png", _png_bytes())],
+                ),
+            )
+        )
+        assert auto["status"] == 200
+        assert json.loads(_body(auto))["recommended"] >= 1
+
+        replaced = json_request(
+            "POST",
+            "/api/convert/replace-color",
+            {
+                "session_id": session_id,
+                "selected_color": created["palette"][0]["matched_hex"],
+                "replacement_color": "#00ff00",
+            },
+        )
+        assert replaced["status"] == 200
+        replaced_body = json.loads(_body(replaced))
+        assert replaced_body["replacement_count"] == 1
+        replaced_file = _run(
+            handle_asgi_request(
+                app,
+                _payload("GET", replaced_body["preview_url"], tmp_path / "responses"),
+            )
+        )
+        assert replaced_file["status"] == 200
+        assert _body(replaced_file)[:8] == b"\x89PNG\r\n\x1a\n"
+
+        detected = json_request(
+            "POST",
+            "/api/convert/region-detect",
+            {"session_id": session_id, "x": 100, "y": 100},
+        )
+        assert detected["status"] == 200
+        detected_body = json.loads(_body(detected))
+        assert detected_body["pixel_count"] > 0
+        region_replaced = json_request(
+            "POST",
+            "/api/convert/region-replace",
+            {
+                "session_id": session_id,
+                "replacement_color": "#0000ff",
+            },
+        )
+        assert region_replaced["status"] == 200
+        assert json.loads(_body(region_replaced))["preview_url"].startswith("/api/files/")
+
+        selection_response = _run(
+            handle_asgi_request(
+                app,
+                _payload(
+                    "GET",
+                    f"/api/convert/selection/{session_id}",
+                    tmp_path / "responses",
+                ),
+            )
+        )
+        assert selection_response["status"] == 200
+        selection = json.loads(_body(selection_response))
+        selected = json_request(
+            "POST",
+            "/api/convert/selection/mutate",
+            {
+                "session_id": session_id,
+                "operation": "point-toggle",
+                "base_selection_revision": selection["selection_revision"],
+                "content_revision": selection["content_revision"],
+                "x": 100,
+                "y": 50,
+            },
+        )
+        assert selected["status"] == 200
+        selected_body = json.loads(_body(selected))
+        assert selected_body["selected_component_count"] == 1
+        batch_replaced = json_request(
+            "POST",
+            "/api/convert/region-replace-batch",
+            {
+                "session_id": session_id,
+                "items": [
+                    {
+                        "click_x": 100,
+                        "click_y": 50,
+                        "replacement_color": "#ff00ff",
+                    }
+                ],
+            },
+        )
+        assert batch_replaced["status"] == 200
+        assert json.loads(_body(batch_replaced))["preview_url"].startswith(
+            "/api/files/"
+        )
+
+        history = json_request(
+            "POST",
+            "/api/convert/replacement-history",
+            {"session_id": session_id, "action": "undo"},
+        )
+        assert history["status"] == 200
+        assert json.loads(_body(history))["can_redo"] is True
+
+        free = json_request(
+            "POST",
+            "/api/convert/free-colors",
+            {
+                "session_id": session_id,
+                "action": "toggle",
+                "color_hexes": [created["palette"][0]["matched_hex"]],
+            },
+        )
+        assert free["status"] == 200
+        assert json.loads(_body(free))["free_color_set"]
+
+        reset = json_request(
+            "POST",
+            "/api/convert/reset-replacements",
+            {"session_id": session_id},
+        )
+        assert reset["status"] == 200
+        assert json.loads(_body(reset))["preview_url"].startswith("/api/files/")
+
+        gradient = _run(
+            handle_asgi_request(
+                app,
+                _payload(
+                    "GET",
+                    f"/api/convert/gradient-groups/{session_id}",
+                    tmp_path / "responses",
+                ),
+            )
+        )
+        assert gradient["status"] == 200
+        assert json.loads(_body(gradient))["status"] in {"ok", "unavailable"}
+
+        layers = _run(
+            handle_asgi_request(
+                app,
+                _payload(
+                    "GET",
+                    f"/api/convert/layer-images/{session_id}",
+                    tmp_path / "responses",
+                ),
+            )
+        )
+        assert layers["status"] == 200
+        layers_body = json.loads(_body(layers))
+        assert len(layers_body["layers"]) == 5
+        layer_file = _run(
+            handle_asgi_request(
+                app,
+                _payload("GET", layers_body["layers"][0]["url"], tmp_path / "responses"),
+            )
+        )
+        assert layer_file["status"] == 200
+        assert _body(layer_file)[:8] == b"\x89PNG\r\n\x1a\n"
+
+        editor = _run(
+            handle_asgi_request(
+                app,
+                _payload(
+                    "GET",
+                    f"/api/convert/editor-project/{session_id}",
+                    tmp_path / "responses",
+                    headers=[["accept", "application/gzip"]],
+                ),
+            )
+        )
+        assert editor["status"] == 200
+        editor_bytes = _body(editor)
+        assert editor_bytes[:2] == b"\x1f\x8b"
+        editor_path = tmp_path / "editor.json.gz"
+        editor_path.write_bytes(editor_bytes)
+
+        fresh_preview = preview()
+        assert fresh_preview["status"] == 200
+        fresh = json.loads(_body(fresh_preview))
+        session_ids.append(fresh["session_id"])
+        restored = _run(
+            handle_asgi_request(
+                app,
+                _payload(
+                    "POST",
+                    f"/api/convert/editor-project/{fresh['session_id']}/restore",
+                    tmp_path / "responses",
+                    fields=[["operation_id", uuid.uuid4().hex]],
+                    files=[
+                        {
+                            "field": "file",
+                            "filename": "editor.json.gz",
+                            "content_type": "application/gzip",
+                            "path": str(editor_path),
+                        }
+                    ],
+                ),
+            )
+        )
+        assert restored["status"] == 200
+        restored_body = json.loads(_body(restored))
+        assert restored_body["status"] == "committed"
+        assert restored_body["result"]["preview_url"].startswith("/api/files/")
+
+        cleanup = json_request(
+            "POST",
+            "/api/convert/cleanup-session-files",
+            {"session_id": session_id, "keep_file_ids": []},
+        )
+        assert cleanup["status"] == 200
+        assert json.loads(_body(cleanup))["status"] == "success"
+        # The preview PNG is ephemeral; the editable cache and source image are
+        # kept so the session can still produce fresh layer images.
+        cleaned_preview = _run(
+            handle_asgi_request(
+                app,
+                _payload("GET", created["preview_url"], tmp_path / "responses"),
+            )
+        )
+        assert cleaned_preview["status"] == 404
+        layers_after_cleanup = _run(
+            handle_asgi_request(
+                app,
+                _payload(
+                    "GET",
+                    f"/api/convert/layer-images/{session_id}",
+                    tmp_path / "responses",
+                ),
+            )
+        )
+        assert layers_after_cleanup["status"] == 200
+        assert len(json.loads(_body(layers_after_cleanup))["layers"]) == 5
     finally:
         for session_id in session_ids:
             file_registry.cleanup_session(session_id)

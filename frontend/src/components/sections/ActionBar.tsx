@@ -13,6 +13,7 @@ import { StatusBanner } from "../ui/panelPrimitives"
 import { useI18n } from "../../i18n/context"
 import { useProjectExportStore } from "../../project/generationExport"
 import { useWorkspaceMode } from "../../hooks/useWorkspaceMode"
+import { useWidgetStore } from "../../stores/widgetStore"
 import { LOCAL_ONLY } from "../../wasmLocal/localMode"
 import { localSupportsMaterialCount } from "../../wasmLocal/localCapabilities"
 import LocalDevicePicker from "../../wasmLocal/LocalDevicePicker"
@@ -106,6 +107,7 @@ export default function ActionBar() {
   const submitBatch = useConverterStore((s) => s.submitBatch)
   const localBatchRunning = useLocalBatchStore((s) => s.running)
   const { plan: localPlan } = useLocalWasmPlan()
+  const openColor2DOverlay = useWidgetStore((s) => s.openColor2DOverlay)
 
   const fetchLayerImages = useConverterStore((s) => s.fetchLayerImages)
   const layerImagesLoading = useConverterStore((s) => s.layerImagesLoading)
@@ -255,6 +257,9 @@ export default function ActionBar() {
             {localIssueKey ? t(localIssueKey) : null}
           </p>
         )}
+        {error && (
+          <p role="alert" className="text-xs text-red-500 dark:text-red-400">{t(error)}</p>
+        )}
         <div className="flex flex-wrap gap-2">
           <Button
             label={t("slicer_generate_download_3mf")}
@@ -270,6 +275,15 @@ export default function ActionBar() {
             data-testid="local-wasm-open"
           />
           <LocalPreviewButton />
+          <Button
+            label={t("tab.converterColor")}
+            variant="secondary"
+            title={t("local_color_edit_hint")}
+            onClick={openColor2DOverlay}
+            disabled={!imageFile || !localSourceReady || isLoading || isGenerating}
+            className="min-h-9 px-4 py-2"
+            data-testid="local-color-edit"
+          />
         </div>
         {localBatchActive && <LocalBatchPanel />}
         <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">

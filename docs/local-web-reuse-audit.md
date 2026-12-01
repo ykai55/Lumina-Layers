@@ -901,7 +901,7 @@ implementations found there.
 
 ## A15 — generic local backend bridge
 
-Status: in use on `ykai55/feat/local-extractor-bridge` from `9397133`. See
+Status: in use on `ykai55/feat/local-preview-editing` from `a93270b`. See
 [local-backend-bridge.md](local-backend-bridge.md) for the contract, vendored
 wheels, measurements and blocker inventory.
 
@@ -928,11 +928,26 @@ URLs into blob URLs generically. Fresh static Chromium 156 runs made zero
 3MF generation is still blocked by the native `neroued_3mf` writer; other
 blocked groups and the adapter-reduction order are in the design document.
 
-The extractor/material-library slice added no feature-specific `local_*.py`,
-store branch or copied route logic. Its only new browser-side work is the
-generic backend data archive unpack and the existing navigation/tab enablement.
-RAW camera input still needs `rawpy`; the standard-image ColorChecker routes use
-the same bridge, but their RAW decode path has the same native blocker.
+Preview-cache editing is now on the same bridge. The local action bar opens the
+existing `Color2DOverlay`; the real `/api/convert/preview` session is edited
+through the real crop, auto-detect, replace-color, region-detect/region-replace,
+replacement-history, free-colors, reset-replacements, gradient-groups and
+layer-images routes. `BasicSettings` keeps its crop dialog and auto-detect
+button without a LOCAL_ONLY disable. The editor-project gzip export/restore uses
+the same route and multipart upload, and the adapter avoids decoding binary
+responses as text. No editor state, replacement logic or crop/auto-detect code
+was copied into the local runtime. A LUT stored only in the browser's IndexedDB
+library still needs a project LUT resource before `/api/convert/preview` can
+bind it; material-archive previews and imported projects with a bound
+`projectLutFile` work.
+
+The extractor/material-library and preview-editing slices added no
+feature-specific `local_*.py`, store branch or copied route logic. Their only
+new browser-side work is the generic backend data archive unpack, the generic
+binary response handling and the existing navigation/tab/editor entry
+enablement. RAW camera input still needs `rawpy`; the standard-image
+ColorChecker routes use the same bridge, but their RAW decode path has the same
+native blocker.
 
 What is **not** a reimplementation:
 

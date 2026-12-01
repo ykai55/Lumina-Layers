@@ -1,12 +1,12 @@
 # Generic browser-local backend bridge
 
-Date: 2026-12-01. Branch: `ykai55/feat/local-extractor-bridge` from `9397133`.
+Date: 2026-12-01. Branch: `ykai55/feat/local-preview-editing` from `a93270b`.
 
 Status: in use. The existing FastAPI app imports and serves real routes in
 Pyodide through one generic ASGI transport. Puzzle layout preview, the converter
-preview route, the LUT extractor and the material library run end to end from
-the existing stores. Full feature migration is not complete. RAW camera input
-and generated files that need native writers remain blocked.
+preview route, preview-cache editing, the LUT extractor and the material library
+run end to end from the existing stores. Full feature migration is not complete.
+RAW camera input and generated files that need native writers remain blocked.
 
 ## WASM coverage
 
@@ -242,6 +242,32 @@ Measured Chromium 156 CDP run on a fresh static port (`18983`, no API proxy):
 
 These are measurements, not limits.
 
+Preview-cache editing through the real ASGI app:
+
+1. the existing converter preview action creates a real session through
+   `/api/convert/preview`; the local action bar opens the existing
+   `Color2DOverlay` editor, whose preview call uses the same route and upload
+   transport as the server page;
+2. `BasicSettings` keeps the existing crop dialog and auto-detect button; the
+   crop response and the auto-detect result are the standard route responses,
+   and the cropped file is downloaded through the generic `/api/files` blob
+   rewrite;
+3. `ColorPreview2D`, `PalettePanel`, `MaterialColorPicker` and
+   `GradientGroupsPanel` call `replaceColor`, `regionReplace`,
+   `replacementHistory`, `fetchGradientGroups`, `fetchLayerImages` and the
+   editor-project actions without a local branch. The adapter rewrites every
+   `/api/files` URL in the JSON response, so image, layer and preview URLs stay
+   blob URLs;
+4. editor-project export/restore uses the route's gzip response and a normal
+   multipart upload; the adapter does not treat binary responses as text.
+
+Measured Chromium 156 CDP run on fresh static port `18989` (no API proxy): a
+material-archive preview session opened the existing 2D editor, cropped through
+the real route, auto-detected colors, replaced a selected color and confirmed a
+region selection through `/selection/mutate` plus `/region-replace`, loaded
+five layer images and six gradient groups, and finished with zero `/api`,
+`/health`, `/convert` or `/extractor` network requests.
+
 ## Route inventory
 
 The app imports every route. Runtime viability depends on the route's actual
@@ -250,8 +276,20 @@ dependencies, not on a feature-specific allowlist.
 Proven end to end through the bridge:
 
 - `/api/health`, `/api/session/*`, `/api/client-log`, `/api/files/*`.
-- `/api/convert/preview` for a raster project LUT input, including the
-  existing converter store state and the preview-cache publication path.
+- `/api/convert/preview` for a raster project LUT input and for a
+  material-archive selection, including the existing converter store state and
+  the preview-cache publication path.
+- Preview-cache editing on that session: `/api/convert/crop`,
+  `/api/convert/auto-detect-colors`, `/api/convert/replace-color`,
+  `/api/convert/region-detect`, `/api/convert/region-replace`,
+  `/api/convert/region-replace-batch`, `/api/convert/selection/{session_id}`,
+  `/api/convert/selection/mutate`, `/api/convert/replacement-history`,
+  `/api/convert/free-colors`, `/api/convert/reset-replacements`,
+  `/api/convert/gradient-groups/{session_id}` and
+  `/api/convert/layer-images/{session_id}`.
+- `/api/convert/editor-project/{session_id}` gzip export and
+  `/api/convert/editor-project/{session_id}/restore` from the existing editor
+  checkpoint flow.
 - `/api/convert/puzzle-layout-preview`, including the existing puzzle settings
   and `usePuzzleLayoutPreview` hook.
 - `/api/extractor/rotate`, `/api/extractor/preview-wb`,
@@ -267,12 +305,22 @@ The Extractor and Material Library tabs are part of the local navigation. The
 existing extractor store, canvas, panel and material-library panel run
 unchanged; the only LOCAL_ONLY change is the navigation/list gate removal.
 
+The converter's existing 2D color editor is reachable from the local action bar.
+It opens the same `Color2DOverlay` used by the server page and calls the same
+preview store actions; no editor state or replacement logic is local. Crop and
+auto-detect stay in `BasicSettings`. Material-archive previews work end to end.
+A LUT source that exists only in the browser's IndexedDB LUT library does not
+have a project LUT resource to upload to `/api/convert/preview` yet; imported
+projects with a bound `projectLutFile` do. The bridge reports the real route
+error instead of substituting a local edit path.
+
 Expected to run unchanged because they use the same shared Python/NumPy/
 OpenCV/SciPy/Pillow/Shapely/trimesh code and only need the generic session/
 file/worker shims, but they still need route-by-route parity checks:
 
-- Preview-cache operations: crop, auto-detect colors, replace colors, cleanup,
-  gradient groups, layer images.
+- `/api/convert/cleanup-session-files` (verified for the preview-editing
+  session cache in the bridge test; the `/api/files` preview PNG itself is
+  ephemeral).
 - `/api/convert/export-materials` and other JSON-only material selection
   checks; the material catalog code is NumPy/SciPy-based.
 - `/api/lut/*` list/info/colors/upload/merge/compare/details operations that
@@ -290,7 +338,8 @@ file/worker shims, but they still need route-by-route parity checks:
   return unavailable values through the generic shims.
 
 This is an inventory, not a parity claim. The browser harness proved the
-transport and the puzzle/preview paths only.
+transport, the puzzle/preview paths, the extractor/material library and the
+preview-editing routes listed above.
 
 Need generic shims (already provided by the bridge, no feature adapter):
 
@@ -371,13 +420,17 @@ they are generic transport/runtime code, not per-feature adapters.
 - `python -m pytest tests/test_local_runtime_unit.py -q`: ASGI transport with
   multipart fields/files, the real puzzle layout route plus `/api/files/{id}`,
   the real extractor rotate/WB/extract/resolve/manual-fix/confirm/install flow
-  with LUT and image downloads, and the material-library list plus registered
-  material/stage-file downloads.
-- `python -m pytest` for the extractor/colorchecker route suites stays green.
-- `python scripts/run_vitest.py run src/wasmLocal/__tests__ src/__tests__/extractor* src/__tests__/material-library*`:
-  the local bridge adapter test now covers an extractor image upload and its
-  blob-URL preview download.
+  with LUT and image downloads, the material-library list plus registered
+  material/stage-file downloads, and a material-archive preview session driven
+  through crop, auto-detect, color/region replace, history, free colors, reset,
+  gradient groups, layer images, editor-project export/restore and session-file
+  cleanup.
+- `python -m pytest` for the preview/replace/editor route suites stays green.
+- `python scripts/run_vitest.py run src/wasmLocal/__tests__ src/__tests__/*preview* src/__tests__/*editor*`:
+  the local bridge adapter test covers an extractor image upload, its blob-URL
+  preview download and a gzip editor-project blob.
 - `pnpm exec tsc -b`, `pnpm build:local`, and
   `node frontend/scripts/sync-wasm-local.mjs --check`.
-- Chromium 156 CDP static harness on port `18983`: Extractor + Material Library
-  tabs end to end in the dark theme, zero backend network requests.
+- Chromium 156 CDP static harness on a fresh static port: Extractor, Material
+  Library and the existing converter 2D editor end to end in the dark theme,
+  zero backend network requests.

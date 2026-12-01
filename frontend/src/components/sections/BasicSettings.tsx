@@ -2208,7 +2208,7 @@ function QuantizeColorsControl() {
         variant="secondary"
         size="sm"
         onClick={autoDetectColors}
-        disabled={LOCAL_ONLY || !imageFile || autoDetectLoading}
+        disabled={!imageFile || autoDetectLoading}
         loading={autoDetectLoading}
         className="self-end"
       />

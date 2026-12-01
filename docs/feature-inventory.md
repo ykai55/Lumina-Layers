@@ -42,18 +42,18 @@ session does not infer status from the old "current state" wording.
 | P0-1 offline shell/material cache | Done |
 | P0-2 local 2D preview and layer thumbnails | Done: uploaded-image, pre-generation color/layer and generated-result 2D previews, the generated-result layer strip, and the local 3D viewer |
 | P0-3 local device picker | Done |
-| P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors, backing infill, auto dynamic range, separate backing, precise matching, Hue protection and the backend 10 px/mm high-fidelity grid done; 30-layer unlock open |
+| P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors, auto color detection, backing infill, auto dynamic range, separate backing, precise matching, Hue protection and the backend 10 px/mm high-fidelity grid done; 30-layer unlock open |
 | P0-5 local 3D preview | Done |
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
 | P1-9 LUT management + five-color | Done: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/5/6/8-color LUT apply, including 5-Color Extended (2468) with six-layer air-padded recipes, run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; Precise color matching (LUT-constrained quantization) and Hue protection use the same shared `LuminaImageProcessor` call as the backend, with the controls persisted in `.lum` and batch manifests. LUT Manager merge, LUT Compare and LUT Details run against the browser-local library through the shared `LUTMerger`/`LUTManager` in Pyodide, and merged LUTs are saved back to IndexedDB as self-describing files. The existing Five-Color Query tab now loads base colors, queries recipe indices, matches a target hex and generates recipe swatches from the selected local LUT through the shared `ColorQueryEngine`/`core/recipe_swatch.py` in Pyodide, with the same response shapes as `/api/five-color/*`. Local swatch downloads are core 3MF files; the backend's native FatCat project-metadata writer is not available in Pyodide. |
 | P1-10 Orca/other targets + custom templates | Partial: OrcaSlicer targets for the Bambu Lab registry subset and browser-local custom 3MF templates work through the shared FatCat adapter (A11); other OrcaSlicer machine families remain open |
-| P2-11 geometry ports | Partial: the generic local backend bridge runs the real FastAPI app in Pyodide (puzzle layout preview, extractor and material library proven); full 3MF generation still needs the native writer. See [local-backend-bridge.md](local-backend-bridge.md). |
+| P2-11 geometry ports | Partial: the generic local backend bridge runs the real FastAPI app in Pyodide (puzzle layout preview, preview-cache editing, extractor and material library proven); full 3MF generation still needs the native writer. See [local-backend-bridge.md](local-backend-bridge.md). |
 | P2-12 vector input | Open |
 | P2-13 calibration/extractor | Partial: the LUT extractor (rotate, white-balance preview, standard-image extraction, manual fix, palette confirmation, install LUT) and the material library list/management routes run unchanged through the generic bridge. RAW needs `rawpy`; ColorChecker RAW decode uses the same native decoder. The gradient-card Stage A flow remains backend/native. |
 | P2-14 vectorizer | Open |
-| P2-15 local editing | Open |
+| P2-15 local editing | Partial: the existing 2D editor runs on a real `/api/convert/preview` session through the generic bridge. Crop, auto-detect colors, color and region replacement, undo/redo, free colors, reset, gradient groups, layer images and editor-project export/restore use their real routes. Material-archive and bound project-LUT previews work; an IndexedDB-only LUT still needs a project LUT resource. |
 | P3 cloud/workshop/external | Open |
 
 Next queue: remaining P1-10 Orca machine families, then P2
@@ -120,7 +120,7 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 | PNG/JPEG/WebP/GIF/BMP single image | Works in the local page | Local now | JS + Pyodide | None |
 | RAW (CR2/NEF/ARW and similar) | Backend `rawpy` | Needs port | Python/native; no browser libraw in the bundle | None |
 | SVG/vector input | Backend `core/vector_engine` | Needs port | Python + shapely/trimesh/cv2; native `lumina-svg-core` | None |
-| Crop and rotate | Browser canvas/JS | Local now | JS | None |
+| Crop and rotate | The existing crop dialog runs through the real `/api/convert/crop` route in the local page; the response file is downloaded through the generic `/api/files` blob rewrite | Local now | JS + Pyodide bridge | None |
 | Multiple images / batch | The existing batch file list runs sequentially in the local page; one Production 3MF per successful image, a `manifest.json` with per-file status/errors, and a nested ZIP for separate-backing images | Local now | JS queue + Pyodide/WASM | None |
 | Width, height, aspect, pixel density | Works in the local page | Local now | JS + Pyodide | None |
 | `.lum` project import | Browser parser and LOCAL_ONLY import of the primary image, embedded materials, dimensions, colour layers and Bambu device; parser lives in `frontend/src/wasmLocal` | Local now | JS + fflate | None |
@@ -135,6 +135,7 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 |---|---|---|---|---|
 | Offline material catalog | 82 profiles are packaged as the local backend data archive (`python-data.zip`) and the Material Library tab lists them through the real `/api/extractor/gradient-card-materials` route. Import/export/edit/delete use the same route and write to the session MEMFS tree; a reload restores the packaged snapshot | Local now | JS/Pyodide bridge + build-time snapshot | None; build-time snapshot |
 | Material import/export/delete/calibration | Import/export/edit/delete run through the real `/api/extractor/gradient-card-materials*` routes on the local MEMFS data tree. Gradient-card Stage A calibration remains backend/native | Partial | Python/OpenCV; OPFS + Pyodide possible | None |
+| Preview-cache color editing | The existing 2D editor opens from the local action bar and edits a real `/api/convert/preview` session through the bridge: replace color, region detect/replace, undo/redo, free colors, reset, gradient groups and layer images. Material-archive and bound project-LUT previews work; an IndexedDB-only LUT still needs a project LUT resource | Partial | Python/NumPy/OpenCV + Pyodide bridge | None |
 | Material cloud sync / community | Backend registry | External only | HTTP | Material registry / GitHub |
 | LUT library, manager, merge, compare, details | The local page imports, lists, deletes and applies 4/5/6/8-color LUTs from IndexedDB; parsing and recipes come from `utils/lut_manager.py` in Pyodide, and only the original bytes plus UI metadata stay in IndexedDB. LUT Manager merge, LUT Compare and LUT Details use the shared `LUTMerger`/`LUTManager`/`core.lut_details` in Pyodide; merged files are saved back to IndexedDB and offered for download | Local now | JS + IndexedDB + Pyodide | None for local files; cloud sync is separate |
 | LUT cloud sync | Backend registry | External only | HTTP | LUT registry / GitHub |
@@ -145,7 +146,7 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 | 5/6/8-color | 4/5/6/8-color are local; the 5-Color Extended LUT applies six-layer recipes with five slots and Air members, four materials support 5–10 layers, six 5–7 and eight 5–6, and the 0.08 mm first-layer alignment for every local palette is validated | Local now | Pyodide + tracked runtime overrides | None |
 | LUT / predictive LUT / native material source | Backend | Needs port | Python | None |
 | Quantize colors | Local high-fidelity palette takes 8–255 quantized colors (48 default) through the shared bilateral/median/K-Means raster quantizer; the 8192-color unlock stays visible but only the 255 cap applies locally | Local now | Pyodide | None |
-| Hue protection, precise matching, auto color detection | LUT sources use the shared `HueAwareColorMatcher` and LUT-constrained K-Means through Pyodide, with the same rule that precise matching disables Hue protection; auto color detection still needs the backend | Local for LUT precision/Hue; auto detection backend | Pyodide | None for local matching; auto detection needs the backend |
+| Hue protection, precise matching, auto color detection | LUT sources use the shared `HueAwareColorMatcher` and LUT-constrained K-Means through Pyodide, with the same rule that precise matching disables Hue protection; auto color detection calls the real `/api/convert/auto-detect-colors` route through the bridge | Local now | Pyodide | None |
 | Auto dynamic range | Local pipeline compresses the source L* range into the catalog's reachable L* range before quantization, using the shared Cineon compressor in Pyodide; catalog and LUT targets both use true L* | Local now | Pyodide | None |
 
 ## 3. Layer structure, geometry and special processes
@@ -267,7 +268,8 @@ optional enhancements, not prerequisites.
      the generated Production 3MF's `Metadata/lumina_local_generation.json`. The
      8192-color unlock control stays visible, but its note states that the local
      path caps at 255 and the unlock only affects server-side generation. Auto
-     color detection needs the backend and stays visible but disabled locally.
+     color detection calls the real `/api/convert/auto-detect-colors` route
+     through the bridge and the result is clamped to the local 8–255 range.
    - `.lum` import/export accepts any supported local count (8–255) and
      preserves it; only values outside that range are rejected.
    - Isolated pixel cleanup is wired into the local label pipeline. The

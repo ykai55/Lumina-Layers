@@ -109,6 +109,37 @@ describe("local backend adapter", () => {
     );
   });
 
+  it("returns binary editor-project downloads as blobs with their content type", async () => {
+    const gzip = new Uint8Array([0x1f, 0x8b, 0x08, 0x00]);
+    const request = vi.spyOn(localBackendClient, "request").mockResolvedValue(
+      response({
+        headers: [["content-type", "application/gzip"]],
+        body: gzip.buffer,
+        bodyLength: gzip.byteLength,
+      }),
+    );
+    const result = await createLocalBackendAdapter()(
+      config({
+        url: "/convert/editor-project/session-1",
+        method: "get",
+        data: undefined,
+        responseType: "blob",
+        params: { editor_content_revision: 3, selection_revision: 2 },
+        headers: new AxiosHeaders(),
+      }),
+    );
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "GET",
+        path: "/api/convert/editor-project/session-1",
+        query: "editor_content_revision=3&selection_revision=2",
+      }),
+    );
+    expect(result.data).toBeInstanceOf(Blob);
+    expect((result.data as Blob).type).toBe("application/gzip");
+    expect(new Uint8Array(await (result.data as Blob).arrayBuffer())).toEqual(gzip);
+  });
+
   it("sends an extractor image upload and resolves its preview download", async () => {
     const request = vi
       .spyOn(localBackendClient, "request")

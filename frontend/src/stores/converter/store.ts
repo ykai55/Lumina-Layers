@@ -88,6 +88,7 @@ import {
 } from "../../constants/svgHoleCompensation";
 import { tRuntime } from "../../i18n/runtime";
 import { LOCAL_ONLY } from "../../wasmLocal/localMode";
+import { LOCAL_QUANTIZE_MAX } from "../../wasmLocal/localCapabilities";
 import { useResourceStore } from "../resourceStore";
 import {
   postClientLog,
@@ -7503,7 +7504,11 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           quantize_colors: clampValue(
             result.recommended,
             8,
-            _get().quantize_colors_unlocked ? 8192 : 256,
+            LOCAL_ONLY
+              ? LOCAL_QUANTIZE_MAX
+              : _get().quantize_colors_unlocked
+                ? 8192
+                : 256,
           ),
           autoDetectColorsLoading: false,
           threemfDiskPath: null,

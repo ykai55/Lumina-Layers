@@ -45,11 +45,12 @@ VITE_LOCAL_ONLY=1 pnpm build
 
 `public/offline-materials/` is about 3.1 MiB (material.json +
 stage_A_parameters.json per archive). `public/wasm-local/` is about 66 MiB
-including Pyodide and the runtime. Both are gitignored. The extractor and
-material library call the existing FastAPI routes through the generic bridge;
-`python-data.zip` seeds the backend material directory so the real
-`/api/extractor/gradient-card-materials` route lists the packaged profiles.
-Material-library writes are session-scoped and reset on reload.
+including Pyodide and the runtime. Both are gitignored. The extractor,
+material library and converter 2D color editor call the existing FastAPI routes
+through the generic bridge; `python-data.zip` seeds the backend material
+directory so the real `/api/extractor/gradient-card-materials` route lists the
+packaged profiles. Material-library writes are session-scoped and reset on
+reload.
 
 The local converter supports a single raster image or the existing multi-image
 batch list, four, six, or eight offline materials, one backing, 4-Color RYBW /
