@@ -269,4 +269,219 @@ describe("local backend adapter", () => {
       expect.objectContaining({ method: "GET", path: "/api/files/rotated-1" }),
     );
   });
+
+  it("runs the ColorChecker reference, upload, detect and calibrate calls with blob previews", async () => {
+    const requestedPaths: string[] = [];
+    const request = vi
+      .spyOn(localBackendClient, "request")
+      .mockImplementation(async (sent) => {
+        requestedPaths.push(`${sent.method} ${sent.path}`);
+        if (sent.path.startsWith("/api/files/")) {
+          const isPng = sent.path.includes("warp");
+          return response({
+            headers: [["content-type", isPng ? "image/png" : "image/jpeg"]],
+            body: new Uint8Array(isPng ? [137, 80, 78, 71] : [255, 216, 255, 224]).buffer,
+            bodyLength: 4,
+          });
+        }
+        if (sent.path === "/api/extractor/colorchecker-references") {
+          return response({
+            body: new TextEncoder().encode(
+              JSON.stringify({
+                defaultReferenceId: "dafan",
+                references: [{ id: "dafan", name: "Dafan", patchCount: 24 }],
+              }),
+            ).buffer,
+          });
+        }
+        if (sent.path === "/api/system/preview-resources") {
+          return response({
+            body: new TextEncoder().encode(
+              JSON.stringify({
+                resource_id: "source-1",
+                preview_id: "source-preview-1",
+                preview_url: "/api/files/source-preview",
+                full_width: 840,
+                full_height: 504,
+                preview_width: 840,
+                preview_height: 504,
+                source_type: "standard",
+              }),
+            ).buffer,
+          });
+        }
+        if (sent.path === "/api/extractor/colorchecker-detect-chart") {
+          return response({
+            body: new TextEncoder().encode(
+              JSON.stringify({
+                detected: true,
+                corners: [
+                  { x: 40, y: 40 },
+                  { x: 800, y: 40 },
+                  { x: 800, y: 464 },
+                  { x: 40, y: 464 },
+                ],
+                patchOrientation: "normal",
+                confidence: 0.95,
+                score: 0.01,
+                mode: "auto",
+                reason: "",
+                candidateCount: 1,
+              }),
+            ).buffer,
+          });
+        }
+        if (sent.path === "/api/extractor/colorchecker-warp-preview") {
+          return response({
+            body: new TextEncoder().encode(
+              JSON.stringify({
+                preview_url: "/api/files/warp-preview",
+                preview_width: 720,
+                preview_height: 480,
+                auto_patch_points: [{ x: 1, y: 2 }],
+              }),
+            ).buffer,
+          });
+        }
+        return response({
+          body: new TextEncoder().encode(
+            JSON.stringify({
+              calibrated_preview_url: "/api/files/calibrated-preview",
+              calibrated_preview_file_id: "calibrated-preview",
+              calibrated_full_file_id: "full-1",
+              overlay_url: "/api/files/overlay-preview",
+              overlay_preview_file_id: "overlay-preview",
+              full_width: 840,
+              full_height: 504,
+              preview_width: 840,
+              preview_height: 504,
+              patch_points: [{ x: 1, y: 2 }],
+              display_summary: {
+                deltaE00: { mean: 0.33, median: 0.13, p95: 1.66, max: 2.86 },
+              },
+            }),
+          ).buffer,
+        });
+      });
+    vi.spyOn(URL, "createObjectURL")
+      .mockReturnValueOnce("blob:local-source-preview")
+      .mockReturnValueOnce("blob:local-warp-preview")
+      .mockReturnValueOnce("blob:local-calibrated-preview")
+      .mockReturnValueOnce("blob:local-overlay-preview");
+
+    const references = await createLocalBackendAdapter()(
+      config({
+        url: "/extractor/colorchecker-references",
+        method: "get",
+        data: undefined,
+        headers: new AxiosHeaders(),
+      }),
+    );
+    expect(references.data).toMatchObject({
+      defaultReferenceId: "dafan",
+      references: [{ id: "dafan" }],
+    });
+
+    const uploadForm = new FormData();
+    uploadForm.append("file", new File([new Uint8Array([137, 80, 78, 71])], "chart.png", {
+      type: "image/png",
+    }));
+    uploadForm.append("context", "colorchecker");
+    const source = await createLocalBackendAdapter()(
+      config({
+        url: "/system/preview-resources",
+        data: uploadForm,
+        headers: new AxiosHeaders(),
+      }),
+    );
+    expect(source.data).toMatchObject({
+      resource_id: "source-1",
+      preview_url: "blob:local-source-preview",
+    });
+    const uploadSent = request.mock.calls[1][0];
+    expect(uploadSent).toMatchObject({
+      path: "/api/system/preview-resources",
+      fields: [["context", "colorchecker"]],
+    });
+    expect(uploadSent.files?.[0]).toMatchObject({
+      field: "file",
+      filename: "chart.png",
+      contentType: "image/png",
+    });
+
+    const detectForm = new FormData();
+    detectForm.append("colorchecker_source_file_id", "source-1");
+    detectForm.append("patch_layout", "4x6");
+    detectForm.append("reference_id", "dafan");
+    const detect = await createLocalBackendAdapter()(
+      config({
+        url: "/extractor/colorchecker-detect-chart",
+        data: detectForm,
+        headers: new AxiosHeaders(),
+      }),
+    );
+    expect(detect.data).toMatchObject({ detected: true, candidateCount: 1 });
+    const detectSent = request.mock.calls
+      .map(([sent]) => sent)
+      .find((sent) => sent.path === "/api/extractor/colorchecker-detect-chart");
+    expect(detectSent?.fields).toEqual([
+      ["colorchecker_source_file_id", "source-1"],
+      ["patch_layout", "4x6"],
+      ["reference_id", "dafan"],
+    ]);
+
+    const warpForm = new FormData();
+    warpForm.append("colorchecker_source_file_id", "source-1");
+    warpForm.append("corner_points", JSON.stringify([[40, 40], [800, 40], [800, 464], [40, 464]]));
+    warpForm.append("corner_points_width", "840");
+    warpForm.append("corner_points_height", "504");
+    warpForm.append("patch_layout", "4x6");
+    warpForm.append("patch_orientation", "normal");
+    const warp = await createLocalBackendAdapter()(
+      config({
+        url: "/extractor/colorchecker-warp-preview",
+        data: warpForm,
+        headers: new AxiosHeaders(),
+      }),
+    );
+    expect(warp.data).toMatchObject({
+      preview_url: "blob:local-warp-preview",
+      preview_width: 720,
+      preview_height: 480,
+    });
+
+    const calibrateForm = new FormData();
+    calibrateForm.append("colorchecker_source_file_id", "source-1");
+    calibrateForm.append("corner_points", JSON.stringify([[40, 40], [800, 40], [800, 464], [40, 464]]));
+    calibrateForm.append("corner_points_width", "840");
+    calibrateForm.append("corner_points_height", "504");
+    calibrateForm.append("patch_points", JSON.stringify([{ x: 1, y: 2 }]));
+    calibrateForm.append("reference_id", "dafan");
+    const calibrate = await createLocalBackendAdapter()(
+      config({
+        url: "/extractor/colorchecker-calibrate",
+        data: calibrateForm,
+        headers: new AxiosHeaders(),
+      }),
+    );
+    expect(calibrate.data).toMatchObject({
+      calibrated_preview_url: "blob:local-calibrated-preview",
+      overlay_url: "blob:local-overlay-preview",
+      calibrated_full_file_id: "full-1",
+      display_summary: {
+        deltaE00: { mean: 0.33, median: 0.13, p95: 1.66, max: 2.86 },
+      },
+    });
+    expect(requestedPaths).toEqual(expect.arrayContaining([
+      "GET /api/extractor/colorchecker-references",
+      "POST /api/system/preview-resources",
+      "GET /api/files/source-preview",
+      "POST /api/extractor/colorchecker-detect-chart",
+      "POST /api/extractor/colorchecker-warp-preview",
+      "GET /api/files/warp-preview",
+      "POST /api/extractor/colorchecker-calibrate",
+      "GET /api/files/calibrated-preview",
+      "GET /api/files/overlay-preview",
+    ]));
+  });
 });

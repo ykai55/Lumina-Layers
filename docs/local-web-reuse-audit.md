@@ -901,7 +901,7 @@ implementations found there.
 
 ## A15 — generic local backend bridge
 
-Status: in use on `ykai55/feat/local-material-workbench` from `7d00dfc`. See
+Status: in use on `ykai55/feat/local-calibration-bridge` from `311c447`. See
 [local-backend-bridge.md](local-backend-bridge.md) for the contract, vendored
 wheels, measurements and blocker inventory.
 
@@ -949,13 +949,25 @@ Recipe swatch generation reaches the native writer and reports its real
 for unhandled route errors so native blockers are visible; the server keeps its
 generic 500 response.
 
-The extractor/material-library, preview-editing and material-workbench slices
-added no feature-specific `local_*.py`, store branch or copied route logic.
-Their only new browser-side work is the generic backend data archive unpack,
-the generic binary response handling, local error detail and the existing
-navigation/tab/editor entry enablement. RAW camera input still needs `rawpy`;
-the standard-image ColorChecker routes use the same bridge, but their RAW decode
-path has the same native blocker.
+Calibration and ColorChecker are on the same bridge. The local navigation now
+includes the existing Calibration Board tab; its store and panel call the real
+`/api/calibration/generate` route, which fails at the native `neroued_3mf`
+writer and shows that exception with no downloaded file. The existing
+ColorChecker dialog in the Extractor tab uses the real
+`/api/system/preview-resources` upload and the real
+`/api/extractor/colorchecker-*` reference/detect/warp/calibrate/confirm/touch/
+release routes. The adapter resolves the source, warp, calibrated and overlay
+files to blob URLs; the dialog renders the shared DeltaE00, patch and luminance
+summary. No calibration-specific adapter, store branch or copied route logic
+was added.
+
+The extractor/material-library, preview-editing, material-workbench and
+calibration/ColorChecker slices added no feature-specific `local_*.py`, store
+branch or copied route logic. Their only new browser-side work is the generic
+backend data archive unpack, the generic binary response handling, local error
+detail and the existing navigation/tab/editor entry enablement. RAW camera
+input still needs `rawpy`; the standard-image ColorChecker routes use the same
+bridge, but their RAW decode path has the same native blocker.
 
 What is **not** a reimplementation:
 

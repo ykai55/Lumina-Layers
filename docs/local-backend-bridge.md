@@ -1,13 +1,14 @@
 # Generic browser-local backend bridge
 
-Date: 2026-12-01. Branch: `ykai55/feat/local-material-workbench` from `7d00dfc`.
+Date: 2026-12-01. Branch: `ykai55/feat/local-calibration-bridge` from `311c447`.
 
 Status: in use. The existing FastAPI app imports and serves real routes in
 Pyodide through one generic ASGI transport. Puzzle layout preview, the converter
-preview route, preview-cache editing, the LUT extractor, the material library
-and the material recipe/gamut/cache workbench run end to end from the existing
-stores. Full feature migration is not complete. RAW camera input and generated
-files that need native writers remain blocked.
+preview route, preview-cache editing, the LUT extractor, the material library,
+the material recipe/gamut/cache workbench and the Calibration/ColorChecker
+standard-image path run end to end from the existing stores. Full feature
+migration is not complete. RAW camera input and generated files that need
+native writers remain blocked.
 
 ## WASM coverage
 
@@ -187,9 +188,11 @@ The wasm-local lock records the added Pyodide files and `python-app.zip`.
 ## What ran unchanged
 
 `api/app.py`, all route modules, `api/routers/converter/preview.py`,
-`api/routers/converter/puzzle.py`, `core/puzzle.py`, `FileRegistry`,
-`SessionStore`, request validation, middleware and response serialization ran
-without a feature adapter.
+`api/routers/converter/puzzle.py`, `api/routers/calibration.py` (up to the
+native writer boundary), `api/routers/extractor.py` ColorChecker routes,
+`core/puzzle.py`, `core/colorchecker/*`, `FileRegistry`, `SessionStore`,
+request validation, middleware and response serialization ran without a feature
+adapter.
 
 Puzzle layout preview through the real ASGI app:
 
@@ -301,6 +304,35 @@ for both the fixed cache and the hybrid runtime cache. The dark theme stayed
 active and the run made zero `/api`, `/health`, `/convert` or `/extractor`
 network requests.
 
+Calibration and ColorChecker through the real ASGI app:
+
+1. the existing Calibration Board tab is part of the local navigation. Its
+   color mode, block/gap/backing controls and `SlicerSelector` are unchanged;
+   Generate calls the real `/api/calibration/generate` route. The route reaches
+   `utils.bambu_3mf_writer`, fails on the missing native writer and the panel
+   shows the real `ModuleNotFoundError: No module named 'neroued_3mf'` with no
+   download link or preview.
+2. the existing ColorChecker dialog in the Extractor tab lists
+   `/api/extractor/colorchecker-references`; source upload uses the real
+   `/api/system/preview-resources` route; auto-detect, warp preview,
+   calibration, confirm, touch and release use the real
+   `/api/extractor/colorchecker-*` routes. The adapter turns the source, warp,
+   calibrated and overlay files into blob URLs. The dialog renders the real
+   DeltaE00/patch/luminance summary, and accepting the result keeps the
+   confirmed private file id in the existing extractor store.
+3. the 4x6 standard-image fixture auto-detected the chart at 99% confidence,
+   then ran source upload, warp preview, calibration and confirmation. The
+   calibration returned DeltaE00 mean/median/P95/max `0.33/0.13/1.67/2.87` for
+   24 patches. RAW input still uses the same routes and stops at the native
+   `rawpy` decoder.
+
+Measured Chromium 156 CDP run on fresh static port `18999` (no API proxy): the
+Calibration Board tab showed the real `neroued_3mf` error and no fake file; the
+Extractor ColorChecker dialog loaded the reference list, auto-detected the 24
+patches at 99% confidence, displayed the calibrated image and metrics, and
+accepted the result (`已校色 ✓`). The dark theme stayed active and the run made
+zero `/api`, `/health`, `/convert` or `/extractor` network requests.
+
 ## Route inventory
 
 The app imports every route. Runtime viability depends on the route's actual
@@ -341,15 +373,29 @@ Proven end to end through the bridge:
   `/api/extractor/material-solver-cache/status` and
   `/api/extractor/material-solver-runtime/status` from the existing Solver
   Cache tab.
+- `/api/system/preview-resources` for the ColorChecker source upload, plus
+  `/api/extractor/colorchecker-references`,
+  `/api/extractor/colorchecker-detect-chart`,
+  `/api/extractor/colorchecker-warp-preview`,
+  `/api/extractor/colorchecker-calibrate`,
+  `/api/extractor/colorchecker-confirm`,
+  `/api/extractor/colorchecker-touch` and
+  `/api/extractor/colorchecker-release` for standard raster images, including
+  source, warp, calibrated and overlay image downloads through `/api/files/*`.
+- `/api/calibration/generate` is reachable from the local Calibration Board
+  tab. It fails at the native `neroued_3mf` writer boundary; the local runtime
+  returns the real exception and no download/preview file is registered.
 
 Recipe swatch generation reaches `/api/extractor/generate-material-swatch` and
 then fails at the native `neroued_3mf` writer boundary; the local runtime
 returns the real exception without registering a fake download.
 
-The Extractor, Material Library, Recipe Query, Gamut Coverage and Solver Cache
-tabs are part of the local navigation. The existing extractor store, canvas,
-panel, material-library panel and material workbench panels run unchanged; the
-only LOCAL_ONLY change is the navigation/list gate removal.
+The Calibration Board, Extractor, Material Library, Recipe Query, Gamut
+Coverage and Solver Cache tabs are part of the local navigation. The existing
+calibration store/panel, extractor store, canvas, panel, material-library panel
+and material workbench panels run unchanged; the only LOCAL_ONLY change is the
+navigation/list gate removal. The calibration panel's Generate action keeps
+failing at the native writer; the ColorChecker standard-image path completes.
 
 The converter's existing 2D color editor is reachable from the local action bar.
 It opens the same `Color2DOverlay` used by the server page and calls the same
@@ -378,19 +424,18 @@ file/worker shims, but they still need route-by-route parity checks:
   use `LUTManager` and the shared merger (no native extension).
 - `/api/five-color/*` query/match/details paths; swatch download writes 3MF
   and is blocked by the native writer.
-- `/api/extractor/colorchecker-*` standard-image routes (source registration,
-  references, warp preview, calibration, release, confirm and touch); the RAW
-  decode path needs `rawpy`.
-- `/api/calibration/*` colorchecker and artifact paths that only use
-  NumPy/Pillow/session files.
+- `/api/extractor/colorchecker-reference-normalize` for a browser-parsed custom
+  xlsx reference; it uses the same NumPy color conversions as the proven
+  standard-image routes and only needs a route-parity check.
 - `/api/projects/*` paths that only validate/read/write project documents and
   session files; generated-file embedding depends on the writer.
 - `/api/system/*` metadata/read-only paths; platform/process diagnostics may
   return unavailable values through the generic shims.
 
 This is an inventory, not a parity claim. The browser harness proved the
-transport, the puzzle/preview paths, the extractor/material library and the
-preview-editing routes listed above.
+transport, the puzzle/preview paths, the extractor/material library, the
+preview-editing routes, the material workbench and the calibration/ColorChecker
+paths listed above.
 
 Need generic shims (already provided by the bridge, no feature adapter):
 
@@ -415,16 +460,20 @@ Blocked by native dependencies (the app imports, but the route cannot complete):
 - Any route that writes a Bambu/Orca 3MF through `utils/bambu_3mf_writer.py`,
   `utils/merged_bambu_3mf_writer.py` or `utils/threemf_io.py`: `neroued_3mf`
   is a native CPython extension. This includes `/api/convert/generate`,
-  `/api/convert/generate-puzzle`, color-card export, recipe-swatch export,
-  large-format multi-plate export, single-stage kit export, model-surface
-  export and project delivery that needs a generated 3MF.
+  `/api/convert/generate-puzzle`, `/api/calibration/generate`,
+  `/api/calibration/generate-single-stage-kit`, color-card export,
+  recipe-swatch export, large-format multi-plate export, single-stage kit
+  export, model-surface export and project delivery that needs a generated
+  3MF.
 - Native SVG analysis/rasterization through `lumina_svg_core` / `resvg_py`
   (`/api/convert/preview` for vector SVG, vector preview, large-format SVG).
 - Vector geometry via `mapbox_earcut` / `manifold3d` (vector branches, model
   surface, segmented GLB).
 - Vectorizer routes: `neroued_vectorizer` native extension.
 - RAW camera input: `rawpy`; HEIC can be enabled by loading the Pyodide
-  `pillow-heif` package if product support is needed.
+  `pillow-heif` package if product support is needed. This includes ColorChecker
+  source registration and calibration for RAW/DNG files; the standard-image
+  ColorChecker path is proven.
 - Workshop routes: `psutil` process control plus external `uv`/subprocess
   backends; cloud/feedback routes that require external HTTP services.
 
@@ -478,17 +527,24 @@ they are generic transport/runtime code, not per-feature adapters.
   material/stage-file downloads, a material-archive preview session driven
   through crop, auto-detect, color/region replace, history, free colors, reset,
   gradient groups, layer images, editor-project export/restore and session-file
-  cleanup, the recipe/gamut/cache route shapes, and the native recipe-swatch
-  writer failure.
+  cleanup, the recipe/gamut/cache route shapes, the native recipe-swatch
+  writer failure, the ColorChecker reference/upload/detect/warp/calibrate/
+  confirm/release flow with JPEG/PNG downloads, and the calibration board
+  route's real `neroued_3mf` error without a download.
+- `python -m pytest tests/test_colorchecker_resource_lifecycle_unit.py
+  tests/test_colorchecker_adapter_unit.py
+  tests/test_colorchecker_image_io_unit.py -q` covers the shared route and
+  ColorChecker core behavior unchanged.
 - `python -m pytest` for the preview/replace/editor and material route suites
   stays green.
-- `python scripts/run_vitest.py run src/wasmLocal/__tests__ src/__tests__/*material*`:
-  the local bridge adapter test covers an extractor image upload, its blob-URL
-  preview download, a gzip editor-project blob, and the material gamut/cache
-  form payloads.
+- `python scripts/run_vitest.py run src/wasmLocal/__tests__ src/__tests__/*calibration* src/__tests__/*colorchecker*`:
+  the local bridge adapter test covers the ColorChecker reference list, source
+  upload, detect/warp/calibrate form payloads and source/warp/calibrated/overlay
+  blob downloads.
 - `pnpm exec tsc -b`, `pnpm build:local`, and
-  `node frontend/scripts/sync-wasm-local.mjs --check`.
-- Chromium 156 CDP static harness on a fresh static port: Extractor, Material
-  Library, Recipe Query, Gamut Coverage, Solver Cache and the existing
-  converter 2D editor end to end in the dark theme, zero backend network
-  requests.
+  `node frontend/scripts/sync-wasm-local.mjs --check`. The wasm-local lock
+  records the regenerated `python-app.zip` for the generic error-detail change.
+- Chromium 156 CDP static harness on a fresh static port (`18999`, no API
+  proxy): the Calibration Board tab, the ColorChecker reference list, warp
+  preview, calibration metrics and confirmation in the dark theme, with zero
+  backend network requests.

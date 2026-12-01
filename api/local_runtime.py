@@ -411,13 +411,14 @@ async def handle_asgi_request(app: Any, payload: dict[str, Any]) -> dict[str, An
     try:
         await app(scope, receive, send)
     except BaseException as exc:  # noqa: BLE001 - transport boundary
+        message = f"{type(exc).__name__}: {exc}"
         return {
             "status": 500,
             "headers": [["content-type", "application/json"]],
             "body_path": None,
             "body_length": 0,
-            "body_text": json.dumps({"detail": "Local backend runtime error"}),
-            "error": f"{type(exc).__name__}: {exc}",
+            "body_text": json.dumps({"detail": message}),
+            "error": message,
             "traceback": traceback.format_exc(),
             "duration_ms": round((time.perf_counter() - started) * 1000.0, 3),
         }

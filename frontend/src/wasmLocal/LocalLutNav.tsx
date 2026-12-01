@@ -4,6 +4,7 @@ import type { TabId } from "../types/widget";
 
 const LOCAL_TABS: Array<{ id: TabId; labelKey: string }> = [
   { id: "converter", labelKey: "tab.converter" },
+  { id: "calibration", labelKey: "tab.calibration" },
   { id: "extractor", labelKey: "tab.extractor" },
   { id: "material-library", labelKey: "tab.materialLibrary" },
   { id: "material-recipe", labelKey: "tab.materialRecipe" },

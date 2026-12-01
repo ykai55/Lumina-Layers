@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from fastapi import FastAPI, File, Form, UploadFile
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from api.app import app as shared_app
 from api.dependencies import (
@@ -1173,3 +1173,276 @@ def test_material_swatch_reports_the_native_writer_error_through_transport(
     body = json.loads(_body(response))
     assert "neroued_3mf" in body["detail"]
     assert "download_url" not in body
+
+
+def _colorchecker_chart_bytes() -> bytes:
+    from core.colorchecker.reference import load_reference_patches
+
+    patches = load_reference_patches()
+    cell_w, cell_h, gap, margin = 120, 100, 8, 40
+    cols, rows = 6, 4
+    width = margin * 2 + cols * cell_w + (cols - 1) * gap
+    height = margin * 2 + rows * cell_h + (rows - 1) * gap
+    image = Image.new("RGB", (width, height), (245, 245, 245))
+    draw = ImageDraw.Draw(image)
+    for index, patch in enumerate(patches):
+        row, col = divmod(index, cols)
+        left = margin + col * (cell_w + gap)
+        top = margin + row * (cell_h + gap)
+        color = tuple(int(value) for value in patch["sRGB"])
+        draw.rectangle(
+            [left, top, left + cell_w - 1, top + cell_h - 1],
+            fill=color,
+            outline=(0, 0, 0),
+            width=10,
+        )
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def test_colorchecker_routes_and_previews_through_transport(tmp_path: Path) -> None:
+    app = create_local_app()
+    chart = tmp_path / "colorchecker-chart.png"
+    chart.write_bytes(_colorchecker_chart_bytes())
+
+    references = _run(
+        handle_asgi_request(
+            app,
+            _payload("GET", "/api/extractor/colorchecker-references", tmp_path / "responses"),
+        )
+    )
+    assert references["status"] == 200
+    references_body = json.loads(_body(references))
+    assert references_body["defaultReferenceId"] == "dafan"
+    assert any(item["id"] == "dafan" for item in references_body["references"])
+
+    source = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/system/preview-resources",
+                tmp_path / "responses",
+                fields=[["context", "colorchecker"]],
+                files=[
+                    {
+                        "field": "file",
+                        "filename": "chart.png",
+                        "content_type": "image/png",
+                        "path": str(chart),
+                    }
+                ],
+            ),
+        )
+    )
+    assert source["status"] == 200
+    source_body = json.loads(_body(source))
+    source_id = source_body["resource_id"]
+    assert source_body["source_type"] == "standard"
+    assert source_body["full_width"] == 840
+    assert source_body["full_height"] == 504
+    assert source_body["preview_url"].startswith("/api/files/")
+
+    source_preview = _run(
+        handle_asgi_request(
+            app,
+            _payload("GET", source_body["preview_url"], tmp_path / "responses"),
+        )
+    )
+    assert source_preview["status"] == 200
+    assert _body(source_preview)[:2] == b"\xff\xd8"
+
+    detect = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/colorchecker-detect-chart",
+                tmp_path / "responses",
+                fields=[
+                    ["colorchecker_source_file_id", source_id],
+                    ["patch_layout", "4x6"],
+                    ["reference_id", "dafan"],
+                ],
+            ),
+        )
+    )
+    assert detect["status"] == 200
+    detect_body = json.loads(_body(detect))
+    assert detect_body["detected"] is True
+    assert detect_body["mode"] == "auto"
+    assert detect_body["patchOrientation"] == "normal"
+    assert int(detect_body["candidateCount"]) > 0
+    corners = [[point["x"], point["y"]] for point in detect_body["corners"]]
+    assert len(corners) == 4
+
+    warp = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/colorchecker-warp-preview",
+                tmp_path / "responses",
+                fields=[
+                    ["colorchecker_source_file_id", source_id],
+                    ["corner_points", json.dumps(corners)],
+                    ["corner_points_width", str(source_body["preview_width"])],
+                    ["corner_points_height", str(source_body["preview_height"])],
+                    ["patch_layout", "4x6"],
+                    ["patch_orientation", detect_body["patchOrientation"]],
+                ],
+            ),
+        )
+    )
+    assert warp["status"] == 200
+    warp_body = json.loads(_body(warp))
+    assert warp_body["preview_url"].startswith("/api/files/")
+    assert len(warp_body["auto_patch_points"]) == 24
+
+    warp_preview = _run(
+        handle_asgi_request(
+            app,
+            _payload("GET", warp_body["preview_url"], tmp_path / "responses"),
+        )
+    )
+    assert warp_preview["status"] == 200
+    assert _body(warp_preview)[:4] == b"\x89PNG"
+
+    calibrate = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/colorchecker-calibrate",
+                tmp_path / "responses",
+                fields=[
+                    ["colorchecker_source_file_id", source_id],
+                    ["corner_points", json.dumps(corners)],
+                    ["corner_points_width", str(source_body["preview_width"])],
+                    ["corner_points_height", str(source_body["preview_height"])],
+                    ["patch_points", json.dumps(warp_body["auto_patch_points"])],
+                    ["patch_layout", "4x6"],
+                    ["patch_orientation", detect_body["patchOrientation"]],
+                    ["reference_id", "dafan"],
+                ],
+            ),
+        )
+    )
+    assert calibrate["status"] == 200
+    calibrate_body = json.loads(_body(calibrate))
+    assert calibrate_body["calibrated_preview_url"].startswith("/api/files/")
+    assert calibrate_body["overlay_url"].startswith("/api/files/")
+    summary = calibrate_body["display_summary"]
+    assert set(summary["deltaE00"]) == {"mean", "median", "p95", "max"}
+    assert len(summary["luminanceCurve"]) == 24
+    assert summary["deltaE00"]["mean"] < 3.0
+
+    for path in (
+        calibrate_body["calibrated_preview_url"],
+        calibrate_body["overlay_url"],
+    ):
+        preview = _run(
+            handle_asgi_request(
+                app,
+                _payload("GET", path, tmp_path / "responses"),
+            )
+        )
+        assert preview["status"] == 200
+        assert _body(preview)[:2] == b"\xff\xd8"
+
+    full_id = calibrate_body["calibrated_full_file_id"]
+    private_full = _run(
+        handle_asgi_request(
+            app,
+            _payload("GET", f"/api/files/{full_id}", tmp_path / "responses"),
+        )
+    )
+    assert private_full["status"] == 404
+
+    confirm = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/colorchecker-confirm",
+                tmp_path / "responses",
+                fields=[
+                    ["file_id", full_id],
+                    ["preview_file_id", calibrate_body["calibrated_preview_file_id"]],
+                ],
+            ),
+        )
+    )
+    assert confirm["status"] == 200
+    confirm_body = json.loads(_body(confirm))
+    assert confirm_body["confirmed"] is True
+    assert confirm_body["calibrated_preview_url"].startswith("/api/files/")
+
+    released_full = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/colorchecker-release",
+                tmp_path / "responses",
+                fields=[["file_id", full_id]],
+            ),
+        )
+    )
+    assert released_full["status"] == 200
+    released_source = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/colorchecker-release",
+                tmp_path / "responses",
+                fields=[["file_id", source_id]],
+            ),
+        )
+    )
+    assert released_source["status"] == 200
+
+
+def test_calibration_native_writer_error_is_visible_through_transport(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    app = create_local_app()
+    monkeypatch.setattr(
+        "api.routers.calibration.validate_export_device_selection",
+        lambda **_kwargs: None,
+    )
+
+    def _missing_native_writer(**_kwargs):
+        raise ModuleNotFoundError("No module named 'neroued_3mf'")
+
+    monkeypatch.setattr(
+        "api.routers.calibration.generate_calibration_board",
+        _missing_native_writer,
+    )
+    response = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/calibration/generate",
+                tmp_path / "responses",
+                headers=[["content-type", "application/json"]],
+                body=json.dumps(
+                    {
+                        "color_mode": "4-Color (RYBW)",
+                        "block_size": 5,
+                        "gap": 0.84,
+                        "backing_thickness": 1.2,
+                    }
+                ).encode("utf-8"),
+            ),
+        )
+    )
+    assert response["status"] == 500
+    body = json.loads(_body(response))
+    assert body["detail"] == "ModuleNotFoundError: No module named 'neroued_3mf'"
+    assert "download_url" not in body
+    assert "preview_url" not in body
