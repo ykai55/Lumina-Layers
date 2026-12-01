@@ -68,6 +68,8 @@ export class LocalBackendClient {
         packageLoadMs: message.package_load_ms,
         appImportMs: message.app_import_ms,
         appArchiveBytes: message.app_archive_bytes,
+        dataArchiveBytes: message.data_archive_bytes,
+        dataFileCount: message.data_file_count,
       });
       return;
     }

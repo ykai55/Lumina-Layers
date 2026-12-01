@@ -14,6 +14,7 @@
 import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { zipSync } from "fflate";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND = path.resolve(HERE, "..");
@@ -22,6 +23,8 @@ const SOURCE = path.resolve(
     path.join(FRONTEND, "..", "materials"),
 );
 const DEST = path.join(FRONTEND, "public", "offline-materials");
+const DATA_ARCHIVE = path.join(FRONTEND, "public", "wasm-local", "python-data.zip");
+const DATA_ARCHIVE_MTIME = new Date(1980, 0, 1, 0, 0, 0);
 
 function encodedPath(relative) {
   return relative
@@ -193,6 +196,7 @@ async function main() {
   await rm(DEST, { recursive: true, force: true });
   await mkdir(DEST, { recursive: true });
   const materials = [];
+  const dataEntries = {};
   let bytes = 0;
   for (const directory of dirs) {
     const relative = path.relative(SOURCE, directory).split(path.sep).join("/");
@@ -204,6 +208,10 @@ async function main() {
       const to = path.join(DEST, relative, name);
       await mkdir(path.dirname(to), { recursive: true });
       await cp(from, to);
+      dataEntries[`materials/${relative}/${name}`] = [
+        new Uint8Array(await readFile(from)),
+        { mtime: DATA_ARCHIVE_MTIME },
+      ];
       bytes += (await stat(from)).size;
     }
     materials.push(materialEntry(directory, archive));
@@ -221,8 +229,14 @@ async function main() {
       2,
     )}\n`,
   );
+  const dataArchive = zipSync(dataEntries, { level: 6 });
+  await mkdir(path.dirname(DATA_ARCHIVE), { recursive: true });
+  await writeFile(DATA_ARCHIVE, dataArchive);
   console.log(
     `offline-materials: ${materials.length} archives, ${(bytes / 1048576).toFixed(1)} MiB -> ${DEST}`,
+  );
+  console.log(
+    `backend data archive: ${(dataArchive.byteLength / 1048576).toFixed(1)} MiB -> ${DATA_ARCHIVE}`,
   );
 }
 

@@ -359,6 +359,11 @@ async def handle_asgi_request(app: Any, payload: dict[str, Any]) -> dict[str, An
     headers: list[tuple[bytes, bytes]] = []
     for name, value in payload.get("headers") or []:
         headers.append((str(name).lower().encode("latin-1"), str(value).encode("latin-1")))
+    # The adapter sends only browser-visible request headers, so Host is
+    # absent. The app is running on the same machine as the page; give ASGI
+    # the loopback host and client identity that the local-origin guards use.
+    if not any(name == b"host" for name, _value in headers):
+        headers.append((b"host", b"localhost"))
 
     body, generated_content_type = await _read_request_body(payload)
     if generated_content_type:
@@ -384,8 +389,8 @@ async def handle_asgi_request(app: Any, payload: dict[str, Any]) -> dict[str, An
         "query_string": query.encode("utf-8"),
         "root_path": "",
         "headers": headers,
-        "server": ("local", 80),
-        "client": ("local", 1),
+        "server": ("127.0.0.1", 80),
+        "client": ("127.0.0.1", 12345),
         "state": {"request_id": request_id},
     }
 

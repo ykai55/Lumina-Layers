@@ -675,7 +675,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
       {/* 提取器 ColorChecker 校色弹窗：挂载在应用根部，无论提取器是以整页标签
           还是可停靠 widget 形式打开都能弹出；其显隐由提取器 store 的
           colorchecker 阶段自行控制。 */}
-      {!LOCAL_ONLY && <ColorcheckerConfirmDialogExtractor />}
+      <ColorcheckerConfirmDialogExtractor />
       {!LOCAL_ONLY && <NativeMaterialSelectionDialog />}
     </div>
   );
@@ -738,6 +738,8 @@ function AppReadiness() {
 
 const LOCAL_ONLY_TABS = [
   "converter",
+  "extractor",
+  "material-library",
   "lut-manager",
   "lut-details",
   "lut-compare",

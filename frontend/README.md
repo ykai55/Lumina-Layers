@@ -28,24 +28,28 @@ python scripts/run_vitest.py run
 Set `VITE_LOCAL_ONLY=1` in `frontend/.env.local` for a serverless build. `App.tsx`
 then keeps the original converter page (`AppContent`) but skips `AppReadiness`
 and its `/health` check. The project workspace, primary tabs, scene, batch flow
-and backend-only panels are not mounted; the upload/settings panel and action
-bar stay in place, and the action bar's generate action opens the local export
-dialog. The page makes no `/health`, `/api`, `/convert` or `/extractor` requests;
-it loads only the shell, `/offline-materials/*` and `/wasm-local/*`.
+and backend-only panels are not mounted; the upload/settings panel, action bar,
+LUT extractor and material library stay reachable, and the action bar's
+generate action opens the local export dialog. The page makes no `/health`,
+`/api`, `/convert` or `/extractor` network requests; it loads the shell and
+`/wasm-local/*`, and the service worker may prefetch `/offline-materials/*` for
+its offline cache.
 
 Build inputs are not committed:
 
 ```sh
-pnpm sync:offline-materials   # 82 archives -> public/offline-materials
 pnpm sync:wasm-local          # Pyodide/FatCat/neroued -> public/wasm-local
+pnpm sync:offline-materials   # 82 archives -> public/offline-materials + python-data.zip
 VITE_LOCAL_ONLY=1 pnpm build
 ```
 
-`public/offline-materials/` is about 3.2 MiB (material.json +
-stage_A_parameters.json per archive). `public/wasm-local/` is about 38 MiB. Both
-are gitignored. The offline material catalog is served from
-`/offline-materials/catalog.json`; `listGradientCardMaterials` uses it instead of
-the backend when LOCAL_ONLY is true.
+`public/offline-materials/` is about 3.1 MiB (material.json +
+stage_A_parameters.json per archive). `public/wasm-local/` is about 66 MiB
+including Pyodide and the runtime. Both are gitignored. The extractor and
+material library call the existing FastAPI routes through the generic bridge;
+`python-data.zip` seeds the backend material directory so the real
+`/api/extractor/gradient-card-materials` route lists the packaged profiles.
+Material-library writes are session-scoped and reset on reload.
 
 The local converter supports a single raster image or the existing multi-image
 batch list, four, six, or eight offline materials, one backing, 4-Color RYBW /
@@ -97,7 +101,8 @@ selected material directories, dimensions, colour layers, layer height,
 isolated-pixel cleanup and BambuStudio printer/nozzle/plate are mapped into the
 existing converter state.
 Generation uses the embedded archive, so imported material directories do not
-need to exist in `/offline-materials`. Projects outside the local subset
+need to exist in the packaged material library. Projects outside the local
+subset
 (dynamic layers, quantize counts outside 8–255, non-0.08 mm layers, non-1.2 mm
 backing, double-sided or separate backing, non-Bambu devices, unsupported
 features or a missing material file) are rejected with a field list and leave

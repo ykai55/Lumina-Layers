@@ -899,30 +899,40 @@ implementations found there.
 | A11 FatCat/3MF project composition | `frontend/src/wasmLocal/localExport.ts` builds only the product facts/process/layer ranges; `python-bridge/local_fatcat.py` calls the shared adapter for target, project, model and layer-range composition, including user project templates. The kernel `fatcat_compose.py`, `tower_adapter.py`, `make_thumbnails.py` and `wipe_tower_placement.py` are excluded from the local runtime. | `utils/fatcat_metadata.py`, `utils/slicer_3mf_support.py`, `core/custom_3mf_templates.py`, `core/template_material_mapping.py`, `core/wipe_tower_placement.py`, `core/machine_registry.py` | Target/request/composition and user templates shared. OrcaSlicer works for the Orca Bambu Lab registry subset; other Orca machine families remain open. | Done for Orca targets and custom templates |
 | A14 core 3MF fallback | `integration-app/threemf.mjs` (163 lines) writes a core 3MF when the neroued WASM writer is unavailable | `utils/bambu_3mf_writer.py` (project writer) | Fallback only; decide whether browser fallback is a product requirement or should be removed. The Production path already uses neroued + FatCat. | P3 |
 
-## A15 — generic local backend bridge (spike)
+## A15 — generic local backend bridge
 
-Status: spike on `ykai55/spike/local-backend-bridge`. See
+Status: in use on `ykai55/feat/local-extractor-bridge` from `9397133`. See
 [local-backend-bridge.md](local-backend-bridge.md) for the contract, vendored
 wheels, measurements and blocker inventory.
 
-The browser runtime now imports the real `api.app:app` (219 routes) and runs
-it through one generic ASGI transport instead of adding a `local_*.py` entry
-point per feature. FastAPI 0.115.12, Starlette 0.46.2 and python-multipart
-0.0.20 are vendored as pure-Python wheels; pydantic/anyio/httpx/shapely/lxml/
-cryptography and the other Pyodide dependencies come from the pinned
-`pyodide-lock.json`. Generic shims cover the two runtime-wide gaps only:
-single-threaded execution (inline threadpool/thread/worker-pool execution) and
-native modules that cannot exist in Pyodide (`psutil`, `mapbox_earcut`,
-`manifold3d`, `resvg_py`, `lumina_svg_core`).
+The browser runtime imports the real `api.app:app` (219 routes) and runs it
+through one generic ASGI transport instead of adding a `local_*.py` entry point
+per feature. FastAPI 0.115.12, Starlette 0.46.2 and python-multipart 0.0.20 are
+vendored as pure-Python wheels; pydantic/anyio/httpx/shapely/lxml/cryptography
+and the other Pyodide dependencies come from the pinned `pyodide-lock.json`.
+Generic shims cover the runtime-wide gaps only: single-threaded execution
+(inline threadpool/thread/worker-pool execution), loopback request identity for
+local-origin guards, an optional packaged backend data archive, and native
+modules that cannot exist in Pyodide (`psutil`, `mapbox_earcut`, `manifold3d`,
+`resvg_py`, `lumina_svg_core`).
 
 The existing converter store preview action reached the real
 `/api/convert/preview` route with a packed project LUT, then the existing
 puzzle settings/hook reached `/api/convert/puzzle-layout-preview` and displayed
-the overlay from `/api/files/{id}`. The adapter turned file URLs into blob URLs
-generically. A fresh static Chromium 156 run made zero `/api`, `/health`,
-`/convert` or `/extractor` network requests. Full puzzle generation is still
-blocked by the native `neroued_3mf` writer; other blocked groups and the
-adapter-reduction order are in the design document.
+the overlay from `/api/files/{id}`. The Extractor tab now reaches the real
+rotate, white-balance preview, extract, resolve-cell, manual-fix,
+confirm-palette and install-LUT routes; the Material Library tab reaches the
+real list route against a packaged material snapshot. The adapter turns file
+URLs into blob URLs generically. Fresh static Chromium 156 runs made zero
+`/api`, `/health`, `/convert` or `/extractor` network requests. Full puzzle and
+3MF generation is still blocked by the native `neroued_3mf` writer; other
+blocked groups and the adapter-reduction order are in the design document.
+
+The extractor/material-library slice added no feature-specific `local_*.py`,
+store branch or copied route logic. Its only new browser-side work is the
+generic backend data archive unpack and the existing navigation/tab enablement.
+RAW camera input still needs `rawpy`; the standard-image ColorChecker routes use
+the same bridge, but their RAW decode path has the same native blocker.
 
 What is **not** a reimplementation:
 
@@ -996,10 +1006,11 @@ A10 feasibility and parity:
 7. A14 is the remaining runtime fallback: `integration-app/threemf.mjs` still
    writes a core 3MF when the neroued writer is unavailable. Decide whether
    that fallback is a product requirement before replacing or removing it.
-8. A15 spike: the generic ASGI bridge imports and runs the real backend app in
-   Pyodide. Next, move the local preview action and the LUT/five-color adapters
-   onto it after parity, then solve the native 3MF writer boundary before
-   deleting the mesh/FatCat adapters.
+8. A15 is in use: the generic ASGI bridge imports and runs the real backend
+   app in Pyodide, and the converter preview, puzzle preview, LUT extractor and
+   material library run through it. Next, move the local preview action and the
+   LUT/five-color adapters onto it after parity, then solve the native 3MF
+   writer boundary before deleting the mesh/FatCat adapters.
 
 ## Files that can be deleted after the corresponding bridge
 

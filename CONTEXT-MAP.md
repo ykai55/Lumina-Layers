@@ -10,7 +10,7 @@ or unsupported.
 | Native SVG coordinate handoff and print geometry | [`docs/context/vector-geometry/CONTEXT.md`](docs/context/vector-geometry/CONTEXT.md) | exact working coordinates, print-grid partition, caches/spawn, structural geometry and native tiling |
 | Model-surface selection, preview and generation | [`docs/context/model-surface/CONTEXT.md`](docs/context/model-surface/CONTEXT.md) | local U/V coordinates, model pose ownership, selection/restoration camera transitions, native pocket cutting and regression coverage |
 | Creative Workshop, installable modules, public SDK, package validation, Registry, sandbox, project storage, image handoff, official seed | [`docs/context/workshop/CONTEXT.md`](docs/context/workshop/CONTEXT.md) | public `Lumina-Workshop-SDK`, `core/workshop/`, `/api/workshop/v1`, `frontend/src/workshop/`, Electron runtime boundary, recipe and diagnostics integration |
-| Browser-local FastAPI bridge | [`docs/local-backend-bridge.md`](docs/local-backend-bridge.md) | generic ASGI transport, MEMFS uploads/downloads, worker/session/file shims, vendored wheels, route blockers and adapter-reduction order |
+| Browser-local FastAPI bridge | [`docs/local-backend-bridge.md`](docs/local-backend-bridge.md) | generic ASGI transport, MEMFS uploads/downloads, worker/session/file shims, packaged backend data, extractor/material-library route coverage, vendored wheels, route blockers and adapter-reduction order |
 
 For system-wide decisions, also inspect `docs/adr/` when present. When a topic
 has no context document yet, use the real code, tests, and focused maintenance

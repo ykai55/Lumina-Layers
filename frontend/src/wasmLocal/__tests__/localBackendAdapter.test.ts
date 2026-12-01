@@ -108,4 +108,56 @@ describe("local backend adapter", () => {
       expect.objectContaining({ method: "GET", path: "/api/files/overlay-1" }),
     );
   });
+
+  it("sends an extractor image upload and resolves its preview download", async () => {
+    const request = vi
+      .spyOn(localBackendClient, "request")
+      .mockImplementation(async (sent) => {
+        if (sent.path === "/api/files/rotated-1") {
+          return response({
+            headers: [["content-type", "image/png"]],
+            body: new Uint8Array([137, 80, 78, 71]).buffer,
+            bodyLength: 4,
+          });
+        }
+        return response({
+          body: new TextEncoder().encode(
+            JSON.stringify({ preview_url: "/api/files/rotated-1", width: 120, height: 160 }),
+          ).buffer,
+        });
+      });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:local-rotated");
+    const form = new FormData();
+    form.append("image", new File([new Uint8Array([1, 2, 3])], "board.png", { type: "image/png" }));
+    const result = await createLocalBackendAdapter()(
+      config({
+        url: "/extractor/rotate",
+        data: form,
+        headers: new AxiosHeaders(),
+        params: { direction: "cw" },
+      }),
+    );
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: "POST",
+        path: "/api/extractor/rotate",
+        query: "direction=cw",
+      }),
+    );
+    const sent = request.mock.calls[0][0];
+    expect(sent.fields).toEqual([]);
+    expect(sent.files?.[0]).toMatchObject({
+      field: "image",
+      filename: "board.png",
+      contentType: "image/png",
+    });
+    expect(result.data).toEqual({
+      preview_url: "blob:local-rotated",
+      width: 120,
+      height: 160,
+    });
+    expect(request).toHaveBeenCalledWith(
+      expect.objectContaining({ method: "GET", path: "/api/files/rotated-1" }),
+    );
+  });
 });

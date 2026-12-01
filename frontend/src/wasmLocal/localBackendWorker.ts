@@ -7,8 +7,11 @@
  * requests arrive from `localBackendClient.ts`, request/file bytes are written
  * into MEMFS, `api.local_runtime` runs the real ASGI app, and the response body
  * is read back from MEMFS. All route/core/file/session behavior lives in the
- * shared backend tree loaded from `python-app.zip`.
+ * shared backend tree loaded from `python-app.zip`; optional packaged backend
+ * data comes from `python-data.zip`.
  */
+
+import { unzipSync } from "fflate";
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const baseUrl = new URL(
@@ -20,6 +23,8 @@ const PYODIDE_INDEX = `${baseUrl}offline-runtime/vendor/pyodide/v0.28.0/`;
 const PYTHON_PACKAGES = `${baseUrl}offline-runtime/vendor/python-packages/`;
 const FATCAT_WHEEL = `${baseUrl}vendor/fatcat/fatcat_metadata-0.1.8-cp313-cp313-pyodide_2025_0_wasm32.whl`;
 const APP_ARCHIVE = `${baseUrl}python-app.zip`;
+const DATA_ARCHIVE = `${baseUrl}python-data.zip`;
+const APP_ROOT = "/tmp/lumina-app";
 const RUNTIME_ROOT = "/tmp/lumina-local-backend";
 const REQUEST_DIR = `${RUNTIME_ROOT}/requests`;
 const RESPONSE_DIR = `${RUNTIME_ROOT}/responses`;
@@ -96,6 +101,8 @@ type BootState = Runtime & {
   packageLoadMs: number;
   appImportMs: number;
   appArchiveBytes: number;
+  dataArchiveBytes: number;
+  dataFileCount: number;
 };
 
 let bootPromise: Promise<BootState> | null = null;
@@ -143,6 +150,38 @@ for path in ('/tmp/lumina-app',):
     if path not in sys.path:
         sys.path.insert(0, path)
 `);
+  let dataArchiveBytes = 0;
+  let dataFileCount = 0;
+  try {
+    const dataResponse = await fetch(DATA_ARCHIVE);
+    if (dataResponse.ok) {
+      const dataArchive = new Uint8Array(await dataResponse.arrayBuffer());
+      dataArchiveBytes = dataArchive.byteLength;
+      const entries = unzipSync(dataArchive);
+      for (const [relativePath, data] of Object.entries(entries)) {
+        const segments = relativePath.split("/").filter(Boolean);
+        if (
+          segments.length === 0 ||
+          segments.some((segment) => segment === "." || segment === "..")
+        ) {
+          continue;
+        }
+        const target = `${APP_ROOT}/${segments.join("/")}`;
+        pyodide.FS.mkdirTree(target.slice(0, target.lastIndexOf("/")));
+        pyodide.FS.writeFile(target, data);
+        dataFileCount += 1;
+      }
+    }
+  } catch (error) {
+    // The backend data archive is an optional build input. A missing or
+    // unreadable archive must not prevent the shared app from booting.
+    post({
+      type: "progress",
+      text: `backend data archive unavailable: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    });
+  }
   const appModule = String(pyodide.runPython("import api.local_runtime; api.local_runtime.create_local_app(); 'ok'"));
   if (appModule !== "ok") throw new Error("local backend app did not initialise");
   const appImportMs = now() - appStarted;
@@ -156,6 +195,8 @@ for path in ('/tmp/lumina-app',):
     packageLoadMs,
     appImportMs,
     appArchiveBytes: archive.byteLength,
+    dataArchiveBytes,
+    dataFileCount,
   };
   post({
     type: "ready",
@@ -163,6 +204,8 @@ for path in ('/tmp/lumina-app',):
     package_load_ms: state.packageLoadMs,
     app_import_ms: state.appImportMs,
     app_archive_bytes: state.appArchiveBytes,
+    data_archive_bytes: state.dataArchiveBytes,
+    data_file_count: state.dataFileCount,
   });
   return state;
 }
