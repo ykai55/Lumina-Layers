@@ -12,7 +12,7 @@ import { parseProject } from "./archive";
 import { exportProjectBundle, listProjectFiles, nativeProjects, prepareProjectSave, rememberProject, saveProjectFile, type OpenedProjectFile, type ProjectFileEntry } from "./files";
 import { createProjectRevision, createProjectSnapshot, forkProjectSnapshot, newProjectIdentity } from "./identity";
 import { createOpenRequestCoordinator } from "./openRequestCoordinator";
-import { listRecoverySnapshots, removeRecoverySnapshot, saveRecoverySnapshot, type RecoveryRecord } from "./recoveryStore";
+import { listRecoverySnapshots, saveRecoverySnapshot, type RecoveryRecord } from "./recoveryStore";
 import type { ProjectSnapshot } from "./types";
 import { suggestedProjectName } from "./recentProjects";
 import { attachProjectThumbnail } from "./thumbnail";
@@ -245,12 +245,6 @@ async function recoverCurrentDraft() {
     await saveRecoverySnapshot(snapshot);
     if (useProjectSessionStore.getState().runtimeEpoch !== epoch) return;
     useProjectSessionStore.getState().setRecoveryRevision(snapshot.project.revisionId);
-    // Keep a bounded revision history per project. Earlier revisions remain
-    // restorable from the project center; the limit only bounds IndexedDB use.
-    const older = (await listRecoverySnapshots())
-      .filter((item) => item.projectId === snapshot.project.projectId)
-      .slice(24);
-    await Promise.all(older.map((record) => removeRecoverySnapshot(record.projectId, record.revisionId)));
     if (useProjectSessionStore.getState().runtimeEpoch !== epoch) return;
     useProjectUi.setState({ recoveryError: null });
     if (useProjectSessionStore.getState().changeSequence !== sequence) recovery.request();
