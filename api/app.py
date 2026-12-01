@@ -592,9 +592,18 @@ def create_app() -> FastAPI:
             )
             reset_request_id(request_token)
             reset_session_id(session_token)
+            # The browser-local runtime has no remote operator or server log to
+            # inspect, so surface the real exception instead of hiding a native
+            # dependency failure behind a generic 500.
+            detail = "Internal server error"
+            if getattr(request.app.state, "local_runtime", False):
+                detail = _truncate_log_message(
+                    f"{type(exc).__name__}: {exc}",
+                    _VALIDATION_LOG_MESSAGE_LIMIT,
+                )
             return JSONResponse(
                 status_code=500,
-                content={"detail": "Internal server error"},
+                content={"detail": detail},
                 headers={"X-Request-ID": request_id},
             )
 

@@ -1,12 +1,13 @@
 # Generic browser-local backend bridge
 
-Date: 2026-12-01. Branch: `ykai55/feat/local-preview-editing` from `a93270b`.
+Date: 2026-12-01. Branch: `ykai55/feat/local-material-workbench` from `7d00dfc`.
 
 Status: in use. The existing FastAPI app imports and serves real routes in
 Pyodide through one generic ASGI transport. Puzzle layout preview, the converter
-preview route, preview-cache editing, the LUT extractor and the material library
-run end to end from the existing stores. Full feature migration is not complete.
-RAW camera input and generated files that need native writers remain blocked.
+preview route, preview-cache editing, the LUT extractor, the material library
+and the material recipe/gamut/cache workbench run end to end from the existing
+stores. Full feature migration is not complete. RAW camera input and generated
+files that need native writers remain blocked.
 
 ## WASM coverage
 
@@ -268,6 +269,38 @@ region selection through `/selection/mutate` plus `/region-replace`, loaded
 five layer images and six gradient groups, and finished with zero `/api`,
 `/health`, `/convert` or `/extractor` network requests.
 
+Material workbench through the real ASGI app:
+
+1. the existing Recipe Query tab lists the packaged material library through
+   `/api/extractor/gradient-card-materials`, then sends the selected layer order
+   to `/api/extractor/material-recipe-preview`; the panel renders the real
+   predicted hex, RGB, layer count and per-layer colors;
+2. the existing Gamut Coverage tab shares the same material-combination store
+   and sends the form to `/api/extractor/material-gamut/coverage` and
+   `/api/extractor/material-gamut/contributions`; the real coverage values,
+   accuracy groups, Lab/RGB chart points and per-material contribution table
+   are displayed without a local solver;
+3. the existing Solver Cache tab reads
+   `/api/extractor/material-cache/overview` plus
+   `/api/extractor/material-solver-cache/status`,
+   `/api/extractor/material-solver-runtime/status` and the dynamic-cache
+   prepare/delete routes. Fixed and dynamic cache metadata come from the
+   backend's shared cache helpers on the MEMFS material tree;
+4. Generate swatch still calls the real
+   `/api/extractor/generate-material-swatch` route. The route reaches the
+   native `neroued_3mf` writer boundary and fails; the local runtime reports the
+   real `ModuleNotFoundError` instead of producing a substitute file. No
+   download or preview URL is shown.
+
+Measured Chromium 156 CDP run on fresh static port `18993` (no API proxy):
+Recipe Query loaded 82 packaged profiles, computed a four-layer recipe
+(`#A48372`), and Generate swatch showed `ModuleNotFoundError: No module named
+'neroued_3mf'` with no download. Gamut Coverage reported 4.3% sRGB coverage
+for four materials and four contribution rows. Solver Cache showed "not built"
+for both the fixed cache and the hybrid runtime cache. The dark theme stayed
+active and the run made zero `/api`, `/health`, `/convert` or `/extractor`
+network requests.
+
 ## Route inventory
 
 The app imports every route. Runtime viability depends on the route's actual
@@ -300,10 +333,23 @@ Proven end to end through the bridge:
 - `/api/extractor/gradient-card-materials` list with
   `include_file_urls=true`, including the registered `material.json` and
   `stage_A_parameters.json` downloads.
+- `/api/extractor/material-recipe-preview` from the existing Recipe Query tab.
+- `/api/extractor/material-gamut/coverage` and
+  `/api/extractor/material-gamut/contributions` from the existing Gamut
+  Coverage tab, including their chart/accuracy payloads.
+- `/api/extractor/material-cache/overview`,
+  `/api/extractor/material-solver-cache/status` and
+  `/api/extractor/material-solver-runtime/status` from the existing Solver
+  Cache tab.
 
-The Extractor and Material Library tabs are part of the local navigation. The
-existing extractor store, canvas, panel and material-library panel run
-unchanged; the only LOCAL_ONLY change is the navigation/list gate removal.
+Recipe swatch generation reaches `/api/extractor/generate-material-swatch` and
+then fails at the native `neroued_3mf` writer boundary; the local runtime
+returns the real exception without registering a fake download.
+
+The Extractor, Material Library, Recipe Query, Gamut Coverage and Solver Cache
+tabs are part of the local navigation. The existing extractor store, canvas,
+panel, material-library panel and material workbench panels run unchanged; the
+only LOCAL_ONLY change is the navigation/list gate removal.
 
 The converter's existing 2D color editor is reachable from the local action bar.
 It opens the same `Color2DOverlay` used by the server page and calls the same
@@ -323,6 +369,11 @@ file/worker shims, but they still need route-by-route parity checks:
   ephemeral).
 - `/api/convert/export-materials` and other JSON-only material selection
   checks; the material catalog code is NumPy/SciPy-based.
+- `/api/extractor/material-solver-cache/build`, `/delete`, `/details`,
+  `/api/extractor/material-solver-runtime/build`, `/delete`, `/details` and
+  `/api/extractor/material-dynamic-cache/prepare`, `/delete`; they share the
+  same inline worker pool and MEMFS cache tree as the proven status routes,
+  but their longer build/delete parity has not been measured in the browser.
 - `/api/lut/*` list/info/colors/upload/merge/compare/details operations that
   use `LUTManager` and the shared merger (no native extension).
 - `/api/five-color/*` query/match/details paths; swatch download writes 3MF
@@ -355,6 +406,9 @@ Need generic shims (already provided by the bridge, no feature adapter):
 - Packaged backend data: the optional `python-data.zip` material tree is
   unpacked into MEMFS at boot; the routes read it normally.
 - FatCat project/model composition: existing Pyodide FatCat wheel.
+- Unhandled route errors: the local app returns the real exception type/message
+  instead of a generic 500, so missing native modules are visible to the user;
+  the server keeps its generic response.
 
 Blocked by native dependencies (the app imports, but the route cannot complete):
 
@@ -421,16 +475,20 @@ they are generic transport/runtime code, not per-feature adapters.
   multipart fields/files, the real puzzle layout route plus `/api/files/{id}`,
   the real extractor rotate/WB/extract/resolve/manual-fix/confirm/install flow
   with LUT and image downloads, the material-library list plus registered
-  material/stage-file downloads, and a material-archive preview session driven
+  material/stage-file downloads, a material-archive preview session driven
   through crop, auto-detect, color/region replace, history, free colors, reset,
   gradient groups, layer images, editor-project export/restore and session-file
-  cleanup.
-- `python -m pytest` for the preview/replace/editor route suites stays green.
-- `python scripts/run_vitest.py run src/wasmLocal/__tests__ src/__tests__/*preview* src/__tests__/*editor*`:
+  cleanup, the recipe/gamut/cache route shapes, and the native recipe-swatch
+  writer failure.
+- `python -m pytest` for the preview/replace/editor and material route suites
+  stays green.
+- `python scripts/run_vitest.py run src/wasmLocal/__tests__ src/__tests__/*material*`:
   the local bridge adapter test covers an extractor image upload, its blob-URL
-  preview download and a gzip editor-project blob.
+  preview download, a gzip editor-project blob, and the material gamut/cache
+  form payloads.
 - `pnpm exec tsc -b`, `pnpm build:local`, and
   `node frontend/scripts/sync-wasm-local.mjs --check`.
 - Chromium 156 CDP static harness on a fresh static port: Extractor, Material
-  Library and the existing converter 2D editor end to end in the dark theme,
-  zero backend network requests.
+  Library, Recipe Query, Gamut Coverage, Solver Cache and the existing
+  converter 2D editor end to end in the dark theme, zero backend network
+  requests.

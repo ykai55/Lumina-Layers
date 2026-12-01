@@ -942,3 +942,234 @@ def test_material_library_list_and_file_urls_through_transport(
     assert json.loads(_body(material_file))["material_name"] == "PLA Basic"
     assert json.loads(_body(stage_file))["meta"]["material_name"] == "PLA Basic"
     assert json.loads(_body(stage_file))["meta"]["material_name"] == "PLA Basic"
+
+
+def _point_material_workbench_at_fixtures(monkeypatch, tmp_path: Path) -> Path:
+    fixtures = Path(__file__).parent / "fixtures" / "dynamic_material_materials"
+    monkeypatch.setenv("LUMINA_RUNTIME_CACHE_DIR", str(tmp_path / "cache"))
+    for module in (
+        "config",
+        "api.routers.single_stage",
+        "core.single_stage.material_files",
+        "core.material_lut_synthesis",
+        "core.material_cache",
+    ):
+        monkeypatch.setattr(f"{module}.MATERIALS_DIR", str(fixtures))
+    return fixtures
+
+
+def test_material_workbench_recipe_gamut_and_cache_through_transport(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    app = create_local_app()
+    _point_material_workbench_at_fixtures(monkeypatch, tmp_path)
+    materials = ["white", "red", "yellow", "blue"]
+
+    palette = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "GET",
+                "/api/extractor/gradient-card-materials",
+                tmp_path / "responses",
+            ),
+        )
+    )
+    assert palette["status"] == 200
+    palette_body = json.loads(_body(palette))
+    assert {item["directory_name"] for item in palette_body["materials"]} == {
+        "blue",
+        "red",
+        "white",
+        "yellow",
+    }
+
+    recipe = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/material-recipe-preview",
+                tmp_path / "responses",
+                headers=[["content-type", "application/json"]],
+                body=json.dumps(
+                    {
+                        "directory_names": materials,
+                        "layer_height_mm": 0.08,
+                        "substrate": "white",
+                    }
+                ).encode("utf-8"),
+            ),
+        )
+    )
+    assert recipe["status"] == 200
+    recipe_body = json.loads(_body(recipe))
+    assert recipe_body["status"] == "ok"
+    assert recipe_body["layer_count"] == 4
+    assert len(recipe_body["layers"]) == 4
+    assert recipe_body["predicted_hex"].startswith("#")
+    assert len(recipe_body["predicted_rgb"]) == 3
+
+    coverage = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/material-gamut/coverage",
+                tmp_path / "responses",
+                fields=[
+                    ["material_directory_names", json.dumps(materials)],
+                    ["layer_mode", "fixed"],
+                    ["layer_count", "5"],
+                    ["layer_height_mm", "0.08"],
+                    ["substrate", "white"],
+                    ["max_points", "128"],
+                ],
+            ),
+        )
+    )
+    assert coverage["status"] == 200
+    coverage_body = json.loads(_body(coverage))
+    assert coverage_body["status"] == "ok"
+    assert coverage_body["source"]["kind"] == "quick_sample"
+    assert coverage_body["coverage"]["percent"] > 0
+    assert coverage_body["color_count"] == coverage_body["coverage_stats"]["entry_count"]
+    assert len(coverage_body["lab_points_3d"]) == coverage_body["coverage_stats"]["plotted_point_count"]
+    assert len(coverage_body["lab_points"]) <= 128
+
+    contributions = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/material-gamut/contributions",
+                tmp_path / "responses",
+                fields=[
+                    ["material_directory_names", json.dumps(materials)],
+                    ["layer_mode", "fixed"],
+                    ["layer_count", "5"],
+                    ["layer_height_mm", "0.08"],
+                    ["substrate", "white"],
+                ],
+            ),
+        )
+    )
+    assert contributions["status"] == 200
+    contributions_body = json.loads(_body(contributions))
+    assert contributions_body["status"] == "ok"
+    assert [item["directory_name"] for item in contributions_body["items"]] == materials
+
+    overview = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/material-cache/overview",
+                tmp_path / "responses",
+                fields=[
+                    ["material_directory_names", json.dumps(materials)],
+                    ["layer_mode", "fixed"],
+                    ["layer_count", "5"],
+                    ["layer_height_mm", "0.08"],
+                    ["substrate", "white"],
+                ],
+            ),
+        )
+    )
+    assert overview["status"] == 200
+    overview_body = json.loads(_body(overview))
+    assert overview_body["layer_mode"] == "fixed"
+    assert overview_body["fixed"]["saved_runtime_budgets"] == []
+    assert overview_body["dynamic"] is None
+
+    cache_status = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/material-solver-cache/status",
+                tmp_path / "responses",
+                fields=[
+                    ["material_directory_names", json.dumps(materials)],
+                    ["layer_count", "5"],
+                    ["layer_height_mm", "0.08"],
+                    ["substrate", "white"],
+                ],
+            ),
+        )
+    )
+    assert cache_status["status"] == 200
+    cache_status_body = json.loads(_body(cache_status))
+    assert cache_status_body["cached"] is False
+    assert cache_status_body["entry"] is None
+    assert cache_status_body["palette_hash"]
+
+    runtime_status = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/material-solver-runtime/status",
+                tmp_path / "responses",
+                fields=[
+                    ["material_directory_names", json.dumps(materials)],
+                    ["layer_count", "5"],
+                    ["layer_height_mm", "0.08"],
+                    ["substrate", "white"],
+                ],
+            ),
+        )
+    )
+    assert runtime_status["status"] == 200
+    assert json.loads(_body(runtime_status))["cached"] is False
+
+
+def test_material_swatch_reports_the_native_writer_error_through_transport(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    app = create_local_app()
+    _point_material_workbench_at_fixtures(monkeypatch, tmp_path)
+
+    def _missing_native_writer():
+        raise ModuleNotFoundError("No module named 'neroued_3mf'")
+
+    monkeypatch.setattr(
+        "utils.bambu_3mf_writer._get_n3mf",
+        _missing_native_writer,
+    )
+    response = _run(
+        handle_asgi_request(
+            app,
+            _payload(
+                "POST",
+                "/api/extractor/generate-material-swatch",
+                tmp_path / "responses",
+                headers=[["content-type", "application/json"]],
+                body=json.dumps(
+                    {
+                        "recipes": [
+                            {
+                                "directory_names": ["white", "red", "yellow", "blue"],
+                                "result_hex": "#667363",
+                                "layer_height_mm": 0.08,
+                                "substrate": "white",
+                            }
+                        ],
+                        "block_size_mm": 15,
+                        "gap_mm": 2,
+                        "cols": 0,
+                        "structure_mode": "Single-sided",
+                        "printer_id": "bambu-h2d",
+                        "slicer": "BambuStudio",
+                        "nozzle_size": "0.4",
+                    }
+                ).encode("utf-8"),
+            ),
+        )
+    )
+    assert response["status"] == 500
+    body = json.loads(_body(response))
+    assert "neroued_3mf" in body["detail"]
+    assert "download_url" not in body

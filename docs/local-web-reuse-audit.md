@@ -901,7 +901,7 @@ implementations found there.
 
 ## A15 — generic local backend bridge
 
-Status: in use on `ykai55/feat/local-preview-editing` from `a93270b`. See
+Status: in use on `ykai55/feat/local-material-workbench` from `7d00dfc`. See
 [local-backend-bridge.md](local-backend-bridge.md) for the contract, vendored
 wheels, measurements and blocker inventory.
 
@@ -941,13 +941,21 @@ library still needs a project LUT resource before `/api/convert/preview` can
 bind it; material-archive previews and imported projects with a bound
 `projectLutFile` work.
 
-The extractor/material-library and preview-editing slices added no
-feature-specific `local_*.py`, store branch or copied route logic. Their only
-new browser-side work is the generic backend data archive unpack, the generic
-binary response handling and the existing navigation/tab/editor entry
-enablement. RAW camera input still needs `rawpy`; the standard-image
-ColorChecker routes use the same bridge, but their RAW decode path has the same
-native blocker.
+The material workbench is on the same bridge: Recipe Query, Gamut Coverage and
+Solver Cache keep their existing panels and stores and call the real recipe
+preview, gamut coverage/contributions, cache overview and cache-status routes.
+Recipe swatch generation reaches the native writer and reports its real
+`neroued_3mf` failure. The local runtime now returns the real exception message
+for unhandled route errors so native blockers are visible; the server keeps its
+generic 500 response.
+
+The extractor/material-library, preview-editing and material-workbench slices
+added no feature-specific `local_*.py`, store branch or copied route logic.
+Their only new browser-side work is the generic backend data archive unpack,
+the generic binary response handling, local error detail and the existing
+navigation/tab/editor entry enablement. RAW camera input still needs `rawpy`;
+the standard-image ColorChecker routes use the same bridge, but their RAW decode
+path has the same native blocker.
 
 What is **not** a reimplementation:
 

@@ -140,6 +140,84 @@ describe("local backend adapter", () => {
     expect(new Uint8Array(await (result.data as Blob).arrayBuffer())).toEqual(gzip);
   });
 
+  it("keeps material workbench form fields and JSON response shapes", async () => {
+    const request = vi
+      .spyOn(localBackendClient, "request")
+      .mockImplementation(async (sent) => {
+        if (sent.path === "/api/extractor/material-gamut/coverage") {
+          return response({
+            body: new TextEncoder().encode(
+              JSON.stringify({
+                status: "ok",
+                coverage: { percent: 6.16, reached_cell_count: 517, reference_cell_count: 8392 },
+                source: { kind: "quick_sample", was_cached: false },
+              }),
+            ).buffer,
+          });
+        }
+        return response({
+          body: new TextEncoder().encode(
+            JSON.stringify({ status: "ok", cached: false, entry: null }),
+          ).buffer,
+        });
+      });
+    const gamutForm = new FormData();
+    gamutForm.append("material_directory_names", JSON.stringify(["white", "red"]));
+    gamutForm.append("layer_mode", "fixed");
+    gamutForm.append("layer_count", "5");
+    gamutForm.append("layer_height_mm", "0.08");
+    gamutForm.append("substrate", "white");
+    gamutForm.append("max_points", "8000");
+    const gamut = await createLocalBackendAdapter()(
+      config({
+        url: "/extractor/material-gamut/coverage",
+        data: gamutForm,
+        headers: new AxiosHeaders(),
+      }),
+    );
+    expect(request.mock.calls[0][0]).toMatchObject({
+      method: "POST",
+      path: "/api/extractor/material-gamut/coverage",
+      fields: [
+        ["material_directory_names", JSON.stringify(["white", "red"])],
+        ["layer_mode", "fixed"],
+        ["layer_count", "5"],
+        ["layer_height_mm", "0.08"],
+        ["substrate", "white"],
+        ["max_points", "8000"],
+      ],
+    });
+    expect(gamut.data).toMatchObject({
+      status: "ok",
+      coverage: { percent: 6.16 },
+      source: { kind: "quick_sample", was_cached: false },
+    });
+
+    const cacheForm = new FormData();
+    cacheForm.append("material_directory_names", JSON.stringify(["white", "red"]));
+    cacheForm.append("layer_count", "5");
+    cacheForm.append("layer_height_mm", "0.08");
+    cacheForm.append("substrate", "white");
+    const cache = await createLocalBackendAdapter()(
+      config({
+        url: "/extractor/material-solver-cache/status",
+        data: cacheForm,
+        headers: new AxiosHeaders(),
+      }),
+    );
+    expect(request.mock.calls[1][0]).toMatchObject({
+      method: "POST",
+      path: "/api/extractor/material-solver-cache/status",
+      fields: [
+        ["material_directory_names", JSON.stringify(["white", "red"])],
+        ["layer_count", "5"],
+        ["layer_height_mm", "0.08"],
+        ["substrate", "white"],
+      ],
+    });
+    expect(cache.data).toEqual({ status: "ok", cached: false, entry: null });
+  });
+
   it("sends an extractor image upload and resolves its preview download", async () => {
     const request = vi
       .spyOn(localBackendClient, "request")

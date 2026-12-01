@@ -29,8 +29,9 @@ Set `VITE_LOCAL_ONLY=1` in `frontend/.env.local` for a serverless build. `App.ts
 then keeps the original converter page (`AppContent`) but skips `AppReadiness`
 and its `/health` check. The project workspace, primary tabs, scene, batch flow
 and backend-only panels are not mounted; the upload/settings panel, action bar,
-LUT extractor and material library stay reachable, and the action bar's
-generate action opens the local export dialog. The page makes no `/health`,
+LUT extractor, material library and material recipe/gamut/cache workbench stay
+reachable, and the action bar's generate action opens the local export dialog.
+The page makes no `/health`,
 `/api`, `/convert` or `/extractor` network requests; it loads the shell and
 `/wasm-local/*`, and the service worker may prefetch `/offline-materials/*` for
 its offline cache.
@@ -46,11 +47,13 @@ VITE_LOCAL_ONLY=1 pnpm build
 `public/offline-materials/` is about 3.1 MiB (material.json +
 stage_A_parameters.json per archive). `public/wasm-local/` is about 66 MiB
 including Pyodide and the runtime. Both are gitignored. The extractor,
-material library and converter 2D color editor call the existing FastAPI routes
-through the generic bridge; `python-data.zip` seeds the backend material
-directory so the real `/api/extractor/gradient-card-materials` route lists the
-packaged profiles. Material-library writes are session-scoped and reset on
-reload.
+material library, material recipe/gamut/cache workbench and converter 2D color
+editor call the existing FastAPI routes through the generic bridge;
+`python-data.zip` seeds the backend material directory so the real
+`/api/extractor/gradient-card-materials` route lists the packaged profiles.
+Material-library writes are session-scoped and reset on reload. Recipe-swatch
+generation reaches the native writer boundary and reports its real
+`neroued_3mf` error instead of creating a substitute file.
 
 The local converter supports a single raster image or the existing multi-image
 batch list, four, six, or eight offline materials, one backing, 4-Color RYBW /
