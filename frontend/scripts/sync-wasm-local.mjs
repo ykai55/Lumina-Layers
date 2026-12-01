@@ -150,7 +150,6 @@ export const PYTHON_FILES = [
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_algorithms.py"), "python/local_algorithms.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_catalog.py"), "python/local_catalog.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_fatcat.py"), "python/local_fatcat.py"],
-  [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_five_color.py"), "python/local_five_color.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_lut_bridge.py"), "python/local_lut_bridge.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_mesh.py"), "python/local_mesh.py"],
   [path.join(FRONTEND, "src/wasmLocal/python-bridge/local_pipeline.py"), "python/local_pipeline.py"],

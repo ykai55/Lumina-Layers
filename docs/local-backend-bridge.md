@@ -1,16 +1,18 @@
 # Generic browser-local backend bridge
 
-Date: 2026-12-01. Branch: `ykai55/spike/neroued-3mf-wasm` from `8d0561a`.
+Date: 2026-12-02. Branch: `ykai55/feat/local-3mf-routes-ui` from `94a832f`.
 
 Status: in use. The existing FastAPI app imports and serves real routes in
 Pyodide through one generic ASGI transport. Puzzle layout preview, the converter
 preview route, preview-cache editing, the LUT extractor, the material library,
 the material recipe/gamut/cache workbench, the Calibration/ColorChecker
-standard-image path, the gradient-card Stage A extract/save path and the native
-`neroued_3mf` writer run end to end from the existing stores. Calibration boards,
-puzzle generation and recipe swatches now write real 3MF files through the same
-backend writer code. Full feature migration is not complete. RAW camera input
-and the remaining native geometry/vector dependencies are still blocked.
+standard-image path, the gradient-card Stage A extract/save path, the native
+`neroued_3mf` writer and the five-color query/swatch routes run end to end from
+the existing stores. Calibration boards, single-stage kits, puzzle pieces,
+material recipe swatches and five-color swatches now write real 3MF files
+through the same backend writer code. Full feature migration is not complete.
+RAW camera input and the remaining native geometry/vector dependencies are
+still blocked.
 
 ## WASM coverage
 
@@ -460,15 +462,18 @@ using a static harness that imports the same `localBackendClient` and worker:
 - zero `/api`, `/health`, `/convert` or `/extractor` network requests were
   observed in the page fetch/XHR probe and CDP `Network.requestWillBeSent`.
 
-The existing converter UI on a fresh static port (`19101`, no API proxy) also
-generated a calibration board (647,684 bytes, four objects) and a material
-recipe swatch (35,161 bytes, five objects), downloaded through the existing
-buttons, with zero backend network requests. The converter page's own
-`本地预览` still runs the local pipeline worker, so its puzzle settings do not
-create the bridge preview session yet; the puzzle route is proven through the
-generic client/worker harness. Standard image generation and the remaining
-writer routes need the same route-by-route parity check before claiming
-full UI coverage.
+The existing converter UI on a fresh static port (`19217`, no API proxy) also
+generated and downloaded a calibration board (647,687 bytes, four objects), a
+material recipe swatch (34,959 bytes, five objects) and a puzzle (235,284
+bytes, seven assemblies over 14 mesh objects), all through the existing
+buttons. The puzzle run enabled the existing puzzle widget, uploaded the
+IndexedDB LUT as the normal `project_lut` resource and created a real
+`/api/convert/preview` session (520 ms) before `/api/convert/generate-puzzle`
+finished in 7.7 s. The converter page's own `本地预览` still runs the local
+pipeline worker for non-puzzle output; puzzle mode routes that same action
+through the bridge so the layout overlay, bridge preview and generation share
+one session. The dark theme stayed active and the run made zero `/api`,
+`/health`, `/convert` or `/extractor` network requests.
 
 ## Route inventory
 
@@ -535,26 +540,33 @@ Proven end to end through the bridge:
 - `/api/extractor/generate-material-swatch` from Recipe Query. It returns the
   normal swatch download and legend preview; the 3MF has one object per
   material and passes the watertight validator.
-- `/api/convert/generate-puzzle` from a bridge preview session. The shared
-  preview cache, layout, per-piece worker and `assemble_puzzle_3mf` package
-  produce one 3MF with one assembly per piece.
+- `/api/lut/upload` for staging an IndexedDB-local LUT into the worker LUT
+  store, followed by `/api/five-color/base-colors`, `/query`,
+  `/match-color` and `/generate-swatch` from the existing Five-Color tab. The
+  swatch uses the same vendored writer and passes the watertight validator.
+- `/api/convert/generate-puzzle` from the existing converter page. Enabling
+  puzzle mode makes the normal preview and Generate actions create a bridge
+  preview session and call this route; the 3MF has one assembly per piece.
 
 The Calibration Board, Extractor, Material Library, Gradient Generator,
-Gradient Extractor, Recipe Query, Gamut Coverage and Solver Cache tabs are part
-of the local navigation. The existing calibration store/panel, extractor
+Gradient Extractor, Recipe Query, Five-Color, Gamut Coverage and Solver Cache
+tabs are part of the local navigation. The existing calibration store/panel, extractor
 store, canvas, panel, material-library panel, gradient-card panels and material
 workbench panels run unchanged; the only LOCAL_ONLY changes are the
-navigation/list/tab gate removals. The calibration panel's Generate now writes
-a real board; the gradient generator returns a real kit ZIP; the ColorChecker
-and gradient-card Stage A standard-image paths complete.
+navigation/list/tab gate removals, mounting the existing puzzle widget in the
+local converter dock and routing puzzle preview/generate through the bridge.
+The calibration panel's Generate now writes a real board; the gradient
+generator returns a real kit ZIP; the ColorChecker and gradient-card Stage A
+standard-image paths complete.
 
 The converter's existing 2D color editor is reachable from the local action bar.
 It opens the same `Color2DOverlay` used by the server page and calls the same
 preview store actions; no editor state or replacement logic is local. Crop and
 auto-detect stay in `BasicSettings`. Material-archive previews work end to end.
-A LUT source that exists only in the browser's IndexedDB LUT library does not
-have a project LUT resource to upload to `/api/convert/preview` yet; imported
-projects with a bound `projectLutFile` do. The bridge reports the real route
+A LUT source that exists only in the browser's IndexedDB LUT library is read
+back as the normal `project_lut` upload by the local bridge state layer, so the
+editor and puzzle previews can bind it; imported projects with a bound
+`projectLutFile` continue to use that file. The bridge reports the real route
 error instead of substituting a local edit path.
 
 Expected to run unchanged because they use the same shared Python/NumPy/
@@ -571,10 +583,8 @@ file/worker shims, but they still need route-by-route parity checks:
   `/api/extractor/material-dynamic-cache/prepare`, `/delete`; they share the
   same inline worker pool and MEMFS cache tree as the proven status routes,
   but their longer build/delete parity has not been measured in the browser.
-- `/api/lut/*` list/info/colors/upload/merge/compare/details operations that
-  use `LUTManager` and the shared merger (no native extension).
-- `/api/five-color/*` query/match/details paths; swatch download writes 3MF
-  through the vendored writer and needs a route-parity check.
+- `/api/lut/*` list/info/colors/merge/compare/details operations that use
+  `LUTManager` and the shared merger (no native extension).
 - `/api/extractor/colorchecker-reference-normalize` for a browser-parsed custom
   xlsx reference; it uses the same NumPy color conversions as the proven
   standard-image routes and only needs a route-parity check.
@@ -628,12 +638,17 @@ Puzzle status:
   `assemble_puzzle_3mf` package now run in Pyodide; the measured 2 x 2 run
   returned a 692,656-byte 3MF with four assemblies and passed the watertight
   validator.
-- The converter page's local preview still runs the local pipeline worker, so
-  its puzzle settings do not create the generic backend preview session. A
-  follow-up should let the local preview action create that session (or make
-  local pipeline output available to the bridge) instead of adding a
-  puzzle-specific session endpoint. The route itself is proven through the
-  generic client/worker harness; this UI wiring is the remaining puzzle gap.
+- The local converter now mounts the existing puzzle settings widget because
+  the browser page has no secondary converter tabs. Enabling puzzle mode makes
+  the existing preview action call the real `/api/convert/preview` route and
+  the existing Generate action call `/api/convert/generate-puzzle`. An
+  IndexedDB LUT is uploaded as the normal `project_lut` file by a small generic
+  bridge resource helper; no puzzle-specific endpoint, Python module, layout
+  code or writer was added. Non-puzzle preview/generation keeps the existing
+  local pipeline worker.
+- A measured 2 x 2 UI run on the fresh static port produced a 235,284-byte 3MF
+  with seven assemblies after transparent-boundary cleanup, with the bridge
+  preview and puzzle overlay both loaded.
 
 ## Reducing the existing per-feature adapters
 
@@ -647,9 +662,9 @@ parity is confirmed for each feature:
 2. `local_catalog.py`: remove after preview/generate build the catalog through
    the backend route. The shared `core.material_candidate_universe` remains the
    implementation either way.
-3. `local_five_color.py`: replace query/match/details with the existing
-   `/api/five-color/*` routes; the swatch writer is now available through the
-   generic bridge.
+3. `local_five_color.py` / `localFiveColor.ts`: removed. The Five-Color tab
+   uploads an IndexedDB LUT through `/api/lut/upload` and uses the existing
+   `/api/five-color/*` routes, including the real swatch writer.
 4. `local_template.py` / `local_fatcat.py`: replace template import and FatCat
    composition with the existing project/template routes now that the writer
    boundary is solved; the shared `core.custom_3mf_templates` and
@@ -688,25 +703,32 @@ they are generic transport/runtime code, not per-feature adapters.
   the single-stage/gradient-card route and core suites green.
 - `python -m pytest` for the preview/replace/editor and material route suites
   stays green.
-- `python scripts/run_vitest.py run src/wasmLocal/__tests__ src/__tests__/*gradient* src/__tests__/*single*`:
-  the local bridge adapter test covers gradient-card Stage A multipart uploads,
-  Stage A JSON/warp blob downloads, material-save fields, the saved archive
-  download and the single-stage kit's real 500 detail.
+- `python scripts/run_vitest.py run src/wasmLocal/__tests__ src/__tests__/*puzzle* src/__tests__/*calibration* src/__tests__/*single* src/__tests__/*five*`:
+  the local bridge adapter test covers the writer routes and their blob
+  downloads, the LUT staging helper, the puzzle preview-session flow and the
+  five-color bridge routes. The full slice ran 292 tests across 30 files.
 - `pnpm exec tsc -b`, `pnpm build:local`, and
   `node frontend/scripts/sync-wasm-local.mjs --check`. The writer wheel is part
   of `vendor/neroued`, so the wasm-local lock records its SHA-256 and the
-  license notice.
+  license notice. The now-unused `local_five_color.py` bridge was removed from
+  the worker payload and lock.
 - Node Pyodide harness with the kernel runtime and generated `python-app.zip`:
   `import neroued_3mf` returned v0.4.2; calibration, puzzle preview/layout/
   generate, material swatch and single-stage kit all returned HTTP 200 with
   real 3MF/ZIP bytes. The calibration, puzzle and swatch archives passed the
   watertight/winding/degenerate/build-target validator.
-- Chromium 156 CDP static harness on a fresh static port (`19102`, no API
-  proxy): calibration, puzzle generate and swatch returned HTTP 200 and real
-  3MF bytes; zero `/api`, `/health`, `/convert` or `/extractor` network
-  requests were observed in the page fetch/XHR probe and CDP
-  `Network.requestWillBeSent`. The real app on port `19101` generated and
-  downloaded a calibration board and a material recipe swatch through the
-  existing buttons, also with zero backend requests. The converter page's
-  puzzle settings still use the local pipeline preview; the puzzle route was
-  proven through the generic client/worker harness.
+- Chromium 156 CDP on a fresh static port (`19217`, no API proxy, dark theme):
+  the existing Calibration Board, Recipe Query, Gradient Generator and converter
+  pages generated and downloaded a 647,687-byte calibration board, a
+  34,959-byte material swatch, a 340,461-byte single-stage kit ZIP and a
+  235,284-byte puzzle 3MF. The calibration board, material swatch and puzzle
+  passed the OPC/build-target/watertight/winding/positive-volume validator; the
+  single-stage kit contains the shared kit 3MF and manifest and is not part of
+  the watertight acceptance set. The puzzle preview base and overlay loaded at
+  600 px. Zero `/api`, `/health`, `/convert` or `/extractor` network requests
+  were observed in the page fetch/XHR probe and CDP
+  `Network.requestWillBeSent`.
+- The same converter UI generated the five-color swatch through
+  `/api/five-color/generate-swatch` after uploading the IndexedDB LUT through
+  the existing `/api/lut/upload` route; the 31,978-byte 3MF passed the same
+  validator. The old `local_five_color` worker op is removed.

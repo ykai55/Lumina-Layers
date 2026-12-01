@@ -7,20 +7,12 @@ vi.mock("../api/fiveColor", () => ({
   matchFiveColorByHex: vi.fn(),
   generateRecipeSwatch: vi.fn(),
 }));
-vi.mock("../wasmLocal/localFiveColor", () => ({
-  fetchLocalBaseColors: vi.fn(),
-  queryLocalFiveColor: vi.fn(),
-  matchLocalFiveColorByHex: vi.fn(),
-  generateLocalRecipeSwatch: vi.fn(),
+vi.mock("../wasmLocal/localBridgeLut", () => ({
+  ensureLocalLutInBridge: vi.fn(),
 }));
 
 import { fetchBaseColors, generateRecipeSwatch, matchFiveColorByHex, queryFiveColor } from "../api/fiveColor";
-import {
-  fetchLocalBaseColors,
-  generateLocalRecipeSwatch,
-  matchLocalFiveColorByHex,
-  queryLocalFiveColor,
-} from "../wasmLocal/localFiveColor";
+import { ensureLocalLutInBridge } from "../wasmLocal/localBridgeLut";
 import { useFiveColorStore } from "../stores/fiveColorStore";
 import { useSettingsStore, DEFAULT_SETTINGS } from "../stores/settingsStore";
 import type { BaseColorsResponse, FiveColorCardCoordinate } from "../api/types";
@@ -31,13 +23,11 @@ const mockFetchBaseColors = vi.mocked(fetchBaseColors);
 const mockQueryFiveColor = vi.mocked(queryFiveColor);
 const mockMatchFiveColorByHex = vi.mocked(matchFiveColorByHex);
 const mockGenerateRecipeSwatch = vi.mocked(generateRecipeSwatch);
-const mockFetchLocalBaseColors = vi.mocked(fetchLocalBaseColors);
-const mockQueryLocalFiveColor = vi.mocked(queryLocalFiveColor);
-const mockMatchLocalFiveColorByHex = vi.mocked(matchLocalFiveColorByHex);
-const mockGenerateLocalRecipeSwatch = vi.mocked(generateLocalRecipeSwatch);
+const mockEnsureLocalLutInBridge = vi.mocked(ensureLocalLutInBridge);
 
+const BRIDGE_LUT_NAME = "Custom - local-8c-abc12345";
 const BASE: BaseColorsResponse = {
-  lut_name: "local-8c",
+  lut_name: BRIDGE_LUT_NAME,
   color_count: 8,
   colors: [
     { index: 0, rgb: [255, 255, 255], name: "白", hex: "#FFFFFF" },
@@ -101,6 +91,7 @@ describe("fiveColorStore in LOCAL_ONLY", () => {
     window.localStorage.clear();
     resetStore();
     useSettingsStore.setState({ ...DEFAULT_SETTINGS });
+    mockEnsureLocalLutInBridge.mockResolvedValue(BRIDGE_LUT_NAME);
     vi.stubGlobal("URL", {
       ...URL,
       createObjectURL: vi.fn(() => "blob:local-five-color-swatch"),
@@ -108,26 +99,26 @@ describe("fiveColorStore in LOCAL_ONLY", () => {
     });
   });
 
-  it("loads base colors from the local IndexedDB-backed bridge", async () => {
-    mockFetchLocalBaseColors.mockResolvedValueOnce(BASE);
+  it("stages the IndexedDB LUT and loads base colors through the bridge", async () => {
+    mockFetchBaseColors.mockResolvedValueOnce(BASE);
 
     await useFiveColorStore.getState().loadBaseColors("local-8c");
 
-    expect(mockFetchLocalBaseColors).toHaveBeenCalledWith("local-8c");
-    expect(mockFetchBaseColors).not.toHaveBeenCalled();
+    expect(mockEnsureLocalLutInBridge).toHaveBeenCalledWith("local-8c");
+    expect(mockFetchBaseColors).toHaveBeenCalledWith(BRIDGE_LUT_NAME);
     expect(useFiveColorStore.getState().baseColors).toEqual(BASE.colors);
     expect(useFiveColorStore.getState().combinations).toEqual(BASE.combinations);
     expect(useFiveColorStore.getState().isLoading).toBe(false);
   });
 
-  it("queries and matches through the local engine", async () => {
-    mockFetchLocalBaseColors.mockResolvedValueOnce(BASE);
+  it("queries and matches through the bridge routes", async () => {
+    mockFetchBaseColors.mockResolvedValueOnce(BASE);
     await useFiveColorStore.getState().loadBaseColors("local-8c");
     useFiveColorStore.setState({
       selectedIndices: [0, 0, 0, 1, 3],
       manualSelectedIndices: [0, 0, 0, 1, 3],
     });
-    mockQueryLocalFiveColor.mockResolvedValueOnce({
+    mockQueryFiveColor.mockResolvedValueOnce({
       found: true,
       selected_indices: [0, 0, 0, 1, 3],
       result_rgb: [167, 225, 137],
@@ -136,7 +127,7 @@ describe("fiveColorStore in LOCAL_ONLY", () => {
       message: "找到匹配！行索引: 3",
       source: "",
     });
-    mockMatchLocalFiveColorByHex.mockResolvedValueOnce({
+    mockMatchFiveColorByHex.mockResolvedValueOnce({
       found: true,
       selected_indices: [0, 0, 2, 3, 2],
       result_rgb: [167, 225, 137],
@@ -156,24 +147,22 @@ describe("fiveColorStore in LOCAL_ONLY", () => {
     await useFiveColorStore.getState().submitQuery();
     await useFiveColorStore.getState().matchColorByHex("#F54468");
 
-    expect(mockQueryLocalFiveColor).toHaveBeenCalledWith({
-      lut_name: "local-8c",
+    expect(mockQueryFiveColor).toHaveBeenCalledWith({
+      lut_name: BRIDGE_LUT_NAME,
       selected_indices: [0, 0, 0, 1, 3],
     });
-    expect(mockMatchLocalFiveColorByHex).toHaveBeenCalledWith({
-      lut_name: "local-8c",
+    expect(mockMatchFiveColorByHex).toHaveBeenCalledWith({
+      lut_name: BRIDGE_LUT_NAME,
       target_hex: "#F54468",
       neighborhood_radius: 2,
     });
-    expect(mockQueryFiveColor).not.toHaveBeenCalled();
-    expect(mockMatchFiveColorByHex).not.toHaveBeenCalled();
     const state = useFiveColorStore.getState();
     expect(state.queryResult?.result_hex).toBe("#A7E189");
     expect(state.selectedIndices).toEqual([0, 0, 2, 3, 2]);
     expect(state.selectionSource).toBe("target-match");
   });
 
-  it("generates a local swatch blob and preview without the swatch API", async () => {
+  it("generates the swatch through the bridge writer route", async () => {
     useFiveColorStore.setState({
       lutName: "local-8c",
       collectedRecipes: [
@@ -187,17 +176,20 @@ describe("fiveColorStore in LOCAL_ONLY", () => {
         },
       ],
     });
-    mockGenerateLocalRecipeSwatch.mockResolvedValueOnce({
-      bytes: new Uint8Array([80, 75, 3, 4]),
-      previewUrl: "data:image/png;base64,cHNldWRv",
-      recipeCount: 1,
+    mockGenerateRecipeSwatch.mockResolvedValueOnce({
+      status: "ok",
       message: "Generated 1 recipe swatch(es)",
+      download_url: "blob:local-five-color-swatch",
+      preview_url: "data:image/png;base64,cHNldWRv",
+      recipe_count: 1,
     });
 
     await useFiveColorStore.getState().generateSwatch();
 
-    expect(mockGenerateLocalRecipeSwatch).toHaveBeenCalledOnce();
-    expect(mockGenerateRecipeSwatch).not.toHaveBeenCalled();
+    expect(mockEnsureLocalLutInBridge).toHaveBeenCalledWith("local-8c");
+    expect(mockGenerateRecipeSwatch).toHaveBeenCalledWith(
+      expect.objectContaining({ lut_name: BRIDGE_LUT_NAME }),
+    );
     expect(useFiveColorStore.getState().swatchDownloadUrl).toBe(
       "blob:local-five-color-swatch",
     );
@@ -208,7 +200,7 @@ describe("fiveColorStore in LOCAL_ONLY", () => {
   });
 
   it("maps a missing local LUT to the localized library error", async () => {
-    mockFetchLocalBaseColors.mockRejectedValueOnce(
+    mockEnsureLocalLutInBridge.mockRejectedValueOnce(
       new LocalLutError("lut-not-found", "gone"),
     );
 

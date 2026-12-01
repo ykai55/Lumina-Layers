@@ -28,23 +28,37 @@ import { startLocalPreviewRun } from "../../wasmLocal/localPreview"
 const EMPTY_LAYER_IMAGES: { layer_index: number; name: string; url: string }[] = []
 
 /**
- * Preview-only action for the local page. It follows the same plan the
- * generate action uses, and stays disabled while a local run is active.
+ * Preview action for the local page. Non-puzzle output follows the local plan;
+ * puzzle mode uses the existing store preview action and the generic bridge
+ * session. It stays disabled while a local or bridge run is active.
  */
-function LocalPreviewButton() {
+function LocalPreviewButton({
+  bridgePreview,
+  canSubmit,
+}: {
+  bridgePreview: boolean;
+  canSubmit: boolean;
+}) {
   const { t } = useI18n()
   const { plan } = useLocalWasmPlan()
   const previewRunning = useLocalWasmUi((state) => state.previewRun.running)
   const isLoading = useConverterStore((s) => s.isLoading)
   const isGenerating = useConverterStore((s) => s.isGenerating)
+  const submitPreview = useConverterStore((s) => s.submitPreview)
   return (
     <Button
       label={t("local_preview_run")}
       variant="secondary"
       title={t("local_preview_run_hint")}
-      onClick={() => void startLocalPreviewRun()}
-      disabled={!plan.available || previewRunning || isLoading || isGenerating}
-      loading={previewRunning}
+      onClick={() =>
+        bridgePreview ? void submitPreview() : void startLocalPreviewRun()
+      }
+      disabled={
+        bridgePreview
+          ? !canSubmit || previewRunning || isLoading || isGenerating
+          : !plan.available || previewRunning || isLoading || isGenerating
+      }
+      loading={bridgePreview ? isLoading : previewRunning}
       className="min-h-9 flex-1 px-4 py-2"
       data-testid="local-wasm-preview"
     />
@@ -98,6 +112,8 @@ export default function ActionBar() {
   const generateWarnings = useConverterStore((s) => s.generateWarnings)
   const sessionId = useConverterStore((s) => s.sessionId)
   const largeFormatEnabled = useConverterStore((s) => s.largeFormatEnabled)
+  const puzzleEnabled = useConverterStore((s) => s.puzzleEnabled)
+  const puzzleResolvedPieceCount = useConverterStore((s) => s.puzzleResolvedPieceCount)
   const modelSurfaceEnabled = useConverterStore((s) => s.modelSurfaceEnabled)
 
   const batchMode = useConverterStore((s) => s.batchMode)
@@ -232,18 +248,23 @@ export default function ActionBar() {
   }, [activeLayerImages])
 
   if (LOCAL_ONLY) {
+    const bridgePuzzle = puzzleEnabled && !batchFiles.length;
     const localMaterialCount = selectedMaterialDirNames.length;
     const localMaterialsReady = localSupportsMaterialCount(localMaterialCount);
     const localLutSource = sourceVersion === "legacy";
-    const localSourceReady = localLutSource
-      ? localPlan.available
-      : canSubmit && localMaterialsReady;
+    const localSourceReady = bridgePuzzle
+      ? canSubmit
+      : localLutSource
+        ? localPlan.available
+        : canSubmit && localMaterialsReady;
     const localBatchActive = batchFiles.length > 0;
-    const localIssueKey = localLutSource
-      ? localPlan.issues[0]?.key ?? "local_wasm_issue_lut_selection"
-      : localMaterialCount > 0 && !localMaterialsReady
-        ? "local_only_need_materials"
-        : singleSubmitHintKey;
+    const localIssueKey = bridgePuzzle
+      ? singleSubmitHintKey
+      : localLutSource
+        ? localPlan.issues[0]?.key ?? "local_wasm_issue_lut_selection"
+        : localMaterialCount > 0 && !localMaterialsReady
+          ? "local_only_need_materials"
+          : singleSubmitHintKey;
     return (
       <div className="flex flex-col gap-3">
         <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
@@ -264,17 +285,22 @@ export default function ActionBar() {
           <Button
             label={t("slicer_generate_download_3mf")}
             variant="primary"
-            onClick={() => openLocalWasmDialog(true)}
+            onClick={() =>
+              bridgePuzzle
+                ? void submitFullPipeline()
+                : openLocalWasmDialog(true)
+            }
             disabled={
               !localSourceReady ||
               isLoading ||
               isGenerating ||
               localBatchRunning
             }
+            loading={bridgePuzzle && (isLoading || isGenerating)}
             className="min-h-9 flex-1 px-4 py-2"
             data-testid="local-wasm-open"
           />
-          <LocalPreviewButton />
+          <LocalPreviewButton bridgePreview={bridgePuzzle} canSubmit={canSubmit} />
           <Button
             label={t("tab.converterColor")}
             variant="secondary"
@@ -285,6 +311,29 @@ export default function ActionBar() {
             data-testid="local-color-edit"
           />
         </div>
+        {bridgePuzzle && downloadUrl && (
+          <section
+            data-testid="local-puzzle-result"
+            className="flex flex-col gap-2 rounded-xl border border-[var(--surface-card-outline)] bg-[var(--surface-card)] p-3"
+          >
+            <p className="text-xs leading-5 text-slate-600 dark:text-slate-300">
+              {t("puzzle_summary_piece_count")}: {puzzleResolvedPieceCount ?? "—"}
+            </p>
+            {generateWarnings.includes("wipe_tower_manual_adjustment_required") && (
+              <StatusBanner tone="warning" title={t("wipe_tower_manual_adjustment_title")}>
+                {t("wipe_tower_manual_adjustment_warning")}
+              </StatusBanner>
+            )}
+            <a
+              data-testid="local-puzzle-download"
+              href={downloadUrl}
+              download
+              className="inline-flex min-h-9 items-center justify-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+            >
+              {t("slicer_download_3mf")}
+            </a>
+          </section>
+        )}
         {localBatchActive && <LocalBatchPanel />}
         <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
           {t("local_only_action_note")}

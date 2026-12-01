@@ -7123,11 +7123,21 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           enable_outline: previewParams.enable_outline,
           outline_width: previewParams.outline_width,
         });
+        const bridgeResources = { ...boundProjectResources(state), editor: editorFile };
+        if (LOCAL_ONLY) {
+          const { resolveLocalBridgePreviewResources } = await import(
+            "../../wasmLocal/localBridgeResources"
+          );
+          const localResources = await resolveLocalBridgePreviewResources(state);
+          if (localResources.lut) bridgeResources.lut = localResources.lut;
+          if (localResources.materials) bridgeResources.materials = localResources.materials;
+          if (isStalePreviewRequest()) return;
+        }
         const response = await apiConvertPreview(
           imageFile,
           previewParams,
           signal,
-          { ...boundProjectResources(state), editor: editorFile },
+          bridgeResources,
         );
         freshSessionId = response.session_id;
         if (isStalePreviewRequest()) {

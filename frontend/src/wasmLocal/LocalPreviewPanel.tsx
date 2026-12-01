@@ -149,11 +149,20 @@ function PreviewRunStatus() {
 export default function LocalPreviewPanel() {
   const { t } = useI18n();
   const imagePreviewUrl = useConverterStore((state) => state.imagePreviewUrl);
+  const puzzleEnabled = useConverterStore((state) => state.puzzleEnabled);
+  const bridgeSessionId = useConverterStore((state) => state.sessionId);
+  const bridgePreviewBaseUrl = useConverterStore(
+    (state) => state.previewBaseImageUrl ?? state.previewImageUrl,
+  );
+  const puzzleOverlayUrl = useConverterStore((state) => state.puzzleOverlayUrl);
   const openDialog = useLocalWasmUi((state) => state.openDialog);
   const previewRun = useLocalWasmUi((state) => state.previewRun);
   const { plan, result, preview } = useLocalWasmPlan();
   const [mode, setMode] = useState<LocalPreviewMode>("2d");
   const [selectedLayer, setSelectedLayer] = useState<number | null>(null);
+  const bridgePreviewActive = Boolean(
+    puzzleEnabled && bridgeSessionId && bridgePreviewBaseUrl,
+  );
 
   useEffect(() => {
     const previews = result?.layerPreviews ?? preview?.layerPreviews ?? [];
@@ -338,6 +347,36 @@ export default function LocalPreviewPanel() {
             </>
           )}
           <PreviewRunStatus />
+        </section>
+      ) : bridgePreviewActive ? (
+        <section
+          aria-label={t("local_preview_preview_title")}
+          data-testid="local-preview-bridge"
+          className="flex max-h-full min-h-0 w-full max-w-3xl flex-col items-center gap-2 text-center"
+        >
+          <p className="text-xs font-semibold tracking-wide text-[var(--surface-text-muted)]">
+            {t("puzzle_enable")}
+          </p>
+          <div className="relative block max-h-[62vh] max-w-full">
+            <img
+              data-testid="local-preview-bridge-base"
+              src={bridgePreviewBaseUrl ?? undefined}
+              alt={t("cal_preview_alt")}
+              className={PREVIEW_IMAGE_CLASS}
+            />
+            {puzzleOverlayUrl && (
+              <img
+                data-testid="local-preview-bridge-overlay"
+                src={puzzleOverlayUrl}
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+              />
+            )}
+          </div>
+          <p className="max-w-xl text-[11px] leading-4 text-[var(--surface-text-muted)]">
+            {t("local_preview_image_hint")}
+          </p>
         </section>
       ) : imagePreviewUrl ? (
         <div className="flex max-h-full min-h-0 max-w-full flex-col items-center gap-3 text-center">

@@ -1614,11 +1614,7 @@ export function requestLocalLutOperation(
     | "info"
     | "merge"
     | "compare"
-    | "details"
-    | "five-base"
-    | "five-query"
-    | "five-match"
-    | "five-swatch",
+    | "details",
   files: LocalLutOperationFile[],
   options: Record<string, unknown> = {},
 ): Promise<LocalLutOperationResponse> {

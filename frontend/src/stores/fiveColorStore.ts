@@ -17,12 +17,7 @@ import { lutErrorToVisibleMessage } from "./lutErrorMessages";
 import { tRuntime } from "../i18n/runtime";
 import { LOCAL_ONLY } from "../wasmLocal/localMode";
 import { LOCAL_LUT_ERROR_KEYS, LocalLutError } from "../wasmLocal/localLutTypes";
-import {
-  fetchLocalBaseColors,
-  generateLocalRecipeSwatch,
-  matchLocalFiveColorByHex,
-  queryLocalFiveColor,
-} from "../wasmLocal/localFiveColor";
+import { ensureLocalLutInBridge } from "../wasmLocal/localBridgeLut";
 
 // ========== Collected Recipe ==========
 
@@ -263,9 +258,10 @@ export const useFiveColorStore = create<FiveColorState & FiveColorActions>()(
           error: null,
         });
         try {
-          const response = LOCAL_ONLY
-            ? await fetchLocalBaseColors(lutName)
-            : await fetchBaseColors(lutName);
+          const requestLutName = LOCAL_ONLY
+            ? await ensureLocalLutInBridge(lutName)
+            : lutName;
+          const response = await fetchBaseColors(requestLutName);
           if (requestId !== baseColorsRequestSequence || get().lutName !== lutName) {
             return;
           }
@@ -356,13 +352,14 @@ export const useFiveColorStore = create<FiveColorState & FiveColorActions>()(
           queryResult: null,
         });
         try {
+          const requestLutName = LOCAL_ONLY
+            ? await ensureLocalLutInBridge(lutName)
+            : lutName;
           const request = {
-            lut_name: lutName,
+            lut_name: requestLutName,
             selected_indices: selectedIndices,
           };
-          const response = LOCAL_ONLY
-            ? await queryLocalFiveColor(request)
-            : await queryFiveColor(request);
+          const response = await queryFiveColor(request);
           const current = get();
           if (
             requestId !== queryRequestSequence ||
@@ -436,14 +433,15 @@ export const useFiveColorStore = create<FiveColorState & FiveColorActions>()(
         }
         set({ isLoading: true, error: null, queryResult: null });
         try {
+          const requestLutName = LOCAL_ONLY
+            ? await ensureLocalLutInBridge(lutName)
+            : lutName;
           const request = {
-            lut_name: lutName,
+            lut_name: requestLutName,
             target_hex: normalizedHex,
             neighborhood_radius: 2,
           };
-          const response = LOCAL_ONLY
-            ? await matchLocalFiveColorByHex(request)
-            : await matchFiveColorByHex(request);
+          const response = await matchFiveColorByHex(request);
           if (requestId !== matchColorRequestSequence || get().lutName !== lutName) {
             return;
           }
@@ -579,33 +577,11 @@ export const useFiveColorStore = create<FiveColorState & FiveColorActions>()(
           swatchPreviewUrl: null,
         });
         try {
-          if (LOCAL_ONLY) {
-            const local = await generateLocalRecipeSwatch({
-              lut_name: lutName,
-              recipes: collectedRecipes.map((r) => ({
-                selected_indices: r.selectedIndices,
-                result_hex: r.resultHex,
-                base_color_names: r.baseColorNames,
-                base_color_hexes: r.baseColorHexes,
-              })),
-              block_size_mm: swatchBlockSize,
-              gap_mm: swatchGap,
-              cols: swatchCols,
-              structure_mode: swatchStructureMode,
-            });
-            if (!isCurrentRequest()) return;
-            const downloadUrl = URL.createObjectURL(
-              new Blob([local.bytes], { type: "model/3mf" }),
-            );
-            set({
-              swatchDownloadUrl: downloadUrl,
-              swatchPreviewUrl: local.previewUrl,
-              isGeneratingSwatch: false,
-            });
-            return;
-          }
+          const requestLutName = LOCAL_ONLY
+            ? await ensureLocalLutInBridge(lutName)
+            : lutName;
           const response = await generateRecipeSwatch({
-            lut_name: lutName,
+            lut_name: requestLutName,
             recipes: collectedRecipes.map((r) => ({
               selected_indices: r.selectedIndices,
               result_hex: r.resultHex,

@@ -254,36 +254,24 @@ Five-color local path:
   `assets/smart_8color_stacks.npy` into the generated runtime. Assets live under `python/assets/`, so
   `config.get_asset_path()` resolves them from `/tmp/python/assets/`.
 
-Five-color query bridge:
+Five-color through the generic bridge:
 
-- `localFiveColor.ts` resolves the existing Five-Color Query dropdown against
-  the browser-local library display names, reads the original bytes from
-  IndexedDB and sends the same `lut-op` files/options transport used by merge,
-  compare and details. No `/api/five-color/*` path remains in `LOCAL_ONLY`.
-- `local_five_color.py` mirrors the router's `_load_engine`: NPZ through
-  `StackLUTLoader.load_npz_file`, keyed JSON/MSGPACK through
-  `LUTManager.load_lut_with_metadata`, NPY through `StackLUTLoader.load_lut_rgb`
-  plus the bundled 5/6/8-color stack assets. Base colors, palette names,
-  combinations, `query`, `match_color`, card coordinates and neighborhoods are
-  returned in the router's response shapes. Engines are cached by a SHA-256
-  content handle with no local size cap; a missing handle (worker restart)
-  reloads from the bytes.
-- Recipe swatches validate each selected recipe through the same engine,
-  derive base names/hexes/material types like the router, and call the new
-  browser-safe `core/recipe_swatch.build_recipe_swatch_geometry`. That builder
-  uses the same palette, grid, layer, mirror and legend plan as
-  `generate_recipe_swatch`; only the packaging differs: the local bridge writes
-  a core 3MF archive, while the backend exporter composes FatCat native project
-  metadata through trimesh. Local swatches therefore carry no slicer project
-  settings. The full geometry path still requires the native FatCat writer.
-- The bridge parity test uses the 8c, 4c JSON and 5-Color Extended fixtures.
-  The 5-Color Extended LUT loads its base colors but exposes no manual
-  combinations because the shared engine rejects its Air recipe rows, exactly
-  as the backend router does. Unsupported modes fail with the localized
-  `local_lut_*` errors.
-- Only browser glue is new: IndexedDB bytes, MEMFS files, typed-array transfer,
-  UI metadata/error mapping, worker lifecycle. `localLutTypes.ts` owns
-  `MAX_LOCAL_LUT_BYTES`, the error codes and the local runtime types.
+- `localFiveColor.ts` and `local_five_color.py` are removed. The existing
+  Five-Color Query dropdown still resolves the browser-local library display
+  name; `localBridgeLut.ts` reads the original IndexedDB bytes, uploads them
+  through the existing `/api/lut/upload` route and caches the backend name.
+- `fiveColorStore` calls the real `/api/five-color/base-colors`, `/query`,
+  `/match-color` and `/generate-swatch` routes for every operation. Base
+  colors, palette names, combinations, query results and card coordinates come
+  from the same `core/five_color_loader.py` / `ColorQueryEngine` path as the
+  backend router.
+- Recipe swatches post the same request to `/api/five-color/generate-swatch`.
+  The route builds the shared `core/recipe_swatch.py` layout and legend and
+  writes the normal FatCat/`neroued_3mf` package server-side in Pyodide, so the
+  UI keeps its standard download and preview fields and the file carries slicer
+  project settings.
+- The bridge tests cover LUT staging, base-color/query/match calls, the
+  localized missing-LUT error and the writer route response.
 
 Byte equality (SHA-256 of `lut_rgb` / `ref_stacks` against `load_lut`):
 
@@ -391,8 +379,9 @@ Remaining differences (verified):
   is still not in the browser pipeline.
 - Predictive matching remains backend-only. The five-of-eight
   color-combination query, the 5-Color Extended 2468 LUT apply and Hue
-  protection are local; the query's swatch download is a core 3MF without
-  native slicer project metadata.
+  protection are local; the query stages its IndexedDB LUT through
+  `/api/lut/upload`, then uses the real `/api/five-color/*` query, match and
+  swatch routes and the vendored writer.
 - Crop/rotate, outline/cloisonné/coating/loop, model surface, relief, puzzle,
   large format and separate material-archive sources remain outside the local
   subset.
@@ -870,20 +859,17 @@ in the backend and `/tmp/python/assets/` in Pyodide.
 
 `api/routers/five_color.py` keeps its URL, cache key, logging and response
 shapes; it maps the shared `FiveColorLutError` codes to the same 400/500
-messages as before. `local_five_color.py` keeps only the MEMFS path, the
-bounded handle cache and the bridge response/transport shapes. Deleted from
-the bridge: its NPZ/keyed-JSON loaders, source extractor, NPY stack-path
-helper, palette override and duplicate engine construction (about 150 lines).
+messages as before. The Five-Color tab now stages the IndexedDB LUT through
+`/api/lut/upload` and calls these routes through the generic bridge;
+`local_five_color.py`, its worker ops and `localFiveColor.ts` are removed.
 
-Parity: `localFiveColor.test.ts` loads the four JSON, five-color extended,
-six-color and eight-color fixtures through the router, the shared loader and
-the browser bridge, and compares color count, RGB/stack hashes, sources, base
-colors/names, combinations, accepted widths and metadata. The existing base
-query/match/swatch parity cases remain unchanged. On Chromium 156 CDP (fresh
-static port, no API proxy) the dark-theme run imported and generated 4/5/6/8
-color LUTs, loaded five-color base palettes and match results for all four, and
-downloaded an eight-color recipe swatch with zero `/api`, `/health`, `/convert`
-or `/extractor` requests.
+Parity: the bridge store tests cover LUT staging, base colors, query/match and
+the swatch writer response. The earlier local runtime parity fixtures remain
+referenced by the shared route/core tests. On Chromium 156 CDP (fresh static
+port, no API proxy) the dark-theme run imported and generated 4/5/6/8 color
+LUTs, loaded five-color base palettes and match results for all four, and
+downloaded a five-color recipe swatch through the bridge with zero `/api`,
+`/health`, `/convert` or `/extractor` network requests.
 
 ## Remaining runtime reimplementations (A10, A14)
 
@@ -901,7 +887,7 @@ implementations found there.
 
 ## A15 — generic local backend bridge
 
-Status: in use on `ykai55/feat/local-gradient-single-stage` from `e9f69af`.
+Status: in use on `ykai55/feat/local-3mf-routes-ui` from `94a832f`.
 See [local-backend-bridge.md](local-backend-bridge.md) for the contract,
 vendored wheels, measurements and blocker inventory.
 
@@ -924,9 +910,11 @@ rotate, white-balance preview, extract, resolve-cell, manual-fix,
 confirm-palette and install-LUT routes; the Material Library tab reaches the
 real list route against a packaged material snapshot. The adapter turns file
 URLs into blob URLs generically. Fresh static Chromium 156 runs made zero
-`/api`, `/health`, `/convert` or `/extractor` network requests. Full puzzle and
-3MF generation is still blocked by the native `neroued_3mf` writer; other
-blocked groups and the adapter-reduction order are in the design document.
+`/api`, `/health`, `/convert` or `/extractor` network requests. The vendored
+`neroued_3mf` side module now writes the calibration board, puzzle pieces,
+material and five-color swatches and single-stage kits through the same
+routes; other blocked groups and the adapter-reduction order are in the design
+document.
 
 Preview-cache editing is now on the same bridge. The local action bar opens the
 existing `Color2DOverlay`; the real `/api/convert/preview` session is edited
@@ -937,23 +925,23 @@ button without a LOCAL_ONLY disable. The editor-project gzip export/restore uses
 the same route and multipart upload, and the adapter avoids decoding binary
 responses as text. No editor state, replacement logic or crop/auto-detect code
 was copied into the local runtime. A LUT stored only in the browser's IndexedDB
-library still needs a project LUT resource before `/api/convert/preview` can
-bind it; material-archive previews and imported projects with a bound
-`projectLutFile` work.
+library is read back as the normal `project_lut` upload by the local bridge
+resource helper before `/api/convert/preview` binds it; material-archive
+previews and imported projects with a bound `projectLutFile` also work.
 
 The material workbench is on the same bridge: Recipe Query, Gamut Coverage and
 Solver Cache keep their existing panels and stores and call the real recipe
 preview, gamut coverage/contributions, cache overview and cache-status routes.
-Recipe swatch generation reaches the native writer and reports its real
-`neroued_3mf` failure. The local runtime now returns the real exception message
-for unhandled route errors so native blockers are visible; the server keeps its
-generic 500 response.
+Recipe swatch generation uses the real `/api/extractor/generate-material-swatch`
+route and the vendored writer, returning the normal swatch download and legend.
+The local runtime still returns the real exception message for unhandled route
+errors; the server keeps its generic 500 response.
 
 Calibration and ColorChecker are on the same bridge. The local navigation now
 includes the existing Calibration Board tab; its store and panel call the real
-`/api/calibration/generate` route, which fails at the native `neroued_3mf`
-writer and shows that exception with no downloaded file. The existing
-ColorChecker dialog in the Extractor tab uses the real
+`/api/calibration/generate` route, which writes a watertight 3MF through the
+vendored writer and shows the normal preview, layer images and download. The
+existing ColorChecker dialog in the Extractor tab uses the real
 `/api/system/preview-resources` upload and the real
 `/api/extractor/colorchecker-*` reference/detect/warp/calibrate/confirm/touch/
 release routes. The adapter resolves the source, warp, calibrated and overlay
@@ -964,9 +952,9 @@ was added.
 Gradient-card generation/extraction and the single-stage kit use the same
 bridge. The local navigation exposes the existing Gradient Generator and
 Gradient Extractor tabs. Generation posts the existing palette form to
-`/api/calibration/generate-single-stage-kit`, builds the shared kit and stops at
-the native `neroued_3mf` writer; the panel shows that real error with no kit,
-manifest or preview download. Extraction uploads the kit ZIP plus white/black
+`/api/calibration/generate-single-stage-kit`, which builds the shared kit and
+writes the kit 3MF through the vendored writer; the panel downloads the normal
+kit ZIP, manifest and preview. Extraction uploads the kit ZIP plus white/black
 captures to `/api/extractor/extract-gradient-card-stage-a`; the shared
 `core/single_stage` code performs the warp, orientation search and Stage A fit,
 and the adapter resolves the Stage A JSON and warp PNGs to blob URLs. Saving
@@ -975,20 +963,25 @@ the MEMFS material tree; the existing Material Library lists it through the
 same bridge. No gradient-card-specific adapter, store branch or copied route
 logic was added.
 
+The Five-Color tab stages its IndexedDB LUT through `/api/lut/upload`, then uses
+the real `/api/five-color/base-colors`, `/query`, `/match-color` and
+`/generate-swatch` routes. The swatch comes from the same vendored writer and
+validator as the other writer routes; the old `local_five_color.py` worker op
+is removed.
+
 The extractor/material-library, preview-editing, material-workbench,
-calibration/ColorChecker and gradient-card/single-stage slices added no
-feature-specific `local_*.py`, store branch or copied route logic. Their only
-new browser-side work is the generic backend data archive unpack, the generic
-binary response handling, local error detail and the existing navigation/tab/
-editor entry enablement. RAW camera input still needs `rawpy`; the
-standard-image ColorChecker routes use the same bridge, but their RAW decode
-path has the same native blocker.
+calibration/ColorChecker, gradient-card/single-stage and five-color slices
+added no feature-specific `local_*.py`, store branch or copied route logic.
+Their only new browser-side work is the generic backend data archive unpack,
+the generic binary response handling, local error detail, generic LUT/project
+resource staging and the existing navigation/tab/editor entry enablement. RAW
+camera input still needs `rawpy`; the standard-image ColorChecker routes use the
+same bridge, but their RAW decode path has the same native blocker.
 
 What is **not** a reimplementation:
 
 - `local_pipeline.py`, `local_algorithms.py` call the shared raster/cleanup modules.
 - `local_lut_bridge.py` parsing and matching call `LUTManager`, `match_db_colors` and `HueAwareColorMatcher`.
-- `local_five_color.py` loads through `core/five_color_loader.py`, queries call `ColorQueryEngine`, and swatches call `core/recipe_swatch.py`.
 - IndexedDB, Service Worker, browser ZIP, canvas/GLB and worker transport are browser-only infrastructure.
 
 A9 is done: 6×8 and 8×7 now use the shared sampled catalog, and the local
@@ -1057,13 +1050,12 @@ A10 feasibility and parity:
    writes a core 3MF when the neroued writer is unavailable. Decide whether
    that fallback is a product requirement before replacing or removing it.
 8. A15 is in use: the generic ASGI bridge imports and runs the real backend
-   app in Pyodide, and the converter preview, puzzle preview, LUT extractor,
-   material library, material workbench, calibration/ColorChecker and
-   gradient-card Stage A extract/save run through it. The single-stage kit
-   generator reaches the same native writer boundary. Next, move the local
-   preview action and the LUT/five-color adapters onto it after parity, then
-   solve the native 3MF writer boundary before deleting the mesh/FatCat
-   adapters.
+   app in Pyodide, and the converter preview, puzzle generation, LUT extractor,
+   material library, material workbench, calibration/ColorChecker,
+   gradient-card/single-stage, material/five-color swatch and puzzle routes run
+   through it. Next, move the remaining direct local preview/export paths onto
+   the generic bridge where parity is missing, then delete the unused mesh/
+   FatCat adapters.
 
 ## Files that can be deleted after the corresponding bridge
 
@@ -1098,9 +1090,10 @@ After A8 upstreaming: `runtime-overrides/pipeline-worker.js`,
   verifies its locked baseline before copying; update the lock only after the
   override review described above.
 - The five-of-eight color-combination query reads the same IndexedDB LUT bytes
-  as local apply through `local_five_color.py`; its local swatch download is a
-  core 3MF and the local 5-Color Extended apply path does not use
-  `core.calibration`.
+  as local apply, stages them through `/api/lut/upload`, and then uses the
+  real `/api/five-color/*` routes; its swatch download is the normal
+  FatCat/`neroued_3mf` package and the local 5-Color Extended apply path does
+  not use `core.calibration`.
 - LUT matching, Precise color matching and Hue protection all read the bridge
   cache's filtered RGB rows, Lab table and KDTree; keep those tables aligned
   when the LUT loading path changes.

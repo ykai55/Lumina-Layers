@@ -53,9 +53,10 @@ generator/extractor and converter 2D color editor call the existing FastAPI
 routes through the generic bridge;
 `python-data.zip` seeds the backend material directory so the real
 `/api/extractor/gradient-card-materials` route lists the packaged profiles.
-Material-library writes are session-scoped and reset on reload. Recipe-swatch
-and single-stage kit generation reach the native writer boundary and report
-the real `neroued_3mf` error instead of creating a substitute file. The
+Material-library writes are session-scoped and reset on reload. Calibration
+boards, recipe swatches, five-color swatches, single-stage kits, puzzle pieces
+and converter previews call the existing routes through the bridge; the
+vendored `neroued_3mf` writer produces the normal 3MF/ZIP downloads. The
 gradient-card extractor runs Stage A extraction, warp previews and archive save
 through the real routes; the saved archive appears in the same material
 library.
@@ -80,9 +81,11 @@ merged into the layer above by BambuStudio. The picker accepts up to eight
 materials; generation is enabled for four, six, or eight, while five or seven
 materials stay rejected.
 On mount it normalizes persisted hybrid settings to this subset. It generates a
-Production 3MF entirely in the browser. Unsupported modes (dynamic layers,
-relief, outline, cloisonné, coating, loop, magnets, puzzle, large format and
-model surface) are not exposed.
+Production 3MF entirely in the browser. Puzzle mode switches the existing
+preview and Generate actions to the generic bridge session so the shared
+`core/puzzle.py` and per-piece writer run; unsupported direct-local modes
+(dynamic layers, relief, outline, cloisonné, coating, loop, magnets, large
+format and model surface) are not exposed.
 
 With two or more images selected, the existing batch file list stays active and
 the local action bar gains **Generate batch ZIP**. It snapshots the current

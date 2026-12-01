@@ -672,4 +672,63 @@ describe("local backend adapter", () => {
       "POST /api/calibration/generate-single-stage-kit",
     ]));
   });
+
+  it("passes writer route downloads through the same blob rewrite", async () => {
+    const request = vi.spyOn(localBackendClient, "request").mockImplementation(async (sent) => {
+      if (sent.path.startsWith("/api/files/")) {
+        return response({
+          headers: [["content-type", "model/3mf"]],
+          body: new Uint8Array([0x50, 0x4b, 0x03, 0x04]).buffer,
+          bodyLength: 4,
+        });
+      }
+      const files: Record<string, string> = {
+        "/api/calibration/generate": "/api/files/calibration-board",
+        "/api/calibration/generate-single-stage-kit": "/api/files/single-stage-kit",
+        "/api/extractor/generate-material-swatch": "/api/files/material-swatch",
+        "/api/convert/generate-puzzle": "/api/files/puzzle-3mf",
+      };
+      return response({
+        body: new TextEncoder().encode(
+          JSON.stringify({
+            status: "ok",
+            message: "Generated",
+            download_url: files[sent.path],
+          }),
+        ).buffer,
+      });
+    });
+    vi.spyOn(URL, "createObjectURL")
+      .mockReturnValueOnce("blob:calibration-board")
+      .mockReturnValueOnce("blob:single-stage-kit")
+      .mockReturnValueOnce("blob:material-swatch")
+      .mockReturnValueOnce("blob:puzzle-3mf");
+
+    const expectations = [
+      ["/calibration/generate", "blob:calibration-board"],
+      ["/calibration/generate-single-stage-kit", "blob:single-stage-kit"],
+      ["/extractor/generate-material-swatch", "blob:material-swatch"],
+      ["/convert/generate-puzzle", "blob:puzzle-3mf"],
+    ] as const;
+    for (const [url, expectedDownload] of expectations) {
+      const result = await createLocalBackendAdapter()(
+        config({ url, data: JSON.stringify({ request: true }) }),
+      );
+      expect(result.data).toMatchObject({
+        status: "ok",
+        download_url: expectedDownload,
+      });
+    }
+
+    expect(request.mock.calls.map(([sent]) => `${sent.method} ${sent.path}`)).toEqual([
+      "POST /api/calibration/generate",
+      "GET /api/files/calibration-board",
+      "POST /api/calibration/generate-single-stage-kit",
+      "GET /api/files/single-stage-kit",
+      "POST /api/extractor/generate-material-swatch",
+      "GET /api/files/material-swatch",
+      "POST /api/convert/generate-puzzle",
+      "GET /api/files/puzzle-3mf",
+    ]);
+  });
 });

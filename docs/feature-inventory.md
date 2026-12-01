@@ -28,9 +28,10 @@ Runtime labels:
 - **External**: BambuStudio, OrcaSlicer, SSO, cloud HTTP services.
 
 Important distinction: the current local path uses Pyodide + Rust/WASM + JS.
-It does **not** mean the whole backend already runs in WASM. In particular,
-`core/vector_engine.py`, `core/puzzle.py`, `core/model_surface/` and the
-vectorizer are still backend Python/native code.
+It does **not** mean every backend route is ported. In particular,
+`core/vector_engine.py`, `core/model_surface/` and the vectorizer still depend
+on backend Python/native geometry; `core/puzzle.py` now runs through the
+generic bridge inside Pyodide.
 
 ## Execution status (2026-12-01)
 
@@ -47,23 +48,23 @@ session does not infer status from the old "current state" wording.
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
 | P1-7 project import/export | Partial: browser `.lum` import and export done; revisions and full project workspace open |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
-| P1-9 LUT management + five-color | Done: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/5/6/8-color LUT apply, including 5-Color Extended (2468) with six-layer air-padded recipes, run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; Precise color matching (LUT-constrained quantization) and Hue protection use the same shared `LuminaImageProcessor` call as the backend, with the controls persisted in `.lum` and batch manifests. LUT Manager merge, LUT Compare and LUT Details run against the browser-local library through the shared `LUTMerger`/`LUTManager` in Pyodide, and merged LUTs are saved back to IndexedDB as self-describing files. The existing Five-Color Query tab now loads base colors, queries recipe indices, matches a target hex and generates recipe swatches from the selected local LUT through the shared `ColorQueryEngine`/`core/recipe_swatch.py` in Pyodide, with the same response shapes as `/api/five-color/*`. Local swatch downloads are core 3MF files; the backend's native FatCat project-metadata writer is not available in Pyodide. |
+| P1-9 LUT management + five-color | Done: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/5/6/8-color LUT apply, including 5-Color Extended (2468) with six-layer air-padded recipes, run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; Precise color matching (LUT-constrained quantization) and Hue protection use the same shared `LuminaImageProcessor` call as the backend, with the controls persisted in `.lum` and batch manifests. LUT Manager merge, LUT Compare and LUT Details run against the browser-local library through the shared `LUTMerger`/`LUTManager` in Pyodide, and merged LUTs are saved back to IndexedDB as self-describing files. The existing Five-Color Query tab stages the selected local LUT through the existing `/api/lut/upload` route and then loads base colors, queries recipe indices, matches a target hex and generates recipe swatches through the real `/api/five-color/*` routes; the vendored `neroued_3mf` writer produces the swatch package. |
 | P1-10 Orca/other targets + custom templates | Partial: OrcaSlicer targets for the Bambu Lab registry subset and browser-local custom 3MF templates work through the shared FatCat adapter (A11); other OrcaSlicer machine families remain open |
-| P2-11 geometry ports | Partial: the generic local backend bridge runs the real FastAPI app in Pyodide (puzzle layout preview, preview-cache editing, extractor, material library, material workbench, gradient-card Stage A and ColorChecker standard images proven); full 3MF generation still needs the native writer. See [local-backend-bridge.md](local-backend-bridge.md). |
+| P2-11 geometry ports | Partial: the generic local backend bridge runs the real FastAPI app in Pyodide (puzzle layout preview, preview-cache editing, extractor, material library, material workbench, gradient-card Stage A and ColorChecker standard images proven); the vendored `neroued_3mf` side module writes calibration boards, puzzle pieces, material and five-color swatches and single-stage kits through the same routes. See [local-backend-bridge.md](local-backend-bridge.md). |
 | P2-12 vector input | Open |
-| P2-13 calibration/extractor | Partial: the LUT extractor (rotate, white-balance preview, standard-image extraction, manual fix, palette confirmation, install LUT) and the material library list/management routes run unchanged through the generic bridge. The Recipe Query tab previews recipes; Gamut Coverage computes coverage/contributions; Solver Cache reads cache overview and fixed/dynamic status through the same bridge. The Calibration Board tab opens; board generation reaches the native `neroued_3mf` writer and reports its real error with no fake file. ColorChecker standard-image upload, reference list, detect, warp, calibrate, confirm and release run through the same bridge and show the real DeltaE00/patch metrics. Recipe swatches still need the native writer. The Gradient Generator tab builds the shared single-stage kit and stops at the same native writer; the Gradient Extractor uploads the kit plus both captures, runs the real Stage A extract route, displays the shared RGB/DeltaE00/RMSE/orientation/sample-box result and warp previews, and saves the archive through the real material route into the MEMFS library. RAW needs `rawpy`; ColorChecker RAW decode uses the same native decoder. |
+| P2-13 calibration/extractor | Partial: the LUT extractor (rotate, white-balance preview, standard-image extraction, manual fix, palette confirmation, install LUT) and the material library list/management routes run unchanged through the generic bridge. The Recipe Query tab previews recipes and writes real swatches; Gamut Coverage computes coverage/contributions; Solver Cache reads cache overview and fixed/dynamic status through the same bridge. The Calibration Board tab generates and downloads a real 3MF board through the vendored writer. ColorChecker standard-image upload, reference list, detect, warp, calibrate, confirm and release run through the same bridge and show the real DeltaE00/patch metrics. The Gradient Generator tab generates and downloads a real single-stage kit ZIP; the Gradient Extractor uploads the kit plus both captures, runs the real Stage A extract route, displays the shared RGB/DeltaE00/RMSE/orientation/sample-box result and warp previews, and saves the archive through the real material route into the MEMFS library. RAW needs `rawpy`; ColorChecker RAW decode uses the same native decoder. |
 | P2-14 vectorizer | Open |
-| P2-15 local editing | Partial: the existing 2D editor runs on a real `/api/convert/preview` session through the generic bridge. Crop, auto-detect colors, color and region replacement, undo/redo, free colors, reset, gradient groups, layer images and editor-project export/restore use their real routes. Material-archive and bound project-LUT previews work; an IndexedDB-only LUT still needs a project LUT resource. |
+| P2-15 local editing | Partial: the existing 2D editor runs on a real `/api/convert/preview` session through the generic bridge. Crop, auto-detect colors, color and region replacement, undo/redo, free colors, reset, gradient groups, layer images and editor-project export/restore use their real routes. Material-archive, bound project-LUT and IndexedDB-only local LUT previews work; the bridge reads the IndexedDB bytes as the normal `project_lut` upload. |
 | P3 cloud/workshop/external | Open |
 
 Next queue: remaining P1-10 Orca machine families, then P2
 geometry/vector/editing. P1-9 LUT management and the five-color query are
-complete through Pyodide on the shared high-fidelity raster grid. The extractor
-standard-image, material-library, material recipe/gamut/cache, ColorChecker,
-gradient-card Stage A and material-save routes are bridged; recipe-swatch
-export, single-stage kit 3MF generation, RAW and other native-writer outputs
-remain native/backend. The 30-layer and 6x8/8x7 questions remain in P1-6 as
-exact-vs-sampled catalog decisions.
+complete; five-color swatches now use the real bridge routes and writer. The
+extractor standard-image, material-library, material recipe/gamut/cache,
+ColorChecker, gradient-card Stage A, material-save, calibration board,
+single-stage kit, puzzle and swatch routes are bridged. RAW, native SVG/vector
+geometry and the vectorizer remain backend/native. The 30-layer and 6x8/8x7
+questions remain in P1-6 as exact-vs-sampled catalog decisions.
 
 ## Architecture reuse correction queue
 
@@ -136,14 +137,14 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 | Feature | Current state | Local-only? | Runtime | Cloud/external dependency |
 |---|---|---|---|---|
 | Offline material catalog | 82 profiles are packaged as the local backend data archive (`python-data.zip`) and the Material Library tab lists them through the real `/api/extractor/gradient-card-materials` route. Import/export/edit/delete use the same route and write to the session MEMFS tree; a reload restores the packaged snapshot | Local now | JS/Pyodide bridge + build-time snapshot | None; build-time snapshot |
-| Material import/export/delete/calibration | Import/export/edit/delete run through the real `/api/extractor/gradient-card-materials*` routes on the local MEMFS data tree. Gradient-card Stage A extraction and archive save run through the real extract/save routes and appear in the same library; the single-stage kit 3MF still needs the native writer | Partial | Python/OpenCV; OPFS + Pyodide possible | None for Stage A; native 3MF writer for kits |
-| Preview-cache color editing | The existing 2D editor opens from the local action bar and edits a real `/api/convert/preview` session through the bridge: replace color, region detect/replace, undo/redo, free colors, reset, gradient groups and layer images. Material-archive and bound project-LUT previews work; an IndexedDB-only LUT still needs a project LUT resource | Partial | Python/NumPy/OpenCV + Pyodide bridge | None |
+| Material import/export/delete/calibration | Import/export/edit/delete run through the real `/api/extractor/gradient-card-materials*` routes on the local MEMFS data tree. Gradient-card Stage A extraction and archive save run through the real extract/save routes and appear in the same library; the single-stage kit 3MF is written by the vendored writer and packaged into the normal kit ZIP | Partial | Python/OpenCV; OPFS + Pyodide possible | None for Stage A and kit generation |
+| Preview-cache color editing | The existing 2D editor opens from the local action bar and edits a real `/api/convert/preview` session through the bridge: replace color, region detect/replace, undo/redo, free colors, reset, gradient groups and layer images. Material-archive, bound project-LUT and IndexedDB-only local LUT previews work; the bridge reads the IndexedDB bytes as the normal `project_lut` upload | Partial | Python/NumPy/OpenCV + Pyodide bridge | None |
 | Material cloud sync / community | Backend registry | External only | HTTP | Material registry / GitHub |
 | LUT library, manager, merge, compare, details | The local page imports, lists, deletes and applies 4/5/6/8-color LUTs from IndexedDB; parsing and recipes come from `utils/lut_manager.py` in Pyodide, and only the original bytes plus UI metadata stay in IndexedDB. LUT Manager merge, LUT Compare and LUT Details use the shared `LUTMerger`/`LUTManager`/`core.lut_details` in Pyodide; merged files are saved back to IndexedDB and offered for download | Local now | JS + IndexedDB + Pyodide | None for local files; cloud sync is separate |
 | LUT cloud sync | Backend registry | External only | HTTP | LUT registry / GitHub |
-| Five-color query, matching and swatches | The existing tab resolves the selected browser-local LUT from IndexedDB and runs `core/five_color_combination.py` in Pyodide for base colors, recipe queries and hex matches; recipe swatches use the shared `core/recipe_swatch.py` layout and legend, packaged as a core 3MF because the native FatCat exporter is not in Pyodide | Local now | Python/NumPy + LUT in Pyodide | None |
-| Material Stage A, color checker, extractor | LUT extraction runs the real `/api/extractor/*` routes through the generic bridge for standard images: rotate, white-balance preview, extract, resolve cell, manual fix, confirm palette and install LUT. ColorChecker standard-image upload, reference list, detect, warp preview, calibration, confirmation and release use the real `/api/system/preview-resources` and `/api/extractor/colorchecker-*` routes, and the dialog shows the shared DeltaE00/patch/luminance summary. Gradient-card Stage A extraction/save and warp previews use the real `/api/extractor/extract-gradient-card-stage-a` and `/api/extractor/save-gradient-card-material` routes; the single-stage kit generator reaches the native writer boundary. RAW decode still needs `rawpy` | Partial: extractor, ColorChecker and gradient-card Stage A local; RAW/native 3MF remain | Python/OpenCV + Pyodide bridge | None for standard images/Stage A; RAW native decoder; native 3MF writer for kits |
-| Material recipe query, gamut and solver cache | The existing Recipe Query, Gamut Coverage and Solver Cache tabs run through the generic bridge: recipe preview, gamut coverage/contributions, cache overview and fixed/dynamic cache status call the real `/api/extractor/*` routes, with the shared NumPy/SciPy solver and cache helpers running in Pyodide. Recipe swatch generation reaches the native `neroued_3mf` writer and reports its real error instead of creating a substitute file | Local now | Python/NumPy/SciPy + Pyodide bridge | None for queries; native 3MF writer blocks swatch export |
+| Five-color query, matching and swatches | The existing tab stages the selected IndexedDB LUT through `/api/lut/upload`, then loads base colors, queries recipes and matches hex colors through the real `/api/five-color/*` routes. Swatches use `/api/five-color/generate-swatch` and the vendored `neroued_3mf` writer, so the preview and download are the normal route artifacts | Local now | Python/NumPy + Pyodide bridge | None |
+| Material Stage A, color checker, extractor | LUT extraction runs the real `/api/extractor/*` routes through the generic bridge for standard images: rotate, white-balance preview, extract, resolve cell, manual fix, confirm palette and install LUT. ColorChecker standard-image upload, reference list, detect, warp preview, calibration, confirmation and release use the real `/api/system/preview-resources` and `/api/extractor/colorchecker-*` routes, and the dialog shows the shared DeltaE00/patch/luminance summary. Gradient-card Stage A extraction/save and warp previews use the real `/api/extractor/extract-gradient-card-stage-a` and `/api/extractor/save-gradient-card-material` routes; the single-stage kit generator writes the kit 3MF through the vendored writer. RAW decode still needs `rawpy` | Partial: extractor, ColorChecker, gradient-card Stage A and kit generation local; RAW remains | Python/OpenCV + Pyodide bridge | None for standard images/Stage A/kits; RAW native decoder |
+| Material recipe query, gamut and solver cache | The existing Recipe Query, Gamut Coverage and Solver Cache tabs run through the generic bridge: recipe preview, gamut coverage/contributions, cache overview and fixed/dynamic cache status call the real `/api/extractor/*` routes, with the shared NumPy/SciPy solver and cache helpers running in Pyodide. Recipe swatch generation uses `/api/extractor/generate-material-swatch` and the vendored writer, returning the normal swatch download and legend | Local now | Python/NumPy/SciPy + Pyodide bridge | None |
 | 4-color RYBW/CMYW/BW | Local supports 4-color RYBW; CMYW/BW are not wired | Partial | Pyodide/JS | None |
 | 5/6/8-color | 4/5/6/8-color are local; the 5-Color Extended LUT applies six-layer recipes with five slots and Air members, four materials support 5–10 layers, six 5–7 and eight 5–6, and the 0.08 mm first-layer alignment for every local palette is validated | Local now | Pyodide + tracked runtime overrides | None |
 | LUT / predictive LUT / native material source | Backend | Needs port | Python | None |
@@ -161,7 +162,7 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 | Backing infill density | Local writes `sparse_infill_density` and a 100% protected layer range; 100% default; 4/6/8 verified | Local now | JS/FatCat 3MF | None |
 | Relief / height map | Backend `core/vector_engine` | Needs port | Python + shapely/trimesh/cv2 | None |
 | Outline, cloisonné, coating, keychain loop, fridge magnets | Backend geometry | Needs port | Python + shapely/trimesh/native | None |
-| Puzzle | Backend `core/puzzle.py` + 3MF assembly | Needs port | Python/NumPy/PIL + Rust/WASM | None |
+| Puzzle | The existing puzzle widget creates a real `/api/convert/preview` session through the bridge when puzzle mode is enabled; `/api/convert/generate-puzzle` runs the shared `core/puzzle.py` layout, per-piece workers and `assemble_puzzle_3mf` with the vendored writer | Local now | Python/NumPy/PIL + Pyodide bridge + `neroued_3mf` | None for raster puzzle generation |
 | Large format / tiling | Backend `core/vector_large_format` | Needs port | Python/native | None |
 | Model surface | Backend `core/model_surface`, trimesh/shapely booleans | Needs port | Python/native | None |
 | Vector modeling / SVG geometry | Backend `vector_engine` + `lumina-svg-core` | Needs port | C++ native + Python | None |
@@ -175,7 +176,8 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 | Local 3D mesh preview after generation | The center panel switches between the 2D top-layer map and a Three.js view parsed from the generated 3MF in memory; per-material colours, orbit/zoom and a 2D fallback when WebGL is unavailable | Local now | JS + Three.js + fflate | None; main-thread parse, no bed/grid/textures |
 | Main 3D GLB preview | Hybrid mode loads the backend `previewGlbUrl`; local mode uses the local 3MF mesh viewer instead | Hybrid only | Three.js + backend GLB | Conversion backend |
 | Layer thumbnails / layer viewer | Pre-generation previews and generated local results carry one compact material map per colour layer; the center panel shows `1/N`…`N/N` thumbnails and uses the selected layer for the large 2D map, with the top layer as default. Backend layer masks for hover/editing are separate | Local now | JS | None |
-| Puzzle/model-surface/keychain overlay previews | Backend | Needs port | Python + Three.js | None |
+| Puzzle overlay preview | The existing puzzle widget and `usePuzzleLayoutPreview` fetch `/api/convert/puzzle-layout-preview` through the bridge and show the real overlay over the preview base | Local now | JS + Pyodide bridge | None |
+| Model-surface/keychain overlay previews | Backend | Needs port | Python + Three.js | None |
 | High-precision 3D preview | Backend | Needs port | Python/GLB | None |
 | Local color replacement, selection, region detection | Backend editor APIs | Needs port | Python/OpenCV + JS editor | None |
 | Custom recipe / recipe override | Backend | Needs port | Python | None |
@@ -199,12 +201,12 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 | Module | Current state | Local-only? | Runtime | Cloud/external dependency |
 |---|---|---|---|---|
 | LUT management page | Local page has a browser-only import/list/delete foundation; hybrid data, merge and details are backend | Partial | JS + IndexedDB + Python | None for local files; cloud sync separate |
-| Five-color page | UI is local; query is backend | Needs port | JS + Python/NumPy | None |
+| Five-color page | The existing UI stages the local LUT through `/api/lut/upload` and runs the real `/api/five-color/*` query, match and swatch routes | Local now | JS + Pyodide bridge | None |
 | Vectorizer page | UI is local; `/vectorize` is backend | Needs port | Native `neroued-vectorizer` C++ | None |
 | Material cloud sync | Backend registry | External only | HTTP | Material registry |
 | LUT cloud sync | Backend registry | External only | HTTP | LUT registry |
 | Creative Workshop | Iframe modules + backend registry/local module process | External/partial | JS iframe + local Python + cloud registry | GitHub registry / mirror |
-| Calibration and extractor | The Calibration Board tab opens and calls the real `/api/calibration/generate` route; board generation stops at the native `neroued_3mf` writer and shows that error with no download. The LUT Extractor tab runs the real rotate, white-balance preview, extract, resolve-cell, manual-fix, confirm-palette and install-LUT routes through the generic bridge. ColorChecker standard-image upload, reference list, detect, warp, calibrate, confirm and release use the real `/api/system/preview-resources` and `/api/extractor/colorchecker-*` routes. The Gradient Generator tab calls the real single-stage kit route and reports the same native writer error with no download; the Gradient Extractor tab runs Stage A extraction, warp previews and archive save through the real `/api/extractor/*` routes. The Material Library tab lists and manages the packaged material snapshot plus any saved Stage A archives through the real `/api/extractor/gradient-card-materials*` routes. RAW/ColorChecker RAW, calibration board 3MF and single-stage kit 3MF remain backend/native | Partial | Python/OpenCV + Pyodide bridge | None for standard images and Stage A; RAW native decoder; native 3MF writer |
+| Calibration and extractor | The Calibration Board tab calls the real `/api/calibration/generate` route; board generation writes a watertight 3MF through the vendored writer and shows the normal preview, layer images and download. The LUT Extractor tab runs the real rotate, white-balance preview, extract, resolve-cell, manual-fix, confirm-palette and install-LUT routes through the generic bridge. ColorChecker standard-image upload, reference list, detect, warp, calibrate, confirm and release use the real `/api/system/preview-resources` and `/api/extractor/colorchecker-*` routes. The Gradient Generator tab calls the real single-stage kit route and downloads the normal kit ZIP; the Gradient Extractor tab runs Stage A extraction, warp previews and archive save through the real `/api/extractor/*` routes. The Material Library tab lists and manages the packaged material snapshot plus any saved Stage A archives through the real `/api/extractor/gradient-card-materials*` routes. RAW/ColorChecker RAW remain backend/native | Partial | Python/OpenCV + Pyodide bridge | RAW native decoder; vector/SVG and vectorizer inputs |
 | Settings, theme, i18n | Mostly frontend; server settings sync is disabled in local mode | Local now / partial | JS | None |
 | Announcements | Static frontend data | Local now | JS | None |
 | Analytics, feedback, error tickets | Optional cloud services | External/partial | HTTP | Umami / launcher |
@@ -403,19 +405,14 @@ optional enhancements, not prerequisites.
      processor palette, LUT indices, recipes and material matrix.
    - Done: the existing Five-Color Query tab resolves the selected local LUT
      by its library display name, reads the original bytes from IndexedDB and
-     sends them to the pipeline worker. `local_five_color.py` loads the LUT
-     with the same `ColorQueryEngine` rules as the backend router and caches
-     the engine by a content handle for follow-up base, query, match and
-     swatch calls. Base colors, combinations, query results, hex matches,
-     card coordinates and neighborhoods match the backend router for the 8c,
-     4c JSON and 5-Color Extended fixtures. The swatch path validates each
-     recipe through the engine, derives names, hexes and material types like
-     the router, and calls the shared `core/recipe_swatch.py` layout and
-     legend. Its download is a core 3MF written by the local bridge; the
-     backend's FatCat project metadata and native 3MF writer are not available
-     in Pyodide, so local swatches carry no slicer-project settings. Unsupported
-     or missing local LUTs surface the same localized local-LUT errors as the
-     local library, and no `/api/five-color/*` request is made.
+     stages them through the existing `/api/lut/upload` route. Base colors,
+     combinations, recipe queries, hex matches and swatches then use the real
+     `/api/five-color/*` routes in the generic bridge. The swatch route builds
+     the shared `core/recipe_swatch.py` layout and legend and writes the normal
+     FatCat/`neroued_3mf` package, so the existing download button receives the
+     same slicer-project artifact as the server page. Unsupported or missing
+     local LUTs surface the localized local-LUT errors, and the page makes no
+     direct `/api/five-color/*` network request.
 10. **Remaining local Orca/other 3MF targets**
     - Extend FatCat/3MF metadata beyond the Bambu Lab Orca registry subset.
 
@@ -423,17 +420,18 @@ optional enhancements, not prerequisites.
 
 11. **Geometry features, one at a time**
     - Relief, outline, coating, cloisonné, keychain loop, fridge magnets.
-    - Puzzle, large format, model surface.
-    - Each needs a WASM/JS port, local preview and 3MF validation.
+    - Large format, model surface.
+    - Puzzle is bridged through `core/puzzle.py`; the rest need a WASM/JS port,
+      local preview and 3MF validation.
 12. **Vector input and vector modeling**
     - Port or replace `core/vector_engine.py` and `lumina-svg-core` needs.
 13. **Calibration, extractor and material recipes**
     - Port the Pyodide-compatible parts; identify native-only dependencies.
     - Done: the generic bridge runs the extractor, material library, recipe/
       gamut/cache workbench, ColorChecker standard images and gradient-card
-      Stage A extract/save. The Calibration Board and single-stage kit
-      generators reach the native `neroued_3mf` writer and report its error
-      without producing a substitute file.
+      Stage A extract/save. The Calibration Board, single-stage kit, puzzle,
+      material swatch and five-color swatch writers run through the same
+      vendored `neroued_3mf` module.
 14. **Vectorizer**
     - Build a WASM version of `neroued-vectorizer`, or adopt a browser/JS
       vectorizer with equivalent quality.

@@ -268,7 +268,6 @@ const PYTHON_MODULES = [
   ["python/utils/slicer_3mf_support.py", "/tmp/python/utils/slicer_3mf_support.py"],
   ["python/local_algorithms.py", "/tmp/python/local_algorithms.py"],
   ["python/local_catalog.py", "/tmp/python/local_catalog.py"],
-  ["python/local_five_color.py", "/tmp/python/local_five_color.py"],
   ["python/local_fatcat.py", "/tmp/python/local_fatcat.py"],
   ["python/local_lut_bridge.py", "/tmp/python/local_lut_bridge.py"],
   ["python/local_pipeline.py", "/tmp/python/local_pipeline.py"],
@@ -1341,13 +1340,6 @@ const LUT_OP_PIPELINE = `
 import json
 from pathlib import Path
 
-from local_five_color import (
-    LocalFiveColorError,
-    local_five_color_base_colors,
-    local_five_color_match,
-    local_five_color_query,
-    local_five_color_swatch,
-)
 from local_lut_bridge import (
     local_lut_compare,
     local_lut_details,
@@ -1388,43 +1380,8 @@ try:
         )
     elif op == "details":
         result = local_lut_details(files[0], options.get("display_name"))
-    elif op == "five-base":
-        result = local_five_color_base_colors(
-            files[0],
-            str(options.get("display_name", "")),
-            options.get("handle"),
-        )
-    elif op == "five-query":
-        result = local_five_color_query(
-            files[0],
-            str(options.get("display_name", "")),
-            [int(index) for index in options.get("selected_indices", [])],
-            options.get("handle"),
-        )
-    elif op == "five-match":
-        result = local_five_color_match(
-            files[0],
-            str(options.get("display_name", "")),
-            str(options.get("target_hex", "")),
-            int(options.get("neighborhood_radius", 2)),
-            options.get("handle"),
-        )
-    elif op == "five-swatch":
-        result = local_five_color_swatch(
-            files[0],
-            str(options.get("display_name", "")),
-            list(options.get("recipes", [])),
-            float(options.get("block_size_mm", 15.0)),
-            float(options.get("gap_mm", 2.0)),
-            int(options.get("cols", 0)),
-            str(options.get("structure_mode", "Single-sided")),
-            options["output_dir"],
-            options.get("handle"),
-        )
     else:
         result = {"ok": False, "code": "unknown-op", "message": f"Unknown LUT operation: {op}"}
-except LocalFiveColorError as exc:
-    result = {"ok": False, "code": exc.code, "message": str(exc)}
 
 json.dumps(result)
 `;

@@ -20,6 +20,7 @@ export function localWasmPlanKey(state: ConverterState, plan: LocalWasmPlan): st
     fileIdentity(state.projectLutFile),
     state.localLutId,
     state.lut_name,
+    state.puzzleEnabled,
     plan.source,
     plan.localLut?.id ?? "",
     plan.localLut?.colorMode ?? "",
