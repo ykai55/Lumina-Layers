@@ -882,6 +882,8 @@ def test_adapter_calls_one_vectorized_constructor_per_collection(
 
     assert isinstance(outcome, NativeSvgGeometry)
     assert len(calls) == 3
+    for _geometry_type, _coordinates, offsets in calls:
+        assert all(offset.dtype == np.dtype(np.intp) for offset in offsets)
 
 
 @pytest.mark.parametrize(

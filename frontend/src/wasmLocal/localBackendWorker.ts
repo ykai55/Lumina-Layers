@@ -59,6 +59,7 @@ const PURE_WHEELS = [
   "networkx-3.4.2-py3-none-any.whl",
   "trimesh-5.2.2-py3-none-any.whl",
   "colormath-3.0.0-py3-none-any.whl",
+  "lumina_svg_core-0.3.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
 ];
 
 type PyodideRuntime = {

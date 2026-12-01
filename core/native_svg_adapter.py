@@ -307,6 +307,18 @@ def _collection_geometries(collection: Any, grid_to_source_unit: float):
             "The native SVG result returned invalid hole metadata.",
             reason_code="invalid_hole_schema",
         )
+    if any(int(offset[-1]) > np.iinfo(np.intp).max for offset in offsets):
+        raise NativeSvgInternalError(
+            "The native SVG result returned offsets beyond the supported range.",
+            reason_code="invalid_offset_schema",
+        )
+    # Shapely 2.0 rejects uint64 ragged offsets because its internal
+    # np.repeat uses the platform intp width; that is int32 in wasm32. The
+    # native ABI keeps uint64 counts, so hand Shapely the same values as intp
+    # after the range check above.
+    shapely_offsets = tuple(
+        offset.astype(np.intp, copy=False) for offset in offsets
+    )
     polygon_starts = offsets[1][:-1]
     polygon_ends = offsets[1][1:]
     if len(polygon_starts):
@@ -328,7 +340,7 @@ def _collection_geometries(collection: Any, grid_to_source_unit: float):
     return shapely.from_ragged_array(
         shapely.GeometryType.MULTIPOLYGON,
         coordinates,
-        offsets,
+        shapely_offsets,
     )
 
 

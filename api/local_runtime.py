@@ -230,19 +230,6 @@ def _install_missing_native_modules() -> None:
 
         sys.modules["resvg_py"] = _module("resvg_py", {"svg_to_bytes": svg_to_bytes})
 
-    if "lumina_svg_core" not in sys.modules:
-        import importlib.machinery
-
-        shim = types.ModuleType("lumina_svg_core")
-        shim.__spec__ = importlib.machinery.ModuleSpec("lumina_svg_core", loader=None)
-
-        def missing(name: str) -> Any:
-            raise NotImplementedError(
-                "lumina_svg_core is not available in the local browser runtime"
-            )
-
-        shim.__getattr__ = missing  # type: ignore[attr-defined]
-        sys.modules["lumina_svg_core"] = shim
 
 
 def install_runtime_shims() -> None:

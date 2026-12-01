@@ -7,12 +7,15 @@ Pyodide through one generic ASGI transport. Puzzle layout preview, the converter
 preview route, preview-cache editing, the LUT extractor, the material library,
 the material recipe/gamut/cache workbench, the Calibration/ColorChecker
 standard-image path, the gradient-card Stage A extract/save path, the native
-`neroued_3mf` writer, the five-color query/swatch routes and the project
-workspace/revision data routes run end to end from the existing stores.
-Calibration boards, single-stage kits, puzzle pieces, material recipe swatches
-and five-color swatches now write real 3MF files through the same backend writer
-code. Full feature migration is not complete. RAW camera input and the
-remaining native geometry/vector dependencies are still blocked.
+`neroued_3mf` writer, the native `lumina_svg_core` vector geometry engine, the
+five-color query/swatch routes and the project workspace/revision data routes
+run end to end from the existing stores. Calibration boards, single-stage kits,
+puzzle pieces, material recipe swatches and five-color swatches now write real
+3MF files through the same backend writer code. SVG input in vector modeling
+mode now uses the real native geometry engine for preview and hole
+compensation. Full feature migration is not complete. RAW camera input,
+high-fidelity SVG rasterization and the remaining vector-mesh dependencies are
+still blocked.
 
 ## WASM coverage
 
@@ -37,7 +40,8 @@ Coverage by capability:
 | Mesh generation | Python + trimesh/SciPy | Covered | None known |
 | 3MF writing | C++ `neroued_3mf` + nanobind | Covered by a vendored Pyodide wheel built from upstream v0.4.2 | None known |
 | Search kernel | Rust | WASM already used | None |
-| SVG geometry | C++ `lumina-svg-core`, Rust `resvg` | No wasm32 build yet | Build for Pyodide or bridge to JS/WASM |
+| SVG vector geometry | C++ `lumina-svg-core` + pybind11 | Covered by a vendored Pyodide wheel built from `native/lumina-svg-core` 0.3.0 | Vector preview and hole compensation work; vector mesh generation still needs Shapely ≥ 2.1 plus `mapbox_earcut`/`manifold3d` |
+| SVG rasterization | Rust `resvg` via `resvg_py` | No wasm32 build yet | Build `resvg_py` for Pyodide; high-fidelity SVG preview/generation remains blocked |
 | Vector geometry | `mapbox_earcut`, `manifold3d` | Upstream JS/WASM builds exist | Python binding/bridge |
 | RAW decode | libraw/`rawpy` | No wasm32 build yet | Compile libraw or bridge a WASM decoder |
 | Vectorizer | `neroued_vectorizer` | No wasm32 build yet | Build for Pyodide |
@@ -146,9 +150,14 @@ These are runtime-wide, not feature shims:
   top-level worker function in the current interpreter. The route/worker
   contract is unchanged.
 - Module-level shims exist only for native modules that cannot exist in
-  Pyodide: `psutil`, `mapbox_earcut`, `manifold3d`, `resvg_py` and
-  `lumina_svg_core`. Importing the app works; actually using one raises a clear
-  `NotImplementedError`. They are not reimplementations.
+  Pyodide: `psutil`, `mapbox_earcut`, `manifold3d` and `resvg_py`. Importing
+  the app works; actually using one raises a clear `NotImplementedError`. They
+  are not reimplementations.
+- `lumina_svg_core` is the project's own C++/pybind11 extension built as a
+  Pyodide side-module wheel. The wheel is loaded before `api.app`, so
+  `core.native_svg_adapter`, `core.svg_coordinate_domain` and
+  `core.svg_hole_compensation` import the same module and functions as the
+  backend. There is no module shim and no second SVG geometry implementation.
 - FatCat metadata comes from the existing Pyodide wheel
   (`fatcat_metadata_neroued`). It is loaded before `api.app`.
 - `neroued_3mf` is the upstream C++ writer built with nanobind as a Pyodide
@@ -240,6 +249,65 @@ so users must be offered the corresponding source, including any modifications.
 The app's own license is separate; do not treat the wheel as MIT/BSD or remove
 the notice.
 
+### Native SVG geometry wheel
+
+`native/lumina-svg-core` is the project's own Apache-2.0 C++/pybind11 SVG
+geometry engine. It is now built as two Pyodide side modules and vendored as a
+wasm32 wheel:
+
+| Item | Value |
+|---|---|
+| Wheel | `vendor/python-packages/lumina_svg_core-0.3.0-cp313-cp313-pyodide_2025_0_wasm32.whl` |
+| Wheel SHA-256 | `65c70b23a608a070c0ff91616141f17c4ea6b5981244bd74078818836e883cd5` |
+| Wheel size | 745,489 bytes |
+| `_lumina_svg_core.so` | 1,241,243 bytes; SHA-256 `9cd86c5caf8f7a47914ec7b51758c33a10779ce66b3dde7f9b1650224821ff8f` |
+| `_lumina_svg_compensation.so` | 922,984 bytes; SHA-256 `9d30ca279f35347d27358a555115c8950645cf803b72ca045782208709af9078` |
+| Source | `native/lumina-svg-core` 0.3.0 snapshot, Apache-2.0 |
+| Build | Emscripten 4.0.9, Pyodide 0.28 xbuildenv CPython 3.13.2, pybind11 3.1.0, LunaSVG `59690a23981489acc3f73b8db229ef57bb69c544`, Clipper2 `21ebba05db8894f0c7217ad35ea518080f324946` |
+
+Build recipe:
+
+1. The standard scikit-build-core/pyodide path does not configure this
+   project: CMake requires a host Python interpreter and NumPy while
+   cross-compiling to wasm32. The build uses the same manual Emscripten
+   side-module pattern as the 3MF writer.
+2. Clone the pinned LunaSVG and Clipper2 revisions and apply the checked-in
+   `patches/lunasvg-paint-recorder.patch` and
+   `patches/clipper2-svg-miter-fallback.patch`.
+3. Compile LunaSVG, the vendored PlutoVG C sources, Clipper2 and the
+   `lumina_svg_core` C++ sources with `-std=c++17 -O3 -fPIC
+   -fwasm-exceptions -sSUPPORT_LONGJMP`, the Pyodide CPython 3.13 headers and
+   the `LUNASVG_BUILD_STATIC`/`PLUTOVG_BUILD_STATIC` definitions.
+4. Link `_lumina_svg_core.so` (bindings, recorder, kernel, projection, stroke
+   expansion) and `_lumina_svg_compensation.so` (hole compensation) with
+   `-sSIDE_MODULE=1 -sWASM_BIGINT -shared`. The first wasm section is
+   `dylink.0`.
+5. Package both modules, the package `__init__.py`, the Apache-2.0 license and
+   all `THIRD_PARTY_LICENSES` into the wheel.
+
+The wheel is built from the in-repo 0.3.0 snapshot; the desktop venv installs
+the 0.3.4 PyPI release. Both expose result schema 4 and the Python entry points
+used by `core.native_svg_adapter`, `core.svg_coordinate_domain` and
+`core.svg_hole_compensation`; the local timing payload reports
+`native_version: "0.3.0"` for this wheel.
+
+The reproducible command is `scripts/build_lumina_svg_wasm.sh`; it requires
+`EMSDK_DIR`, `PYODIDE_ROOT` and `PYBIND11_INCLUDE`. A clean rebuild takes about
+25 s on this machine and produces the wheel hash above. The only
+geometry-adapter change required for Pyodide was the ragged-offset handoff:
+Shapely 2.0.7's `from_ragged_array` repeats offset differences with the
+platform `intp` width, which is int32 on wasm32, so `core/native_svg_adapter.py`
+now converts the native `uint64` offsets to checked `intp` values before the
+call. The local converter preview action routes SVG input through the existing
+bridge session (`ActionBar`), matching the puzzle path; it does not add a
+second SVG implementation. No C++ source was changed.
+
+License: `lumina-svg-core` is Apache-2.0. The wheel carries its `LICENSE`,
+`THIRD_PARTY_NOTICES.md` and the LunaSVG/PlutoVG/Clipper2/FreeType/stb/
+ChromaPrint3D/pybind11 license texts. The Apache-2.0 source and this build
+recipe are part of the repository. Keep the wheel, notices and license files
+together when the browser bundle is distributed.
+
 ## What ran unchanged
 
 `api/app.py`, all route modules, `api/routers/converter/preview.py`,
@@ -249,6 +317,43 @@ the notice.
 `core/puzzle.py`, `core/colorchecker/*`, `core/single_stage/*`, `FileRegistry`,
 `SessionStore`, request validation, middleware and response serialization ran
 without a feature adapter.
+
+Vector SVG preview through the real ASGI app:
+
+1. the existing converter store uploads the SVG as the normal `image` form
+   file and the selected LUT as `project_lut`; `modeling_mode=vector` selects
+   the shared vector branch;
+2. `/api/convert/preview` calls the normal worker, `core.vector_engine`
+   imports `lumina_svg_core` from the vendored wheel and runs
+   `analyze_svg`, returning the same `NativeSvgGeometry` shape data,
+   clipped shapes, silhouette, coordinate domain and provenance as the
+   desktop backend;
+3. `core.svg_coordinate_domain` uses the native `project_regions_to_grid` and
+   `canonicalize_grid_regions` entries, and optional SVG hole compensation uses
+   `_lumina_svg_compensation.find_holes_mm` from the same wheel;
+4. the route returns a real preview PNG and the existing palette, without a
+   local SVG parser or geometry implementation. `FileRegistry` stores the
+   preview and the adapter resolves `/api/files/...` to a blob URL.
+
+Measured Node Pyodide run with the generated `python-app.zip`, all vendored
+wheels and a 3-paint SVG at 48 mm width: `/api/convert/preview` returned HTTP
+200 in 449 ms, a 480 x 384 PNG and three palette entries; the timing payload
+reported `geometry_backend: "native"`, `native_version: "0.3.0"`,
+`native_schema_version: 4`, three input paints and four visible components.
+The same request against the host backend with the 0.3.4 wheel returned a
+480 x 384 preview through `/api/convert/preview`.
+
+The existing local converter page also reaches the same code. `setImageFile`
+selects vector modeling mode for SVG, the existing local LUT library supplies
+its normal project LUT, and the preview action routes SVG through the bridge
+instead of the raster local plan. The existing `LocalPreviewPanel` displays
+the returned `preview_raw_url` as `生成前预览`. Measured Chromium 156 run on a
+fresh static port (`19446`, no API proxy, dark theme): importing a 4-color
+`.npz` LUT and a 3-paint SVG, then clicking `本地预览`, produced a 600 x 480
+bridge preview in 5.1 s. The page-level fetch/XHR probe and CDP
+`Network.requestWillBeSent` recorded zero `/api`, `/health`, `/convert` or
+`/extractor` network requests. The 3D/GLB view is still unavailable because
+vector mesh triangulation remains in the `mapbox_earcut` blocker.
 
 Puzzle layout preview through the real ASGI app:
 
@@ -532,9 +637,10 @@ dependencies, not on a feature-specific allowlist.
 Proven end to end through the bridge:
 
 - `/api/health`, `/api/session/*`, `/api/client-log`, `/api/files/*`.
-- `/api/convert/preview` for a raster project LUT input and for a
-  material-archive selection, including the existing converter store state and
-  the preview-cache publication path.
+- `/api/convert/preview` for a raster project LUT input, for a
+  material-archive selection, and for a vector-mode SVG input backed by the
+  vendored `lumina_svg_core` wheel, including the existing converter store
+  state and the preview-cache publication path.
 - Preview-cache editing on that session: `/api/convert/crop`,
   `/api/convert/auto-detect-colors`, `/api/convert/replace-color`,
   `/api/convert/region-detect`, `/api/convert/region-replace`,
@@ -672,10 +778,20 @@ Need generic shims (already provided by the bridge, no feature adapter):
 
 Blocked by native dependencies (the app imports, but the route cannot complete):
 
-- Native SVG analysis/rasterization through `lumina_svg_core` / `resvg_py`
-  (`/api/convert/preview` for vector SVG, vector preview, large-format SVG).
-- Vector geometry via `mapbox_earcut` / `manifold3d` (vector branches, model
-  surface, segmented GLB).
+- High-fidelity SVG rasterization through `resvg_py`
+  (`/api/convert/preview` and generation for SVG in high-fidelity mode,
+  bounded/tiled raster SVG). Vector-mode SVG analysis and preview use the
+  vendored native wheel and are no longer blocked by `lumina_svg_core`.
+  `resvg_py` is a Rust/pyo3/maturin extension; building it needs the Pyodide
+  Rust sysroot and a full dependency-graph rebuild, and it is not required by
+  the vector path. A measured high-fidelity SVG preview request through the
+  bridge returns HTTP 500 with the worker message
+  `[P03] resvg_py is not available in the local browser runtime`.
+- Vector mesh generation via `mapbox_earcut` / `manifold3d` (vector branches,
+  model surface, segmented GLB). The vendored Shapely 2.0.7 also lacks
+  `orient_polygons` (added in 2.1), so `/api/convert/generate` for vector SVG
+  stops at `core/svg_coordinate_domain.py` before triangulation. The preview
+  PNG and native geometry are unaffected.
 - Vectorizer routes: `neroued_vectorizer` native extension.
 - RAW camera input: `rawpy`; HEIC can be enabled by loading the Pyodide
   `pillow-heif` package if product support is needed. This includes ColorChecker
@@ -800,3 +916,33 @@ they are generic transport/runtime code, not per-feature adapters.
   `/api/five-color/generate-swatch` after uploading the IndexedDB LUT through
   the existing `/api/lut/upload` route; the 31,978-byte 3MF passed the same
   validator. The old `local_five_color` worker op is removed.
+- `python -m pytest tests/test_local_runtime_svg_unit.py
+  tests/test_native_svg_adapter_unit.py -q`: the transport test uploads an SVG
+  with a project LUT, receives a 480 x 384 preview PNG and confirms
+  `geometry_backend == "native"` and schema 4 through the real
+  `/api/convert/preview` route. The adapter test also guards the `uint64` to
+  platform-`intp` offset handoff that Shapely 2.0.7 requires in wasm32.
+- `scripts/build_lumina_svg_wasm.sh` with `EMSDK_DIR`, `PYODIDE_ROOT` and
+  `PYBIND11_INCLUDE`: a clean rebuild produced the 745,489-byte wheel with
+  SHA-256 `65c70b23a608a070c0ff91616141f17c4ea6b5981244bd74078818836e883cd5`
+  and the two module hashes recorded above.
+- `LUMINA_SVG_WASM_WHEEL=... node scripts/check_lumina_svg_wasm.cjs`: the
+  real Pyodide 0.28 runtime imported the wheel, ran `analyze_svg_svg`,
+  `project_regions_to_grid`, `canonicalize_grid_regions` and
+  `_lumina_svg_compensation.find_holes_mm`, and reported schema 4, three input
+  paints, four visible components and read-only int64 coordinates.
+- Node Pyodide harness with the generated `python-app.zip` and all vendored
+  wheels: `import lumina_svg_core` reported 0.3.0, `analyze_svg_svg` returned
+  schema 4, three raw paints and four visible components, and the real
+  `/api/convert/preview` route returned a 480 x 384 PNG in 449 ms.
+- `python scripts/run_vitest.py run src/wasmLocal/__tests__` and the relevant
+  frontend SVG/store suites, `pnpm exec tsc -b`, `pnpm build:local` and
+  `node frontend/scripts/sync-wasm-local.mjs --check` cover the worker payload,
+  adapter, lock and static bundle. The wasm-local lock records the new wheel
+  hash.
+- Chromium 156 CDP on fresh static port `19446` (no API proxy, dark theme):
+  imported the 4-color NPZ LUT and the 3-paint SVG through the existing local
+  UI, clicked `本地预览`, and displayed the 600 x 480 `生成前预览` returned by
+  the bridge in 5.1 s. The page-level fetch/XHR probe and CDP
+  `Network.requestWillBeSent` recorded zero `/api`, `/health`, `/convert` or
+  `/extractor` network requests.

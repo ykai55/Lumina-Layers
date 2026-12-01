@@ -24,13 +24,15 @@ import { useLocalBatchStore } from "../../wasmLocal/localBatchStore"
 import { openLocalWasmDialog, useLocalWasmUi } from "../../wasmLocal/uiStore"
 import { useLocalWasmPlan } from "../../wasmLocal/useLocalWasmPlan"
 import { startLocalPreviewRun } from "../../wasmLocal/localPreview"
+import { isSvgImageFile } from "../../utils/imageRotation"
 
 const EMPTY_LAYER_IMAGES: { layer_index: number; name: string; url: string }[] = []
 
 /**
- * Preview action for the local page. Non-puzzle output follows the local plan;
- * puzzle mode uses the existing store preview action and the generic bridge
- * session. It stays disabled while a local or bridge run is active.
+ * Preview action for the local page. Puzzle mode and SVG vector input use the
+ * existing store preview action and the generic bridge session; raster output
+ * follows the local plan. It stays disabled while a local or bridge run is
+ * active.
  */
 function LocalPreviewButton({
   bridgePreview,
@@ -300,7 +302,10 @@ export default function ActionBar() {
             className="min-h-9 flex-1 px-4 py-2"
             data-testid="local-wasm-open"
           />
-          <LocalPreviewButton bridgePreview={bridgePuzzle} canSubmit={canSubmit} />
+          <LocalPreviewButton
+            bridgePreview={bridgePuzzle || isSvgImageFile(imageFile)}
+            canSubmit={canSubmit}
+          />
           <Button
             label={t("tab.converterColor")}
             variant="secondary"

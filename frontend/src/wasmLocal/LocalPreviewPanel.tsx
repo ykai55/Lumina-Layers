@@ -8,6 +8,7 @@ import type { LocalWasmLayerPreview } from "./localExport";
 import { cancelLocalPreviewRun, startLocalPreviewRun } from "./localPreview";
 import { useLocalWasmPlan } from "./useLocalWasmPlan";
 import { useLocalWasmUi } from "./uiStore";
+import { isSvgImageFile } from "../utils/imageRotation";
 
 type LocalPreviewMode = "2d" | "3d";
 
@@ -149,6 +150,7 @@ function PreviewRunStatus() {
 export default function LocalPreviewPanel() {
   const { t } = useI18n();
   const imagePreviewUrl = useConverterStore((state) => state.imagePreviewUrl);
+  const imageFile = useConverterStore((state) => state.imageFile);
   const puzzleEnabled = useConverterStore((state) => state.puzzleEnabled);
   const bridgeSessionId = useConverterStore((state) => state.sessionId);
   const bridgePreviewBaseUrl = useConverterStore(
@@ -161,7 +163,9 @@ export default function LocalPreviewPanel() {
   const [mode, setMode] = useState<LocalPreviewMode>("2d");
   const [selectedLayer, setSelectedLayer] = useState<number | null>(null);
   const bridgePreviewActive = Boolean(
-    puzzleEnabled && bridgeSessionId && bridgePreviewBaseUrl,
+    (puzzleEnabled || isSvgImageFile(imageFile)) &&
+      bridgeSessionId &&
+      bridgePreviewBaseUrl,
   );
 
   useEffect(() => {
@@ -355,7 +359,9 @@ export default function LocalPreviewPanel() {
           className="flex max-h-full min-h-0 w-full max-w-3xl flex-col items-center gap-2 text-center"
         >
           <p className="text-xs font-semibold tracking-wide text-[var(--surface-text-muted)]">
-            {t("puzzle_enable")}
+            {puzzleEnabled
+              ? t("puzzle_enable")
+              : t("local_preview_preview_title")}
           </p>
           <div className="relative block max-h-[62vh] max-w-full">
             <img
