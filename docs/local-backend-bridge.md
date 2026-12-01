@@ -8,6 +8,54 @@ preview route, the LUT extractor and the material library run end to end from
 the existing stores. Full feature migration is not complete. RAW camera input
 and generated files that need native writers remain blocked.
 
+## WASM coverage
+
+Pyodide is CPython compiled to wasm32, so "running the Python app in Pyodide"
+is itself a WASM strategy. The bridge uses four runtimes, in this order:
+
+1. **CPython/WASM (Pyodide)**: pure-Python code such as FastAPI, Starlette,
+   pydantic's Python layer, python-multipart, trimesh, networkx and colormath.
+2. **wasm32 Python wheels**: NumPy, OpenCV, SciPy, Shapely/GEOS, lxml,
+   cryptography, pydantic-core, msgpack and FatCat.
+3. **Application WASM modules**: the Rust search kernel and the neroued 3MF
+   writer already have WASM builds.
+4. **Browser APIs, not WASM**: IndexedDB/OPFS, Service Worker, File API,
+   WebGL/WebGPU, workers and DOM. These are the legitimate new browser glue.
+
+Coverage by capability:
+
+| Capability | Source | WASM status | Remaining work |
+|---|---|---|---|
+| Core conversion pipeline, raster/LUT/material logic | Python + NumPy/OpenCV/SciPy | Covered by Pyodide + wasm32 wheels | Route parity and state wiring |
+| FastAPI/ASGI routes | Python | Covered | Route-by-route verification |
+| Mesh generation | Python + trimesh/SciPy | Covered | None known |
+| 3MF writing | Rust `neroued` | WASM writer exists; Python `neroued_3mf` binding missing | Build a Pyodide-compatible binding or JS bridge |
+| Search kernel | Rust | WASM already used | None |
+| SVG geometry | C++ `lumina-svg-core`, Rust `resvg` | No wasm32 build yet | Build for Pyodide or bridge to JS/WASM |
+| Vector geometry | `mapbox_earcut`, `manifold3d` | Upstream JS/WASM builds exist | Python binding/bridge |
+| RAW decode | libraw/`rawpy` | No wasm32 build yet | Compile libraw or bridge a WASM decoder |
+| Vectorizer | `neroued_vectorizer` | No wasm32 build yet | Build for Pyodide |
+| Parallelism | numba/OpenMP/pthreads | Single-thread runtime; numba has NumPy fallback | Single-thread builds, or WASM threads with COOP/COEP |
+| Workshop process management | `subprocess`, `psutil`, `uv` | **Not covered by WASM** | Redesign for OPFS/Pyodide or keep desktop/backend |
+| External slicers, cloud services, printers | OS/network services | **Not covered by WASM** | Keep external/backend; WASM can only call HTTP |
+
+Limits that are not feature bugs:
+
+- Pyodide cannot dynamically load arbitrary `.so` files; every native
+  extension needs a wasm32 wheel or a JS/WASM bridge.
+- Pyodide is single-threaded by default; thread/OpenMP libraries need
+  single-thread builds or explicit WASM thread support.
+- The virtual filesystem has no native paths; persistent data must use
+  IndexedDB/OPFS.
+- WASM memory is bounded; large 3MF/vector workloads need measurement.
+- `subprocess`, signals, raw sockets and multi-process isolation are OS
+  capabilities, not code that can be compiled away.
+
+Practical implication: most conversion, image, geometry and API logic is
+already covered by WASM. The remaining work is concentrated in a small set of
+native modules and in OS-level product features; it is not a reason to rewrite
+those features in JavaScript.
+
 ## Decision: ASGI, not a route dispatcher
 
 The browser runtime imports the real `api.app:app` (219 registered routes) and
