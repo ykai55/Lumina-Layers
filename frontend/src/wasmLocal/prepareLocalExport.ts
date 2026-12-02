@@ -136,7 +136,9 @@ function lastSegment(directory: string): string {
 export function inspectLocalWasm(
   state: ConverterState,
   settings: SettingsState,
+  options: { allowBridgeFeatures?: boolean } = {},
 ): LocalWasmPlan {
+  const allowBridgeFeatures = options.allowBridgeFeatures === true;
   const issues: LocalWasmIssue[] = [];
   const warnings: LocalWasmIssue[] = [];
   const resolved = resolveConverterSettings(state, settings);
@@ -258,7 +260,7 @@ export function inspectLocalWasm(
 
   if (!state.imageFile) {
     issues.push({ key: "local_wasm_issue_image" });
-  } else if (isSvg(state.imageFile)) {
+  } else if (isSvg(state.imageFile) && !allowBridgeFeatures) {
     issues.push({ key: "local_wasm_issue_svg" });
   }
   if (state.source_version === "material") {
@@ -315,17 +317,22 @@ export function inspectLocalWasm(
   if (state.structure_mode !== StructureMode.SINGLE_SIDED) {
     issues.push({ key: "local_wasm_issue_structure" });
   }
-  if (state.modelSurfaceEnabled) issues.push({ key: "local_wasm_issue_model_surface" });
-  if (state.enable_relief || state.model_enable) issues.push({ key: "local_wasm_issue_relief" });
-  if (state.enable_outline) issues.push({ key: "local_wasm_issue_outline" });
-  if (state.enable_cloisonne) issues.push({ key: "local_wasm_issue_cloisonne" });
-  if (state.enable_coating) issues.push({ key: "local_wasm_issue_coating" });
-  if (state.add_loop) issues.push({ key: "local_wasm_issue_loop" });
-  if (state.enable_fridge_magnet || state.fridge_magnets.length > 0) {
+  if (state.modelSurfaceEnabled && !allowBridgeFeatures) issues.push({ key: "local_wasm_issue_model_surface" });
+  if (state.enable_relief || state.model_enable) {
+    if (!allowBridgeFeatures || state.model_enable) issues.push({ key: "local_wasm_issue_relief" });
+  }
+  if (state.enable_outline && !allowBridgeFeatures) issues.push({ key: "local_wasm_issue_outline" });
+  if (state.enable_cloisonne && !allowBridgeFeatures) issues.push({ key: "local_wasm_issue_cloisonne" });
+  if (state.enable_coating && !allowBridgeFeatures) issues.push({ key: "local_wasm_issue_coating" });
+  if (state.add_loop && !allowBridgeFeatures) issues.push({ key: "local_wasm_issue_loop" });
+  if (
+    !allowBridgeFeatures &&
+    (state.enable_fridge_magnet || state.fridge_magnets.length > 0)
+  ) {
     issues.push({ key: "local_wasm_issue_fridge_magnet" });
   }
-  if (state.puzzleEnabled) issues.push({ key: "local_wasm_issue_puzzle" });
-  if (state.largeFormatEnabled) issues.push({ key: "local_wasm_issue_large_format" });
+  if (state.puzzleEnabled && !allowBridgeFeatures) issues.push({ key: "local_wasm_issue_puzzle" });
+  if (state.largeFormatEnabled && !allowBridgeFeatures) issues.push({ key: "local_wasm_issue_large_format" });
   if (
     state.replacement_regions.length > 0 ||
     state.recipe_overrides.length > 0 ||

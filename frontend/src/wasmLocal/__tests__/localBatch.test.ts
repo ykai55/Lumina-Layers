@@ -328,6 +328,29 @@ describe("local batch planning", () => {
     expect(plan.files[1].issues).toContainEqual({ key: "local_wasm_issue_svg" });
   });
 
+  it("keeps bridge-only geometry as a real per-file batch validation error", () => {
+    const plan = planLocalBatch(
+      state({
+        batchFiles: [png("art.png")],
+        enable_outline: true,
+        add_loop: true,
+        modelSurfaceEnabled: true,
+        largeFormatEnabled: true,
+      }),
+      settings(),
+    );
+
+    expect(plan.availableCount).toBe(0);
+    expect(plan.files[0].issues.map((item) => item.key)).toEqual(
+      expect.arrayContaining([
+        "local_wasm_issue_model_surface",
+        "local_wasm_issue_outline",
+        "local_wasm_issue_loop",
+        "local_wasm_issue_large_format",
+      ]),
+    );
+  });
+
   it("changes the batch signature when a file or shared setting changes", () => {
     const shared = state();
     const base = planLocalBatch(shared, settings());

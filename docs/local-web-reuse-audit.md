@@ -415,11 +415,16 @@ document through `frontend/src/project/converterPayload.ts`. That module owns
 conversion lives in `frontend/src/project/converterLegacyPayload.ts`, so payload
 validation is independent of the editor replay API.
 
-`frontend/src/wasmLocal/localProjectImport.ts` keeps only the local supported
+`frontend/src/wasmLocal/localProjectImport.ts` keeps the local supported
 subset (4/5/6/8-color LUT projects or 4/6/8 material colors, 0.08 mm layers,
-1.2 mm backing, single-sided, no editor/model/relief/puzzle), strict Bambu
-device resolution, local capability decisions and nested `materials.zip`
-extraction with size/path checks.
+1.2 mm backing, single-sided, no editor/batch/Workshop state), resolves the
+strict Bambu device, applies local capability decisions and extracts nested
+`materials.zip` with size/path checks. Bridge-backed geometry and vector
+settings are restored through the shared `restoreConverterRecipe` mapper;
+heightmap and model-surface assets use the normal project asset references,
+and model restore re-uploads/selects through the existing model-surface routes.
+Vector and geometry batch mode remains outside the direct batch plan and keeps
+the real per-file validation error.
 
 The regression test in `lumProjectImport.test.ts` builds a `.lum` with
 `serializeProject` and compares the shared reader with `payloadOf()` on color

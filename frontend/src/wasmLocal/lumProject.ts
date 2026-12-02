@@ -12,6 +12,7 @@ import {
   readConverterPayload,
   type ConverterPayload,
 } from "../project/converterPayload";
+import type { ConverterRecipe } from "../recipe/types";
 import type { ProjectAsset, ProjectSnapshot } from "../project/types";
 
 export class LumProjectError extends Error {
@@ -42,6 +43,19 @@ export interface LumProjectTemplate {
   bytes: Uint8Array;
   filename: string;
   mimeType: string;
+}
+
+export interface LumProjectFile {
+  bytes: Uint8Array;
+  filename: string;
+  mimeType: string;
+}
+
+export interface LumProjectModelSurface {
+  enabled: boolean;
+  faceIndex: number | null;
+  rotation: ConverterPayload["model"]["rotation"];
+  placement: ConverterPayload["model"]["placement"];
 }
 
 export interface LumProjectDeviceSettings {
@@ -113,6 +127,10 @@ export interface LumProject {
   materials: LumProjectMaterialArchive | null;
   lut: LumProjectLut | null;
   template: LumProjectTemplate | null;
+  heightmap: LumProjectFile | null;
+  model: LumProjectFile | null;
+  recipe: ConverterRecipe;
+  modelSurface: LumProjectModelSurface;
   settings: LumProjectSettings;
 }
 
@@ -141,6 +159,21 @@ function assetByToken(
     throw new LumProjectError(`Project ${label} references a missing asset`);
   }
   return asset;
+}
+
+function fileAsset(
+  snapshot: ProjectSnapshot,
+  token: string | null,
+  label: string,
+  fallback: string,
+): LumProjectFile | null {
+  const asset = assetByToken(snapshot, token, label);
+  if (!asset) return null;
+  return {
+    bytes: asset.data,
+    filename: asset.filename || fallback,
+    mimeType: asset.mediaType || "application/octet-stream",
+  };
 }
 
 function imageAsset(
@@ -261,6 +294,20 @@ export async function readLumProject(
           mimeType: templateAsset.mediaType || "application/json",
         }
       : null,
+    heightmap: fileAsset(
+      snapshot,
+      files.heightmap,
+      "heightmap",
+      "heightmap.png",
+    ),
+    model: fileAsset(snapshot, files.model, "model", "model.stl"),
+    recipe,
+    modelSurface: {
+      enabled: payload.model.enabled === true,
+      faceIndex: payload.model.faceIndex,
+      rotation: { ...payload.model.rotation },
+      placement: { ...payload.model.placement },
+    },
     settings: {
       sourceVersion: textOrNull(source?.source_version),
       lutName:

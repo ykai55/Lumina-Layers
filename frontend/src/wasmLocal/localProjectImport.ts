@@ -9,8 +9,18 @@
 import { unzipSync } from "fflate";
 import { ModelingMode, StructureMode } from "../api/types";
 import type { ColorMode } from "../api/types";
+import { selectModelSurface, uploadModelSurface } from "../api/converter";
 import { PROJECT_ARCHIVE_LIMITS } from "../project/archive";
+import { migrateRecipe } from "../recipe/migration";
+import { restoreConverterRecipe } from "../recipe/importRecipe";
+import type { ConverterRecipe } from "../recipe/types";
 import {
+  buildFullRecipe,
+  buildRecipeAssets,
+  exportConverterRecipe,
+} from "../recipe/exportRecipe";
+import {
+  DEFAULT_STATE,
   inferDefaultMaterialBackingDirName,
   useConverterStore,
   type ConverterState,
@@ -254,10 +264,10 @@ function materialFilePresent(
   }
 }
 
-function isRasterImage(project: LumProject): boolean {
+function isSupportedImage(project: LumProject): boolean {
   const mimeType = project.image.mimeType.toLowerCase();
   const filename = project.image.filename.toLowerCase();
-  if (mimeType === "image/svg+xml" || filename.endsWith(".svg")) return false;
+  if (mimeType === "image/svg+xml" || filename.endsWith(".svg")) return true;
   return (
     LOCAL_RASTER_MIME_TYPES.has(mimeType) ||
     /\.(?:png|jpe?g|webp|gif|bmp)$/.test(filename)
@@ -393,7 +403,7 @@ export async function inspectLocalLumProject(
   const issues: LumProjectIssue[] = [];
   const settings = project.settings;
 
-  if (!isRasterImage(project)) {
+  if (!isSupportedImage(project)) {
     issues.push(issue("local_project_issue_image", project.image.filename));
   }
 
@@ -581,20 +591,29 @@ export async function inspectLocalLumProject(
   if (settings.hasWorkingEdits) unsupported.push("colour edits or recipe overrides");
   if (settings.hasWorkshopSource) unsupported.push("workshop source");
   if (settings.hasNativeBrand) unsupported.push("native LUT brand");
-  if (settings.modelSurfaceEnabled) unsupported.push("model surface");
-  if (settings.reliefEnabled || settings.modelEnabled) {
-    unsupported.push("relief or model height");
-  }
-  if (settings.outlineEnabled) unsupported.push("outline");
-  if (settings.cloisonneEnabled) unsupported.push("cloisonné");
-  if (settings.coatingEnabled) unsupported.push("coating");
-  if (settings.loopEnabled) unsupported.push("keychain loop");
-  if (settings.fridgeMagnetEnabled) unsupported.push("fridge magnets");
-  if (settings.puzzleEnabled) unsupported.push("puzzle");
-  if (settings.largeFormatEnabled) unsupported.push("large format");
-  if (settings.modelingMode === ModelingMode.VECTOR) unsupported.push("vector modelling");
+  if (settings.modelEnabled) unsupported.push("model height");
+  if (settings.batchFileCount > 0) unsupported.push("batch files");
+  if (settings.batchMode) unsupported.push("batch mode");
+  if (settings.hasEditorAsset) unsupported.push("manual editor state");
+  if (settings.hasWorkingEdits) unsupported.push("colour edits or recipe overrides");
   if (unsupported.length > 0) {
     issues.push(issue("local_project_issue_unsupported", unsupported.join(", ")));
+  }
+
+  if (settings.modelSurfaceEnabled) {
+    if (!project.model) {
+      issues.push(issue("local_project_issue_invalid", "missing model surface asset"));
+    }
+    if (project.modelSurface.faceIndex === null) {
+      issues.push(issue("local_project_issue_invalid", "missing model surface face"));
+    }
+  }
+  if (
+    settings.reliefEnabled &&
+    project.recipe.relief.auto_height_mode === "use-heightmap" &&
+    !project.heightmap
+  ) {
+    issues.push(issue("local_project_issue_invalid", "missing relief heightmap"));
   }
 
   if (
@@ -766,15 +785,6 @@ function buildLocalProjectStatePatch(
     projectResourceSessionIds: [],
     conversionParameterContext: "project",
     modelSurfaceEnabled: false,
-    enable_relief: false,
-    enable_outline: false,
-    enable_cloisonne: false,
-    enable_coating: false,
-    add_loop: false,
-    enable_fridge_magnet: false,
-    fridge_magnets: [],
-    puzzleEnabled: false,
-    largeFormatEnabled: false,
     model_enable: false,
     model_only: false,
     batchMode: false,
@@ -788,6 +798,40 @@ function buildLocalProjectStatePatch(
     selectedNativeBrandKey: "",
     selectedNativeDbNames: [],
   };
+}
+
+function normalizedProjectRecipe(
+  project: LumProject,
+  plan: LocalLumProjectPlan,
+): ConverterRecipe {
+  const defaults = exportConverterRecipe(
+    DEFAULT_STATE,
+    useSettingsStore.getState(),
+  );
+  const recipe = project.recipe;
+  return {
+    ...defaults,
+    ...recipe,
+    base: {
+      ...defaults.base,
+      ...recipe.base,
+      lut: recipe.base.lut ?? {
+        name: plan.lut?.name ?? "",
+        color_mode: plan.colorMode,
+      },
+    },
+    source: { ...defaults.source, ...recipe.source },
+    geometry: { ...defaults.geometry, ...recipe.geometry },
+    relief: { ...defaults.relief, ...recipe.relief },
+    outline: { ...defaults.outline, ...recipe.outline },
+    cloisonne: { ...defaults.cloisonne, ...recipe.cloisonne },
+    coating: { ...defaults.coating, ...recipe.coating },
+    color_ops: { ...defaults.color_ops, ...recipe.color_ops },
+    large_format: { ...defaults.large_format, ...recipe.large_format },
+    puzzle: { ...defaults.puzzle, ...recipe.puzzle },
+    fridge_magnet: { ...defaults.fridge_magnet, ...recipe.fridge_magnet },
+    device: { ...defaults.device, ...recipe.device },
+  } as ConverterRecipe;
 }
 
 export async function importLocalLumProject(
@@ -828,6 +872,12 @@ export async function importLocalLumProject(
     type: project.image.mimeType,
     lastModified: Date.now(),
   });
+  const heightmapFile = project.heightmap
+    ? new File([project.heightmap.bytes], project.heightmap.filename, {
+        type: project.heightmap.mimeType,
+        lastModified: Date.now(),
+      })
+    : null;
   if (project.original) {
     // Keep the uncropped source for a later local export without adding a
     // second visible image to the converter session.
@@ -839,6 +889,79 @@ export async function importLocalLumProject(
       }),
     );
   }
+  let restoredState: Partial<ConverterState>;
+  try {
+    const recipe = migrateRecipe(
+      await buildFullRecipe(
+        normalizedProjectRecipe(project, plan),
+        { width: 1, height: 1, mime_type: "image/png" },
+        await buildRecipeAssets(imageFile, heightmapFile),
+      ),
+    );
+    restoredState = restoreConverterRecipe(
+      recipe,
+      plan.lut
+        ? [{ name: plan.lut.name, color_mode: plan.colorMode, path: "" }]
+        : [],
+    ).state;
+  } catch (error) {
+    throw new LumProjectImportError([
+      issue(
+        "local_project_issue_invalid",
+        error instanceof Error ? error.message : String(error),
+      ),
+    ]);
+  }
+
+  let modelBinding: Partial<ConverterState> = {};
+  if (project.modelSurface.enabled) {
+    if (!project.model) {
+      throw new LumProjectImportError([
+        issue("local_project_issue_invalid", "missing model surface asset"),
+      ]);
+    }
+    const modelFile = new File(
+      [project.model.bytes],
+      project.model.filename,
+      { type: project.model.mimeType, lastModified: Date.now() },
+    );
+    try {
+      const upload = await uploadModelSurface(modelFile);
+      const faceIndex = project.modelSurface.faceIndex;
+      if (faceIndex === null) {
+        throw new Error("missing model surface face");
+      }
+      const rotation = project.modelSurface.rotation;
+      const selected = await selectModelSurface(upload.model_file_id, {
+        face_index: faceIndex,
+        model_transform: {
+          rotation_deg: {
+            x: rotation.x_deg,
+            y: rotation.y_deg,
+            z: rotation.z_deg,
+          },
+        },
+      });
+      modelBinding = {
+        modelSurfaceFile: modelFile,
+        modelSurfaceModelFileId: upload.model_file_id,
+        modelSurfaceSummary: upload.summary,
+        modelSurfaceCandidates: upload.surface_candidates,
+        modelSurfaceWarnings: upload.warnings,
+        modelSurfaceSelectionId: selected.selection_id,
+        modelSurfaceSelection: selected.selection,
+        modelSurfaceFootprint: selected.footprint,
+      };
+    } catch (error) {
+      throw new LumProjectImportError([
+        issue(
+          "local_project_issue_invalid",
+          error instanceof Error ? error.message : String(error),
+        ),
+      ]);
+    }
+  }
+
   const materialsFile = materials
     ? new File([materials.bytes], materials.filename, {
         type: "application/zip",
@@ -862,13 +985,31 @@ export async function importLocalLumProject(
   store.setImageFile(imageFile);
 
   const patch = buildLocalProjectStatePatch(plan, materialsFile, lutFile);
+  patch.modeling_mode =
+    project.settings.modelingMode === ModelingMode.VECTOR
+      ? ModelingMode.VECTOR
+      : ModelingMode.HIGH_FIDELITY;
   patch.enableCrop = previousEnableCrop;
-  const staged = {
+  const staged: ConverterState = {
     ...useConverterStore.getState(),
+    ...restoredState,
     ...patch,
+    ...modelBinding,
+    imageFile,
+    heightmapFile,
+    modelSurfaceEnabled: project.modelSurface.enabled,
+    modelSurfacePlacement: { ...project.modelSurface.placement },
+    modelSurfaceModelRotation: { ...project.modelSurface.rotation },
+    projectLutFile: lutFile,
+    projectMaterialArchiveFile: materialsFile,
   };
   staged.projectSourceKey = converterSourceKey(staged);
   useConverterStore.getState().commitProjectRestore(staged);
+  if (staged.modelSurfaceFile) {
+    useConverterStore.setState({
+      modelSurfacePreviewUrl: URL.createObjectURL(staged.modelSurfaceFile),
+    });
+  }
   useSettingsStore.getState().setCustom3mfTemplateId(templateId);
 
   return {
@@ -907,7 +1048,10 @@ export async function importLocalLumProjectFile(
     ]);
   }
   let imageAspectRatio: number | null = null;
-  if (typeof createImageBitmap === "function") {
+  const isSvg =
+    project.image.mimeType.toLowerCase() === "image/svg+xml" ||
+    project.image.filename.toLowerCase().endsWith(".svg");
+  if (!isSvg && typeof createImageBitmap === "function") {
     try {
       const bitmap = await createImageBitmap(
         new Blob([project.image.bytes], { type: project.image.mimeType }),

@@ -6,7 +6,7 @@
  * the local file readable by both the local importer and the project workspace.
  */
 
-import { ModelingMode, StructureMode } from "../api/types";
+import { StructureMode } from "../api/types";
 import { serializeProject } from "../project/archive";
 import { createProjectAsset, createProjectSnapshot } from "../project/identity";
 import { attachProjectThumbnail } from "../project/thumbnail";
@@ -90,6 +90,18 @@ function issue(key: string, detail?: string): LocalProjectExportIssue {
   return detail === undefined ? { key } : { key, detail };
 }
 
+function selectedFaceIndex(state: ConverterState): number | null {
+  const selection = state.modelSurfaceSelection;
+  const indices = selection?.face_indices ?? selection?.faceIndices;
+  const index =
+    selection?.face_index ??
+    selection?.faceIndex ??
+    (Array.isArray(indices) ? indices[0] : null);
+  return typeof index === "number" && Number.isSafeInteger(index) && index >= 0
+    ? index
+    : null;
+}
+
 function imageMimeType(file: File): string {
   if (file.type) return file.type;
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
@@ -113,13 +125,24 @@ export function inspectLocalProjectExport(
   state: ConverterState,
   settings: SettingsState,
 ): { plan: LocalProjectExportPlan | null; issues: LocalProjectExportIssue[] } {
-  const wasm = inspectLocalWasm(state, settings);
+  const wasm = inspectLocalWasm(state, settings, { allowBridgeFeatures: true });
   const issues: LocalProjectExportIssue[] = wasm.issues.map((item) => ({
     key: item.key,
     detail: item.detail,
   }));
-  if (state.modeling_mode === ModelingMode.VECTOR) {
-    issues.push(issue("local_project_issue_unsupported", "vector modelling"));
+  if (state.modelSurfaceEnabled) {
+    if (!state.modelSurfaceFile) {
+      issues.push(issue("local_project_issue_invalid", "model surface asset"));
+    } else if (!state.modelSurfaceSelection) {
+      issues.push(issue("local_project_issue_invalid", "model surface face selection"));
+    }
+  }
+  if (
+    state.enable_relief &&
+    state.autoHeightMode === "use-heightmap" &&
+    !state.heightmapFile
+  ) {
+    issues.push(issue("local_project_issue_invalid", "relief heightmap asset"));
   }
   if (!wasm.available || issues.length > 0 || !state.imageFile) {
     return { plan: null, issues };
@@ -187,6 +210,28 @@ export async function buildLocalLumProject(
       plainFilename(originalFile.name, "original.png"),
     );
     assets.push(original);
+  }
+
+  let heightmapAsset: ProjectAsset | null = null;
+  if (state.heightmapFile) {
+    heightmapAsset = await createProjectAsset(
+      "converter.heightmap",
+      new Uint8Array(await state.heightmapFile.arrayBuffer()),
+      imageMimeType(state.heightmapFile),
+      plainFilename(state.heightmapFile.name, "heightmap.png"),
+    );
+    assets.push(heightmapAsset);
+  }
+
+  let modelAsset: ProjectAsset | null = null;
+  if (state.modelSurfaceFile) {
+    modelAsset = await createProjectAsset(
+      "converter.model",
+      new Uint8Array(await state.modelSurfaceFile.arrayBuffer()),
+      state.modelSurfaceFile.type || "application/octet-stream",
+      plainFilename(state.modelSurfaceFile.name, "model.stl"),
+    );
+    assets.push(modelAsset);
   }
 
   let materialsAsset: ProjectAsset | null = null;
@@ -287,7 +332,7 @@ export async function buildLocalLumProject(
     source_version: plan.source === "local-lut" ? "legacy" : "material",
     localLutId: "",
     color_mode: colorMode,
-    modeling_mode: ModelingMode.HIGH_FIDELITY,
+    modeling_mode: state.modeling_mode,
     color_layers: plan.colorLayers,
     layer_height_mm: 0.08,
     materialLayerCount: plan.colorLayers,
@@ -311,18 +356,10 @@ export async function buildLocalLumProject(
     structure_mode: StructureMode.SINGLE_SIDED,
     separate_backing: plan.separateBacking,
     backingOutput: plan.backingOutput,
-    modelSurfaceEnabled: false,
+    modelSurfaceEnabled: state.modelSurfaceEnabled,
+    modelSurfaceFile: state.modelSurfaceFile,
     model_enable: false,
     model_only: false,
-    enable_relief: false,
-    enable_outline: false,
-    enable_cloisonne: false,
-    enable_coating: false,
-    add_loop: false,
-    enable_fridge_magnet: false,
-    fridge_magnets: [],
-    puzzleEnabled: false,
-    largeFormatEnabled: false,
     batchMode: false,
     batchFiles: [],
     replacement_regions: [],
@@ -335,11 +372,11 @@ export async function buildLocalLumProject(
   const files = {
     primary: primary.assetId,
     original: original?.assetId ?? null,
-    heightmap: null,
+    heightmap: heightmapAsset?.assetId ?? null,
     editor: null,
     lut: lutAsset?.assetId ?? null,
     materials: materialsAsset?.assetId ?? null,
-    model: null,
+    model: modelAsset?.assetId ?? null,
     template: templateAsset?.assetId ?? null,
     batch: [] as string[],
   };
@@ -351,14 +388,14 @@ export async function buildLocalLumProject(
       custom3mfTemplateId: null,
     },
     model: {
-      enabled: false,
-      faceIndex: null,
+      enabled: state.modelSurfaceEnabled,
+      faceIndex: selectedFaceIndex(state),
       rotation: { ...state.modelSurfaceModelRotation },
       placement: { ...state.modelSurfacePlacement },
     },
     nativeBrand: null,
     editor: {
-      hadPreview: false,
+      hadPreview: Boolean(state.sessionId),
       batchMode: false,
       enableCrop: state.enableCrop,
       brushSizePx: state.brushSizePx,

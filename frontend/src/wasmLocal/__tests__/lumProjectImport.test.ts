@@ -305,12 +305,21 @@ describe("inspectLocalLumProject", () => {
     ["dynamic layers", { dynamicLayerCount: true }, "local_project_issue_dynamic_layers"],
     ["non-Bambu slicer", { slicer: "OrcaSlicer" }, "local_project_issue_slicer"],
     ["unknown printer", { printer: "prusa-mk4" }, "local_project_issue_device"],
-    ["unsupported feature", { outline: true }, "local_project_issue_unsupported"],
   ])("reports %s without producing a plan", async (_label, options, expectedKey) => {
     const project = await readFixture(options);
     const inspected = await inspectLocalLumProject(project);
     expect(inspected.plan).toBeNull();
     expect(issueKeys(inspected.issues)).toContain(expectedKey);
+  });
+
+  it("accepts bridge geometry and SVG/vector settings", async () => {
+    const project = await readFixture({
+      imageMime: "image/svg+xml",
+      outline: true,
+    });
+    const inspected = await inspectLocalLumProject(project);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan).not.toBeNull();
   });
 
   it("accepts a six-material project at eight layers with the shared catalog", async () => {
@@ -332,11 +341,11 @@ describe("inspectLocalLumProject", () => {
     );
   });
 
-  it("rejects an SVG primary image", async () => {
+  it("accepts an SVG primary image for the bridge vector path", async () => {
     const project = await readFixture({ imageMime: "image/svg+xml" });
     const inspected = await inspectLocalLumProject(project);
-    expect(inspected.plan).toBeNull();
-    expect(issueKeys(inspected.issues)).toContain("local_project_issue_image");
+    expect(inspected.plan).not.toBeNull();
+    expect(inspected.issues).toEqual([]);
   });
 
   it("reports a target/image aspect mismatch when the browser decoded it", async () => {

@@ -36,8 +36,16 @@ import {
 vi.mock("../../api/extractor", () => ({
   listGradientCardMaterials: vi.fn(),
 }));
+vi.mock("../../api/converter", async () => ({
+  ...(await vi.importActual<typeof import("../../api/converter")>(
+    "../../api/converter",
+  )),
+  uploadModelSurface: vi.fn(),
+  selectModelSurface: vi.fn(),
+}));
 
 import { listGradientCardMaterials } from "../../api/extractor";
+import { selectModelSurface, uploadModelSurface } from "../../api/converter";
 
 const DIRECTORIES = [
   "brand/dark",
@@ -806,6 +814,193 @@ describe("buildLocalLumProject", () => {
       "Blue",
       "Black",
     ]);
+  });
+
+  it("round-trips outline, keychain, relief and model-surface assets through a local project", async () => {
+    const directories = DIRECTORIES.slice(0, 4);
+    const heightmapFile = new File([PNG_BYTES], "heightmap.png", {
+      type: "image/png",
+    });
+    const heightmapBytes = new Uint8Array(await heightmapFile.arrayBuffer());
+    const modelFile = new File(["solid surface"], "surface.stl", {
+      type: "model/stl",
+    });
+    const state = {
+      ...localState(directories, {
+        embeddedArchive: materialArchive(directories),
+      }),
+      enable_outline: true,
+      outline_width: 2.5,
+      add_loop: true,
+      loop_width: 8,
+      loop_length: 5,
+      enable_relief: true,
+      autoHeightMode: "use-heightmap" as const,
+      heightmap_max_height: 4,
+      heightmapFile,
+      color_height_map: { "c12e1f": 2.4, f4ee2a: 1.2 },
+      modelSurfaceEnabled: true,
+      modelSurfaceFile: modelFile,
+      modelSurfaceSelection: { face_index: 7 },
+      modelSurfacePlacement: {
+        ...DEFAULT_STATE.modelSurfacePlacement,
+        scale: 1.5,
+      },
+      modelSurfaceModelRotation: { x_deg: 10, y_deg: 20, z_deg: 30 },
+    } as ConverterState;
+    useConverterStore.setState(state);
+    vi.mocked(uploadModelSurface).mockResolvedValue({
+      status: "ok",
+      model_file_id: "restored-model",
+      summary: {},
+      surface_candidates: [],
+      warnings: [],
+    } as never);
+    vi.mocked(selectModelSurface).mockResolvedValue({
+      status: "ok",
+      selection_id: "restored-face",
+      selection: { face_indices: [7] },
+      footprint: {},
+      warnings: [],
+    } as never);
+
+    const result = await buildLocalLumProject(
+      state,
+      useSettingsStore.getState(),
+    );
+    const exported = await readLumProject(result.bytes);
+    expect(exported.settings.outlineEnabled).toBe(true);
+    expect(exported.settings.loopEnabled).toBe(true);
+    expect(exported.settings.reliefEnabled).toBe(true);
+    expect(exported.settings.modelSurfaceEnabled).toBe(true);
+    expect(exported.recipe.outline.outline_width).toBe(2.5);
+    expect(exported.recipe.geometry.loop_width).toBe(8);
+    expect(exported.recipe.relief.auto_height_mode).toBe("use-heightmap");
+    expect(exported.heightmap?.bytes).toEqual(heightmapBytes);
+    expect(exported.model?.bytes).toEqual(
+      new Uint8Array(await modelFile.arrayBuffer()),
+    );
+    expect(exported.modelSurface.faceIndex).toBe(7);
+
+    const inspected = await inspectLocalLumProject(exported);
+    expect(inspected.issues).toEqual([]);
+    expect(inspected.plan).not.toBeNull();
+    await importLocalLumProject(exported, inspected.plan!);
+
+    const restored = useConverterStore.getState();
+    expect(restored.enable_outline).toBe(true);
+    expect(restored.outline_width).toBe(2.5);
+    expect(restored.add_loop).toBe(true);
+    expect(restored.enable_relief).toBe(true);
+    expect(restored.autoHeightMode).toBe("use-heightmap");
+    expect(restored.heightmapFile?.name).toBe("heightmap.png");
+    expect(restored.color_height_map).toEqual({
+      c12e1f: 2.4,
+      f4ee2a: 1.2,
+    });
+    expect(restored.modelSurfaceEnabled).toBe(true);
+    expect(restored.modelSurfaceFile?.name).toBe("surface.stl");
+    expect(restored.modelSurfaceModelFileId).toBe("restored-model");
+    expect(restored.modelSurfaceSelectionId).toBe("restored-face");
+    expect(restored.modelSurfacePlacement.scale).toBe(1.5);
+    expect(restored.modelSurfaceModelRotation).toEqual({
+      x_deg: 10,
+      y_deg: 20,
+      z_deg: 30,
+    });
+    expect(uploadModelSurface).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "surface.stl" }),
+    );
+    expect(selectModelSurface).toHaveBeenCalledWith(
+      "restored-model",
+      expect.objectContaining({
+        face_index: 7,
+        model_transform: {
+          rotation_deg: { x: 10, y: 20, z: 30 },
+        },
+      }),
+    );
+  });
+
+  it("round-trips coating, cloisonné and fridge-magnet settings without bridge calls", async () => {
+    const directories = DIRECTORIES.slice(0, 4);
+    const state = {
+      ...localState(directories, {
+        embeddedArchive: materialArchive(directories),
+      }),
+      enable_coating: true,
+      coating_height_mm: 0.1,
+      enable_cloisonne: true,
+      wire_width_mm: 0.6,
+      enable_fridge_magnet: true,
+      fridge_magnets: [
+        {
+          id: "magnet-1",
+          shape: "round",
+          preset_key: "circle-6",
+          diameter_mm: 6,
+          width_mm: null,
+          height_mm: null,
+          thickness_mm: 2,
+          center_x_mm: 10,
+          center_y_mm: 12,
+        },
+      ],
+    } as ConverterState;
+    useConverterStore.setState(state);
+
+    const result = await buildLocalLumProject(
+      state,
+      useSettingsStore.getState(),
+    );
+    const exported = await readLumProject(result.bytes);
+    expect(exported.settings.coatingEnabled).toBe(true);
+    expect(exported.settings.cloisonneEnabled).toBe(true);
+    expect(exported.settings.fridgeMagnetEnabled).toBe(true);
+    expect(exported.recipe.coating.coating_height_mm).toBe(0.1);
+    expect(exported.recipe.fridge_magnet?.fridge_magnets).toHaveLength(1);
+
+    const inspected = await inspectLocalLumProject(exported);
+    expect(inspected.issues).toEqual([]);
+    await importLocalLumProject(exported, inspected.plan!);
+    const restored = useConverterStore.getState();
+    expect(restored.enable_coating).toBe(true);
+    expect(restored.enable_cloisonne).toBe(true);
+    expect(restored.enable_fridge_magnet).toBe(true);
+    expect(restored.fridge_magnets).toHaveLength(1);
+  });
+
+  it("round-trips large-format tile settings", async () => {
+    const directories = DIRECTORIES.slice(0, 4);
+    const state = {
+      ...localState(directories, {
+        embeddedArchive: materialArchive(directories),
+      }),
+      largeFormatEnabled: true,
+      tileWidthMm: 90,
+      tileHeightMm: 120,
+    } as ConverterState;
+    useConverterStore.setState(state);
+
+    const result = await buildLocalLumProject(
+      state,
+      useSettingsStore.getState(),
+    );
+    const exported = await readLumProject(result.bytes);
+    expect(exported.settings.largeFormatEnabled).toBe(true);
+    expect(exported.recipe.large_format).toMatchObject({
+      large_format_enabled: true,
+      tile_width_mm: 90,
+      tile_height_mm: 120,
+    });
+
+    const inspected = await inspectLocalLumProject(exported);
+    expect(inspected.issues).toEqual([]);
+    await importLocalLumProject(exported, inspected.plan!);
+    const restored = useConverterStore.getState();
+    expect(restored.largeFormatEnabled).toBe(true);
+    expect(restored.tileWidthMm).toBe(90);
+    expect(restored.tileHeightMm).toBe(120);
   });
 
   it("round-trips a browser-local 3MF template through the .lum archive", async () => {

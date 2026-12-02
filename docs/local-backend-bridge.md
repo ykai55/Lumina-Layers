@@ -404,9 +404,12 @@ Remaining limits in this slice:
   `<text>` needs an explicit `font_files`/`font_dirs` resource; the current
   `svg_rasterizer.py` call does not pass one, so text is omitted rather than
   substituted.
-- Vector batch mode remains raster-only because the local batch plan rejects
-  SVG. Single-file vector preview and Generate use the bridge; batch parity is
-  a separate change.
+- Vector and bridge-geometry batch mode remains unavailable: the local batch
+  plan is one image per direct pipeline input and has no per-item bridge
+  preview/generate session, while large format and puzzle return package
+  shapes that the one-Production-3MF-per-item ZIP contract does not represent.
+  Single-file vector and geometry preview/generate use the bridge; batch keeps
+  the real `local_wasm_issue_*` validation errors for those settings.
 - Vectorizer stroke/paint-order output uses the legacy SVG fallback; see the
   vectorizer wheel section for the Pyodide GEOS limit.
 
@@ -796,9 +799,13 @@ Project workspace and revisions through the real ASGI app:
 4. Opening a saved project runs the same shared converter adapter. Restore
    creates a real `/api/convert/preview` session when the saved snapshot had a
    preview; version restore reuses the same adapter and keeps the catalog entry
-   bound to the project. Extractor and single-stage checkpoints use
-   `/api/projects/workflows/{kind}` and their downloads use the normal
-   `/api/files` blob rewrite.
+   bound to the project. The local `.lum` importer/exporter uses the same
+   converter payload, recipe mapper and project validator, and carries the
+   bridge geometry settings plus the heightmap and model-surface assets. A
+   model surface is re-uploaded and its saved face reselected through the
+   existing `/api/convert/model-surface/*` routes during restore. Extractor and
+   single-stage checkpoints use `/api/projects/workflows/{kind}` and their
+   downloads use the normal `/api/files` blob rewrite.
 5. Project center "Revision history" lists the persisted snapshots. Restoring
    an older one runs the same transaction/rollback path as opening a file; the
    next save appends a new revision. The revision cap is 24 per project, and a
@@ -819,11 +826,16 @@ dark theme) using the existing UI:
   zero `/api`, `/health`, `/convert` or `/extractor` network requests. The only
   runtime request family was `/wasm-local/*`.
 
-Blocked project content keeps the real error instead of a local substitute: a
-project whose converter document requires native model surface or vector
-geometry, an SVG/RAW/vectorizer asset or a Workshop runtime is outside the local
-subset. The project reader reports the unsupported workspace; it does not
-reimplement those native paths.
+Project content keeps the real error rather than a local substitute: a project
+whose converter document requires Workshop runtime content, an editor
+checkpoint or batch files remains outside the local project subset. Outline,
+coating, cloisonné, relief, keychain loop, fridge magnets, large format, model
+surface, vector and puzzle settings are preserved and restored; their existing
+routes still run through the bridge. Batch mode remains on the direct
+pipeline plan, which has no bridge session per item, so a batch that selects
+those geometry features reports the same per-file validation error instead of
+silently dropping them. Native model/vector project content is no longer
+blocked.
 
 ## Native 3MF writing through the bridge
 
