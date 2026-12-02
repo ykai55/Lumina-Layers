@@ -1345,7 +1345,6 @@ from local_lut_bridge import (
     local_lut_details,
     local_lut_info,
     local_lut_merge,
-    local_lut_smoke,
 )
 
 op = LUT_OP
@@ -1353,9 +1352,7 @@ files = json.loads(LUT_OP_FILES)
 options = json.loads(LUT_OP_OPTIONS)
 
 try:
-    if op == "smoke":
-        result = local_lut_smoke()
-    elif op == "info":
+    if op == "info":
         result = local_lut_info(files[0])
     elif op == "merge":
         result = local_lut_merge(

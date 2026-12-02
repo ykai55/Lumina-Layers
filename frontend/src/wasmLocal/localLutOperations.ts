@@ -24,17 +24,6 @@ export interface LocalLutMergeResult {
   format: string;
 }
 
-export interface LocalLutSmokeResult {
-  colormath_version: string;
-  networkx_version: string;
-  delta_e_red_blue: number;
-  merged_rows: number;
-  merged_layers: number;
-  total_before: number;
-  total_after: number;
-  similar_removed: number;
-}
-
 function operationError(raw: Record<string, unknown>, fallback: string): LocalLutError {
   const message =
     typeof raw.message === "string" && raw.message.trim()
@@ -126,13 +115,4 @@ export async function fetchLocalLutDetails(
     throw operationError(result, "The local LUT details could not be read");
   }
   return result.detail as LutDetailsResponse;
-}
-
-/** Dependency and merger smoke check used by the offline runtime verification. */
-export async function runLocalLutSmoke(): Promise<LocalLutSmokeResult> {
-  const { result } = await requestLocalLutOperation("smoke", []);
-  if (result.ok !== true) {
-    throw operationError(result, "The local LUT dependency smoke test failed");
-  }
-  return result as unknown as LocalLutSmokeResult;
 }

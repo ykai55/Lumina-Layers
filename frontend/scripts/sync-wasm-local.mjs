@@ -11,6 +11,7 @@
  *   node scripts/sync-wasm-local.mjs --check      copy to a temp dir and verify
  *   node scripts/sync-wasm-local.mjs --update-lock  record a reviewed baseline
  *   LUMINA_WASM_LOCAL_SOURCE=/path/to/lumina-wasm-kernel node scripts/sync-wasm-local.mjs
+ *   LUMINA_WASM_LOCAL_WHEELS=/path/to/local-backend-wheels.json node scripts/sync-wasm-local.mjs
  *
  * wasm-local.lock.json records the SHA-256 of every kernel runtime file and
  * tracked worker override. A kernel update fails before copying until the
@@ -43,6 +44,9 @@ const INTEGRATION = path.join(SOURCE, "integration-app");
 const LOCK_FILE = process.env.LUMINA_WASM_LOCAL_LOCK
   ? path.resolve(process.env.LUMINA_WASM_LOCAL_LOCK)
   : path.join(HERE, "wasm-local.lock.json");
+const WHEEL_MANIFEST_FILE = process.env.LUMINA_WASM_LOCAL_WHEELS
+  ? path.resolve(process.env.LUMINA_WASM_LOCAL_WHEELS)
+  : path.join(HERE, "local-backend-wheels.json");
 
 const USAGE = `usage: node scripts/sync-wasm-local.mjs [--check | --update-lock]
 
@@ -238,8 +242,7 @@ async function assertRuntimeSource() {
 }
 
 async function assertLocalBackendWheels() {
-  const manifestPath = path.join(HERE, "local-backend-wheels.json");
-  const manifest = JSON.parse(await readFile(manifestPath, "utf-8"));
+  const manifest = JSON.parse(await readFile(WHEEL_MANIFEST_FILE, "utf-8"));
   const wheelDirectory = path.join(
     SOURCE,
     "integration-app/offline-runtime/vendor/python-packages",

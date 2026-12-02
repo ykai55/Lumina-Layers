@@ -1089,32 +1089,30 @@ Puzzle status:
   with seven assemblies after transparent-boundary cleanup, with the bridge
   preview and puzzle overlay both loaded.
 
-## Reducing the existing per-feature adapters
+## Remaining local adapters
 
-The bridge makes the shared backend route the primary implementation. After
-parity is confirmed for each feature:
+The final inventory is in [local-web-reuse-audit.md](local-web-reuse-audit.md)
+A16. No feature adapter is redundant with the generic bridge at this commit.
+The remaining split is intentional:
 
-1. `local_pipeline.py` / `local_lut_bridge.py`: replace the local preview and
-   LUT loading/apply entry points with `/api/convert/preview` and the shared
-   LUT routes. The current adapter already calls shared code; the bridge mostly
-   removes the worker message/shape glue.
-2. `local_catalog.py`: remove after preview/generate build the catalog through
-   the backend route. The shared `core.material_candidate_universe` remains the
-   implementation either way.
-3. `local_five_color.py` / `localFiveColor.ts`: removed. The Five-Color tab
-   uploads an IndexedDB LUT through `/api/lut/upload` and uses the existing
-   `/api/five-color/*` routes, including the real swatch writer.
-4. `local_template.py` / `local_fatcat.py`: replace template import and FatCat
-   composition with the existing project/template routes now that the writer
-   boundary is solved; the shared `core.custom_3mf_templates` and
-   `utils.fatcat_metadata` stay.
-5. `local_mesh.py` and the mesh/FatCat worker overrides: the generic
-   `utils.bambu_3mf_writer`/`utils.threemf_io` path now exists in Pyodide, so
-   these browser-local mesh/export paths are candidates for removal after
-   route parity. Keep only one writer; do not add a second implementation.
+- The **generic bridge** runs the existing FastAPI routes/core for SVG/vector
+  input, the geometry and auxiliary features, the extractor/material/
+  calibration/gradient-card workbench, five-color routes, and project workflow
+  routes.
+- The **direct local pipeline** remains for plain raster preview/generate,
+  per-layer material preview and batch. It calls the same shared Python
+  raster, catalog, cleanup, mesher and FatCat code through the pinned worker
+  overrides; it is not a second algorithm implementation. Its per-layer
+  preview and one-3MF-per-file batch contract have no bridge equivalent.
+- **Browser-only infrastructure** (IndexedDB, service worker, ZIP/download,
+  GLB construction and worker transport) has no backend replacement.
 
-The browser worker/client/adapter and the Pyodide compatibility layer remain;
-they are generic transport/runtime code, not per-feature adapters.
+The `local_five_color.py`/`localFiveColor.ts` path was already removed. The
+remaining `local_pipeline.py`, `local_lut_bridge.py`, `local_catalog.py`,
+`local_template.py`, `local_fatcat.py` and `local_mesh.py` modules are the
+direct-path generation backend; the worker overrides stay until A8 upstreams
+their shared hunks. Release build and deployment steps are in
+[local-web-release.md](local-web-release.md).
 
 ## Verification
 

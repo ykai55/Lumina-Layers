@@ -1053,6 +1053,51 @@ A10 feasibility and parity:
   role/backing case is missing from the shared API; the UI cap is a product
   control, not a mesher gap.
 
+## A16 — final adapter inventory
+
+Date: 2026-12-02. Branch `ykai55/feat/local-final-audit` from `bdc0f75`.
+
+Verdict: no feature adapter is redundant with the generic bridge at this
+commit. The remaining adapters are the direct browser-local generation path,
+browser-only infrastructure, or the generic bridge transport itself. The
+direct path and the bridge serve different outputs or session contracts;
+deleting either would change product behavior without a parity contract.
+
+| Entry points | Classification | Evidence / bridge coverage |
+|---|---|---|
+| `localBackendAdapter.ts`, `localBackendClient.ts`, `localBackendWorker.ts`, `localBridgeCapabilities.ts`, `localBridgeLut.ts`, `localBridgeResources.ts` | Generic bridge transport and route/resource staging | These are the bridge itself. The resource helpers stage IndexedDB bytes through existing `/api/lut/upload` and `/api/convert/preview` requests; they contain no feature logic. |
+| `localExport.ts`, `prepareLocalExport.ts`, `localPreview.ts`, `useLocalWasmPlan.ts`, `uiStore.ts`, `LocalPreviewPanel.tsx`, `LocalWasmPreviewCanvas.tsx`, `LocalScene3DPreview.tsx`, `localModelGlb.ts`, `localCapabilities.ts`, `localScale.ts`, `localMaterials.ts`, `localState.ts` | Direct browser-local generation and preview | The direct pipeline builds per-layer material maps before meshing and stops at preview; `/api/convert/preview` returns a flattened image and `/api/convert/glb-status` only exists for a bridge session. The Python path calls the shared raster, cleanup, catalog, mesher and FatCat code; parity coverage is in `localPipelineParity.test.ts`, `localCleanup.test.ts`, `localDynamicRange.test.ts`, `localMeshShared.test.ts`, `localCatalog.test.ts` and `localFatcat.test.ts`. |
+| `localBatch.ts`, `localBatchStore.ts`, `localBatchResult.ts`, `LocalBatchPanel.tsx` | Direct browser-local batch | `/api/convert/batch` merges every item into one 3MF. The local contract is one 3MF plus a manifest entry per successful file, with a nested separate-backing ZIP. There is no bridge route with that output contract. |
+| `localLutBridge.ts`, `localLutTypes.ts`, `localLutCatalog.ts`, `localLutLibraryStore.ts`, `localLutStorage.ts`, `localLutOperations.ts`, `LocalLutLibrary.tsx`, `LocalLutNav.tsx` | Browser LUT library and shared Python LUT manager | IndexedDB is the local storage. The `/api/lut/*` routes operate on uploaded server paths and are already used by the five-color path after staging; they do not cover browser library storage. The loader and matcher call `utils/lut_manager.py`, `match_db_colors` and `HueAwareColorMatcher`. |
+| `localTemplateStorage.ts` | Browser template library | `/api/system/3mf-templates` is a desktop-only route and returns the stable 501 `desktop_only` response in the local runtime. Import still uses the shared `core.custom_3mf_templates.parse_template` parser through `local_template.py`. |
+| `lumProject.ts`, `localProjectImport.ts`, `localProjectExport.ts` | Browser `.lum` subset and project workspace glue | These use the shared `parseProject`, converter payload reader/serializer and project recipes; the backend project routes require backend sessions and do not provide IndexedDB saves or the local subset checks. |
+| `localDevices.ts`, `bambuDevices.ts`, `localDeviceSettings.ts`, `LocalDevicePicker.tsx` | Offline device table and persisted selection | The local page must render the Bambu/Orca subset without a backend and must not expose installed-slicer launch. `/api/system/printers` and `/api/system/slicers` do not replace the offline subset or the local action gates. |
+| `localServiceWorker.ts`, `localMode.ts` | Browser/build infrastructure | Service worker registration, runtime versioning and the build switch have no backend equivalent. |
+| `python-bridge/local_algorithms.py`, `local_catalog.py`, `local_fatcat.py`, `local_lut_bridge.py`, `local_mesh.py`, `local_pipeline.py`, `local_template.py` | Required browser-local generation backend | Each module calls the shared `core/`/`utils/` entry point; the worker loads them from `sync-wasm-local.mjs`. None is a second algorithm implementation. |
+| `runtime-overrides/pipeline-worker.js`, `runtime-overrides/mesh-worker.js` | Required local worker overrides | The kernel baseline still lacks the local LUT, cleanup, dynamic-range, shared-mesher, separate-backing and FatCat `requestKey`/`projectRole` hunks. Deleting them would drop those behaviors. A8 records the upstreaming order; the overrides are pinned by the wasm-local lock. |
+
+Deletion record:
+
+- `runLocalLutSmoke()`/`LocalLutSmokeResult` in `localLutOperations.ts`,
+  `local_lut_smoke()` in `local_lut_bridge.py`, and the `smoke` branch/import in
+  `runtime-overrides/pipeline-worker.js` were removed. The path had zero
+  production or test callers (`rg` found only its own definition/transport) and
+  was a manual diagnostic, not a user-visible feature. It has no bridge route
+  to preserve; the shared merge path used by `mergeLocalLuts()` remains covered
+  by `localLutOperations.test.ts`.
+
+Candidates checked and rejected:
+
+| Candidate | Bridge contract checked | Why it stays |
+|---|---|---|
+| Direct local preview (`localPreview.ts`, `LocalPreviewPanel.tsx`) | `/api/convert/preview` | The bridge preview is a flattened image; the local panel also renders one material map per colour layer from the pre-mesh labels. |
+| Local batch | `/api/convert/batch` | One merged 3MF versus per-file 3MF + manifest + nested ZIP. |
+| Local LUT manager operations | `/api/lut/info`, `/merge`, `/compare`, `/details` | The routes need staged server paths; the browser library holds IndexedDB bytes and does not boot the bridge worker for these panels. The shared implementation is already used. |
+| Local template import | `/api/system/3mf-templates` | Desktop-only 501 in the local runtime. |
+| Local GLB builder | `/api/convert/glb-status/{id}` | Only available after a bridge preview session; direct local results have no session. |
+| Direct local generate, FatCat and mesh worker | `/api/convert/generate` | The route covers a bridge session, but the direct path is used for plain raster preview/generate and batch; its per-layer preview and per-file batch contract are not reproduced by the route. |
+| `.lum` local writer/importer | `/api/projects/*` | The routes provide backend session workflows and private revisions, not IndexedDB project storage or local subset validation. |
+
 ## Recommended order
 
 1. ~~A2 isolated cleanup~~ and ~~A3 auto dynamic range~~ — done; LUT Lab scale
@@ -1076,9 +1121,10 @@ A10 feasibility and parity:
    app in Pyodide, and the converter preview, puzzle generation, LUT extractor,
    material library, material workbench, calibration/ColorChecker,
    gradient-card/single-stage, material/five-color swatch and puzzle routes run
-   through it. Next, move the remaining direct local preview/export paths onto
-   the generic bridge where parity is missing, then delete the unused mesh/
-   FatCat adapters.
+   through it. A16 closes the adapter audit: the remaining direct preview/
+   export and batch path is required for outputs the bridge does not provide,
+   so it is not deleted. The A8 override upstreaming remains the next runtime
+   cleanup.
 
 ## Files that can be deleted after the corresponding bridge
 

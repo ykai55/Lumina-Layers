@@ -119,7 +119,7 @@
   },
   "overrides": {
     "src/wasmLocal/runtime-overrides/mesh-worker.js": "8e6ccce44f98b5dbde55c4cb73b38917d26e7d3fb57dd045371457ee8cfeed37",
-    "src/wasmLocal/runtime-overrides/pipeline-worker.js": "dc4450320ea19a232cbbc26994eae5e905be73034834bda6621d90e43d9fec63"
+    "src/wasmLocal/runtime-overrides/pipeline-worker.js": "40fad22d38559d85653e1a3f36bd238350ae21d0aca0c0ec81dd0875216b315a"
   },
   "generated": {
     "data/target_lab.f64": "408c6e17e108f048b23efd72b263a8d1b253cdf6b759b0361f5188660eeb921a",
@@ -217,7 +217,7 @@
     "offline-runtime/vendor/python-packages/starlette-0.46.2-py3-none-any.whl": "595633ce89f8ffa71a015caed34a5b2dc1c0cdb3f0f1fbd1e69339cf2abeec35",
     "offline-runtime/vendor/python-packages/svgelements-1.9.6-py2.py3-none-any.whl": "8a5cf2cc066d98e713d5b875b1d6e5eeb9b92e855e835ebd7caab2713ae1dcad",
     "offline-runtime/vendor/python-packages/trimesh-5.2.2-py3-none-any.whl": "579ab2cf8e4eef32d15b2915843f16dac87c8142530c833309c28c3e54dee7c9",
-    "pipeline-worker.js": "dc4450320ea19a232cbbc26994eae5e905be73034834bda6621d90e43d9fec63",
+    "pipeline-worker.js": "40fad22d38559d85653e1a3f36bd238350ae21d0aca0c0ec81dd0875216b315a",
     "python-app.zip": "f5ef3a06466e919576275f345a36159550bfd9093711a82127ea9a61c9b8a1d4",
     "python/api/structured_logging.py": "c9a786f87c3157ff3ff30cdddc8e4239901a442f09a57e1efd4b7fc3929a8157",
     "python/assets/lut_details_aliases.json": "bedb6d17f9c6b75b5cd0fe6f7b6057d38c6e853fd4844d5f41113deabbb28bcd",
@@ -275,7 +275,7 @@
     "python/local_algorithms.py": "9fbca29df836f36577a889bf04fe73b4b753618f92ad7c19970342d4eef6a80c",
     "python/local_catalog.py": "e77dec97c733346bffb8c12aab218376f92b6b65da82357f8491b44029fee6dd",
     "python/local_fatcat.py": "ec662c90051d4064098c0296cfd09d35df53b962210c51f6bc88aeca032db405",
-    "python/local_lut_bridge.py": "cf2c8a4da9e483508d54b36fc447e24e3bd0f792b498d0baf27674df9231c010",
+    "python/local_lut_bridge.py": "9073a34ae73dc923231a3e446010877ff0ed087df21dc721db3262cfab95880b",
     "python/local_mesh.py": "e52d66d41fdffe03daf54966469a3dfca62dff298ff0a70cc3ffa73094e7eb05",
     "python/local_pipeline.py": "7adc9dfef5b91ea8225a2d1c55be75524f6b498dcb609e63a1e93729371c4eb6",
     "python/local_template.py": "66597f97150530b58be82c4905ae22b4ccabc94676aa6ba7db09db39ffdd39ac",

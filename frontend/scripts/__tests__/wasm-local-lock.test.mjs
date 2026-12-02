@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -31,7 +32,40 @@ async function createFixture() {
     await mkdir(directory, { recursive: true });
     await writeFile(path.join(directory, "fixture.bin"), `fixture:${relative}\n`);
   }
-  return { root, kernel, lock: path.join(root, "wasm-local.lock.json") };
+  // The sync script verifies the local-backend wheel manifest before copying.
+  // Give the fixture one matching wheel and a fixture-only manifest so the
+  // lock tests do not depend on a kernel checkout or the real vendor tree.
+  const wheelContent = Buffer.from("fixture local-backend wheel\n");
+  const wheelName = "fixture-local-backend.whl";
+  await writeFile(
+    path.join(
+      kernel,
+      "integration-app/offline-runtime/vendor/python-packages",
+      wheelName,
+    ),
+    wheelContent,
+  );
+  const manifest = path.join(root, "local-backend-wheels.json");
+  await writeFile(
+    manifest,
+    `${JSON.stringify({
+      schema: "lumina-local-backend-wheels-v1",
+      wheels: [
+        {
+          name: "fixture",
+          version: "0",
+          file: wheelName,
+          sha256: createHash("sha256").update(wheelContent).digest("hex"),
+        },
+      ],
+    })}\n`,
+  );
+  return {
+    root,
+    kernel,
+    lock: path.join(root, "wasm-local.lock.json"),
+    manifest,
+  };
 }
 
 async function runSync(args, fixture) {
@@ -42,6 +76,7 @@ async function runSync(args, fixture) {
         ...process.env,
         LUMINA_WASM_LOCAL_SOURCE: fixture.kernel,
         LUMINA_WASM_LOCAL_LOCK: fixture.lock,
+        LUMINA_WASM_LOCAL_WHEELS: fixture.manifest,
       },
     });
     return { code: 0, stdout: result.stdout, stderr: result.stderr };
@@ -61,7 +96,10 @@ describe("wasm-local lock check", () => {
     expect(update.code, update.stderr).toBe(0);
 
     const lock = await readLock(fixture.lock);
-    expect(Object.keys(lock.kernel)).toHaveLength(FILES.length + DIRECTORIES.length);
+    // The fixture adds one wheel to the python-packages directory.
+    expect(Object.keys(lock.kernel)).toHaveLength(
+      FILES.length + DIRECTORIES.length + 1,
+    );
     expect(Object.keys(lock.overrides)).toHaveLength(2);
     // The overrides are not kernel files; the Python bridge files and LUT
     // assets are copied from this repository.
@@ -70,7 +108,8 @@ describe("wasm-local lock check", () => {
         DIRECTORIES.length +
         1 +
         PYTHON_FILES.length +
-        PYTHON_ASSETS.length,
+        PYTHON_ASSETS.length +
+        1,
     );
 
     const check = await runSync(["--check"], fixture);
