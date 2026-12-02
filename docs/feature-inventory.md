@@ -41,7 +41,7 @@ session does not infer status from the old "current state" wording.
 | Item | Status |
 |---|---|
 | P0-1 offline shell/material cache | Done |
-| P0-2 local 2D preview and layer thumbnails | Done: uploaded-image, pre-generation color/layer and generated-result 2D previews, the generated-result layer strip, and the local 3D viewer |
+| P0-2 local 2D preview and layer thumbnails | Done: uploaded-image and generated-result 2D previews, bridge pre-generation 2D/GLB preview, generated-result and bridge layer strips, and the local 3D viewer |
 | P0-3 local device picker | Done |
 | P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors, auto color detection, backing infill, auto dynamic range, separate backing, precise matching, Hue protection and the backend 10 px/mm high-fidelity grid done; 30-layer unlock open |
 | P0-5 local 3D preview | Done |
@@ -242,11 +242,15 @@ optional enhancements, not prerequisites.
      top layer, and switches the large 2D map on selection. The maps are built
      from the existing mesh labels, recipes and palette without a second
      pipeline run and are invalidated with the result when the plan changes.
-   - Done: a pre-generation preview action runs the same pipeline worker and
-     stops before mesh/3MF writing. It shows the top-layer map and the same
-     layer strip in the center panel with progress, cancel and error states; it
-     never creates a download, and a later generation reuses the worker's
-     image, material and catalog caches.
+   - Done: a pre-generation preview action uses the existing
+     `/api/convert/preview` bridge route with the selected material archive or
+     an IndexedDB LUT staged through the existing upload route. It shows the
+     top-layer 2D map immediately, defaults to the bridge preview GLB in
+     `LocalScene3DPreview` when `/api/convert/glb-status` reports ready, and
+     builds the layer strip from `/api/convert/layer-images`. If the GLB build
+     fails, the real 2D preview stays visible with the build error; the action
+     never creates a download. Direct local generation keeps its own worker and
+     cache path.
 3. **Local device picker**
    - Done: the local action bar has a compact BambuStudio printer, nozzle and
      plate picker backed by a static subset of `machine_registry/registry.json`
@@ -467,7 +471,7 @@ optional enhancements, not prerequisites.
 | Workstream | Scope | Priority | Depends on |
 |---|---|---|---|
 | `offline-web` | P0-1 offline shell/material cache + offline reload test | P0 | None |
-| `local-preview` | P0-2 and P0-5: pre-generation color/layer preview, generated-result layer thumbnails, local 3MF 3D viewer | P0 | None for preview, layer thumbnails and 3D |
+| `local-preview` | P0-2 and P0-5: bridge pre-generation 2D/GLB preview and layer strip, generated-result layer thumbnails, local 3MF 3D viewer | P0 | None for preview, layer thumbnails and 3D |
 | `local-device` | P0-3 static device profiles and picker | P0 | None |
 | `local-fixes` | P0-4 material-source controls are wired; LUT precision/Hue are wired through the shared matcher/quantizer; 30-layer exact/sampling remains P1-6 | P0 | P1-9 merge/compare and five-color query |
 | `local-colors` | P1-6 6/8 correctness with limited layers | P1 | Local preview/validation harness |

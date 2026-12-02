@@ -2,14 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import Button from "../components/ui/Button";
 import Scene3D from "../components/Scene3D";
 import { useI18n } from "../i18n/context";
-import { useConverterStore } from "../stores/converter";
+import { buildLayerImagesSourceKey, useConverterStore } from "../stores/converter";
 import LocalScene3DPreview from "./LocalScene3DPreview";
 import LocalWasmPreviewCanvas from "./LocalWasmPreviewCanvas";
 import type { LocalWasmLayerPreview } from "./localExport";
 import { cancelLocalPreviewRun, startLocalPreviewRun } from "./localPreview";
 import { useLocalWasmPlan } from "./useLocalWasmPlan";
 import { useLocalWasmUi } from "./uiStore";
-import { resolveLocalBridgeCapabilities } from "./localBridgeCapabilities";
 
 type LocalPreviewMode = "2d" | "3d";
 
@@ -68,6 +67,59 @@ function LayerStrip({
             />
             <span className="font-mono text-[10px] leading-none text-[var(--surface-text-muted)]">
               {layer.layer}/{layerPreviews.length}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function BridgeLayerStrip({
+  layers,
+  activeLayer,
+  onSelect,
+}: {
+  layers: Array<{ layer_index: number; name: string; url: string }>;
+  activeLayer: number | null;
+  onSelect: (layer: number) => void;
+}) {
+  const { t } = useI18n();
+  if (layers.length === 0) return null;
+  return (
+    <div
+      data-testid="local-preview-layer-strip"
+      role="group"
+      aria-label={t("local_preview_layer_strip")}
+      title={t("local_preview_layer_order_hint")}
+      className="flex max-w-full flex-wrap items-center justify-center gap-1"
+    >
+      {layers.map((item) => {
+        const layer = item.layer_index + 1;
+        const active = layer === activeLayer;
+        const label = `${t("local_preview_layer")} ${layer}/${layers.length}`;
+        return (
+          <button
+            key={item.layer_index}
+            type="button"
+            aria-pressed={active}
+            aria-label={label}
+            title={`${label} · ${item.name}`}
+            data-testid={`local-preview-layer-${layer}`}
+            onClick={() => onSelect(layer)}
+            className={`flex flex-col items-center gap-0.5 rounded-md border p-0.5 transition-colors ${
+              active
+                ? "border-blue-500 bg-[var(--nav-chip-hover)]"
+                : "border-[var(--surface-card-outline)] hover:border-blue-300 hover:bg-[var(--nav-chip-hover)]"
+            }`}
+          >
+            <img
+              src={item.url}
+              alt={label}
+              className="block h-9 w-9 rounded-[4px] bg-[var(--surface-card)] object-contain"
+            />
+            <span className="font-mono text-[10px] leading-none text-[var(--surface-text-muted)]">
+              {layer}/{layers.length}
             </span>
           </button>
         );
@@ -143,31 +195,27 @@ function PreviewRunStatus() {
 
 /**
  * Center preview for the local-only converter page. Before generation it
- * shows the uploaded image, the preview-only color/label result or its
- * progress; afterwards it shows the generated result with a per-color-layer
- * strip and a Three.js view of the 3MF that is still in memory. The page still
- * has no backend scene or GLB.
+ * shows the uploaded image while a bridge preview runs, then the bridge's 2D
+ * preview or the async preview GLB in the shared Scene3D viewer, with the
+ * bridge layer-image strip. Afterwards it shows the generated result with a
+ * per-color-layer strip and a Three.js view of the 3MF that is still in
+ * memory.
  */
 export default function LocalPreviewPanel() {
   const { t } = useI18n();
   const imagePreviewUrl = useConverterStore((state) => state.imagePreviewUrl);
-  const imageFile = useConverterStore((state) => state.imageFile);
   const puzzleEnabled = useConverterStore((state) => state.puzzleEnabled);
-  const largeFormatEnabled = useConverterStore((state) => state.largeFormatEnabled);
   const modelSurfaceEnabled = useConverterStore((state) => state.modelSurfaceEnabled);
-  const enableOutline = useConverterStore((state) => state.enable_outline);
-  const enableCoating = useConverterStore((state) => state.enable_coating);
-  const enableCloisonne = useConverterStore((state) => state.enable_cloisonne);
-  const enableRelief = useConverterStore((state) => state.enable_relief);
-  const addLoop = useConverterStore((state) => state.add_loop);
-  const enableFridgeMagnet = useConverterStore((state) => state.enable_fridge_magnet);
-  const fridgeMagnets = useConverterStore((state) => state.fridge_magnets);
   const bridgeSessionId = useConverterStore((state) => state.sessionId);
   const bridgePreviewBaseUrl = useConverterStore(
     (state) => state.previewBaseImageUrl ?? state.previewImageUrl,
   );
   const bridgePreviewGlbUrl = useConverterStore((state) => state.previewGlbUrl);
+  const previewGlbError = useConverterStore((state) => state.previewGlbError);
   const puzzleOverlayUrl = useConverterStore((state) => state.puzzleOverlayUrl);
+  const layerImages = useConverterStore((state) => state.layerImages);
+  const layerImagesSourceKey = useConverterStore((state) => state.layerImagesSourceKey);
+  const layerImagesCurrentKey = useConverterStore(buildLayerImagesSourceKey);
   const openDialog = useLocalWasmUi((state) => state.openDialog);
   const previewRun = useLocalWasmUi((state) => state.previewRun);
   const { plan, result, preview } = useLocalWasmPlan();
@@ -178,22 +226,25 @@ export default function LocalPreviewPanel() {
     setMode(next);
   };
   const [selectedLayer, setSelectedLayer] = useState<number | null>(null);
-  const bridgeCapabilities = resolveLocalBridgeCapabilities({
-    imageFile,
-    puzzleEnabled,
-    largeFormatEnabled,
-    modelSurfaceEnabled,
-    enable_outline: enableOutline,
-    enable_coating: enableCoating,
-    enable_cloisonne: enableCloisonne,
-    enable_relief: enableRelief,
-    add_loop: addLoop,
-    enable_fridge_magnet: enableFridgeMagnet,
-    fridge_magnets: fridgeMagnets,
-  });
-  const bridgePreviewActive = Boolean(
-    bridgeCapabilities.requiresBridge && bridgeSessionId && bridgePreviewBaseUrl,
-  );
+  const [selectedBridgeLayer, setSelectedBridgeLayer] = useState<number | null>(null);
+  useEffect(() => {
+    setSelectedBridgeLayer(null);
+  }, [bridgeSessionId]);
+  const bridgePreviewActive = Boolean(bridgeSessionId && bridgePreviewBaseUrl);
+  const bridgeLayerImages =
+    layerImagesSourceKey === layerImagesCurrentKey ? layerImages : [];
+  const selectedBridgeImage = selectedBridgeLayer != null
+    ? bridgeLayerImages.find((layer) => layer.layer_index + 1 === selectedBridgeLayer) ?? null
+    : null;
+  const bridgeDisplayUrl = selectedBridgeImage?.url ?? bridgePreviewBaseUrl;
+  const bridgePreviewLabel = selectedBridgeImage
+    ? `${t("local_preview_layer_preview")} · ${selectedBridgeLayer}/${bridgeLayerImages.length}`
+    : t("local_preview_top_layer");
+  const glbErrorText = previewGlbError
+    ? t(previewGlbError) === previewGlbError
+      ? previewGlbError
+      : t(previewGlbError)
+    : null;
 
   const has3dPreview = Boolean(result?.viewerMeshes?.length || bridgePreviewGlbUrl);
   useEffect(() => {
@@ -228,6 +279,11 @@ export default function LocalPreviewPanel() {
 
   const selectLayer = (layer: number) => {
     setSelectedLayer(layer);
+    setMode("2d");
+  };
+
+  const selectBridgeLayer = (layer: number) => {
+    setSelectedBridgeLayer(layer);
     setMode("2d");
   };
 
@@ -352,6 +408,112 @@ export default function LocalPreviewPanel() {
             data-testid="local-preview-view-result"
           />
         </section>
+      ) : bridgePreviewActive ? (
+        <section
+          aria-label={t("local_preview_preview_title")}
+          data-testid="local-preview-bridge"
+          className="flex max-h-full min-h-0 w-full max-w-3xl flex-col items-center gap-2 text-center"
+        >
+          <p className="text-xs font-semibold tracking-wide text-[var(--surface-text-muted)]">
+            {puzzleEnabled
+              ? t("puzzle_enable")
+              : t("local_preview_preview_title")}
+          </p>
+          {bridgePreviewGlbUrl && (
+            <div
+              role="group"
+              aria-label={t("local_preview_mode_label")}
+              className="flex items-center gap-1 rounded-full border border-[var(--surface-card-outline)] bg-[var(--surface-card)] p-0.5"
+            >
+              <Button
+                label={t("local_preview_2d")}
+                variant="ghost"
+                size="sm"
+                active={mode === "2d"}
+                onClick={() => chooseMode("2d")}
+                data-testid="local-preview-bridge-mode-2d"
+              />
+              <Button
+                label={t("local_preview_3d")}
+                variant="ghost"
+                size="sm"
+                active={mode === "3d"}
+                onClick={() => chooseMode("3d")}
+                data-testid="local-preview-bridge-mode-3d"
+              />
+            </div>
+          )}
+          {mode === "3d" && bridgePreviewGlbUrl ? (
+            <LocalScene3DPreview
+              sourceModelUrl={bridgePreviewGlbUrl}
+              label={t("local_preview_3d_model")}
+              fallback={
+                <img
+                  data-testid="local-preview-bridge-base-3d-fallback"
+                  src={bridgeDisplayUrl ?? undefined}
+                  alt={bridgePreviewLabel}
+                  className={PREVIEW_IMAGE_CLASS}
+                />
+              }
+              loadingLabel={t("local_preview_3d_loading")}
+              unavailableLabel={t("local_preview_3d_unavailable")}
+              failedLabel={t("local_preview_3d_failed")}
+            />
+          ) : (
+            <div className="relative block max-h-[62vh] max-w-full">
+              <img
+                data-testid="local-preview-bridge-base"
+                src={bridgeDisplayUrl ?? undefined}
+                alt={bridgePreviewLabel}
+                className={PREVIEW_IMAGE_CLASS}
+              />
+              {puzzleOverlayUrl && !selectedBridgeImage && (
+                <img
+                  data-testid="local-preview-bridge-overlay"
+                  src={puzzleOverlayUrl}
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                />
+              )}
+            </div>
+          )}
+          <BridgeLayerStrip
+            layers={bridgeLayerImages}
+            activeLayer={selectedBridgeLayer}
+            onSelect={selectBridgeLayer}
+          />
+          <p className="text-[11px] font-medium leading-4 text-[var(--surface-text-muted)]">
+            {mode === "3d" && bridgePreviewGlbUrl
+              ? t("local_preview_3d_model")
+              : bridgeLayerImages.length > 0
+                ? bridgePreviewLabel
+                : t("local_preview_top_layer")}
+          </p>
+          {glbErrorText && (
+            <p
+              data-testid="local-preview-3d-error"
+              role="status"
+              className="max-w-xl text-[11px] leading-4 text-amber-700 dark:text-amber-300"
+            >
+              {previewGlbError === "local_preview_3d_failed"
+                ? glbErrorText
+                : `${t("local_preview_3d_failed")} ${glbErrorText}`}
+            </p>
+          )}
+          {!bridgePreviewGlbUrl && !glbErrorText && (
+            <p
+              data-testid="local-preview-3d-pending"
+              role="status"
+              className="max-w-xl text-[11px] leading-4 text-[var(--surface-text-muted)]"
+            >
+              {t("local_preview_3d_loading")}
+            </p>
+          )}
+          <p className="max-w-xl text-[11px] leading-4 text-[var(--surface-text-muted)]">
+            {t("local_preview_image_hint")}
+          </p>
+        </section>
       ) : previewActive ? (
         <section
           aria-label={t("local_preview_preview_title")}
@@ -395,80 +557,6 @@ export default function LocalPreviewPanel() {
             </>
           )}
           <PreviewRunStatus />
-        </section>
-      ) : bridgePreviewActive ? (
-        <section
-          aria-label={t("local_preview_preview_title")}
-          data-testid="local-preview-bridge"
-          className="flex max-h-full min-h-0 w-full max-w-3xl flex-col items-center gap-2 text-center"
-        >
-          <p className="text-xs font-semibold tracking-wide text-[var(--surface-text-muted)]">
-            {puzzleEnabled
-              ? t("puzzle_enable")
-              : t("local_preview_preview_title")}
-          </p>
-          {bridgePreviewGlbUrl && (
-            <div
-              role="group"
-              aria-label={t("local_preview_mode_label")}
-              className="flex items-center gap-1 rounded-full border border-[var(--surface-card-outline)] bg-[var(--surface-card)] p-0.5"
-            >
-              <Button
-                label={t("local_preview_2d")}
-                variant="ghost"
-                size="sm"
-                active={mode === "2d"}
-                onClick={() => chooseMode("2d")}
-                data-testid="local-preview-bridge-mode-2d"
-              />
-              <Button
-                label={t("local_preview_3d")}
-                variant="ghost"
-                size="sm"
-                active={mode === "3d"}
-                onClick={() => chooseMode("3d")}
-                data-testid="local-preview-bridge-mode-3d"
-              />
-            </div>
-          )}
-          {mode === "3d" && bridgePreviewGlbUrl ? (
-            <LocalScene3DPreview
-              sourceModelUrl={bridgePreviewGlbUrl}
-              label={t("local_preview_3d_model")}
-              fallback={
-                <img
-                  data-testid="local-preview-bridge-base-3d-fallback"
-                  src={bridgePreviewBaseUrl ?? undefined}
-                  alt={t("cal_preview_alt")}
-                  className={PREVIEW_IMAGE_CLASS}
-                />
-              }
-              loadingLabel={t("local_preview_3d_loading")}
-              unavailableLabel={t("local_preview_3d_unavailable")}
-              failedLabel={t("local_preview_3d_failed")}
-            />
-          ) : (
-            <div className="relative block max-h-[62vh] max-w-full">
-              <img
-                data-testid="local-preview-bridge-base"
-                src={bridgePreviewBaseUrl ?? undefined}
-                alt={t("cal_preview_alt")}
-                className={PREVIEW_IMAGE_CLASS}
-              />
-              {puzzleOverlayUrl && (
-                <img
-                  data-testid="local-preview-bridge-overlay"
-                  src={puzzleOverlayUrl}
-                  alt=""
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 h-full w-full object-contain"
-                />
-              )}
-            </div>
-          )}
-          <p className="max-w-xl text-[11px] leading-4 text-[var(--surface-text-muted)]">
-            {t("local_preview_image_hint")}
-          </p>
         </section>
       ) : imagePreviewUrl ? (
         <div className="flex max-h-full min-h-0 max-w-full flex-col items-center gap-3 text-center">

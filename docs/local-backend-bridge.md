@@ -565,6 +565,20 @@ vector GLB through `/api/convert/glb-status/{id}` and the existing
 `LocalScene3DPreview`; Generate uses `/api/convert/generate` and returns the
 normal 3MF download.
 
+Plain-raster previews use the same bridge preview action. For a material
+source, the selected materials are packaged by the existing local material
+archive builder and sent as `project_materials`; the archive uses the
+`lumina_material_export.json` directory contract, and the shared importer
+ignores an early empty bundle marker. For an IndexedDB LUT, its original bytes
+are staged through the existing LUT upload route and the preview request uses
+the resolved LUT name. `/api/convert/preview` returns the real 2D preview and
+binds the session used by `/api/convert/glb-status/{id}` and
+`/api/convert/layer-images/{id}`. `LocalPreviewPanel` defaults to the existing
+`LocalScene3DPreview` once the preview GLB is ready, keeps the 2D preview as
+the toggle/fallback, and builds the layer strip from the bridge layer-image
+URLs. Direct local generation and batch still use the local worker; they are
+not a separate preview implementation and do not add a route.
+
 Geometry and auxiliary features through the real ASGI app:
 
 1. `frontend/src/wasmLocal/localBridgeCapabilities.ts` is a data table of
@@ -572,8 +586,8 @@ Geometry and auxiliary features through the real ASGI app:
    vector input, outline, coating, cloisonné, relief, keychain loop,
    fridge-magnet cavities, puzzle, large format and model surface. The action
    bar and local preview panel read the same capability block; they do not
-   branch per feature. A plain raster project with none of these features keeps
-   the direct local pipeline.
+   branch per feature. Plain raster preview uses the same bridge preview route;
+   direct local generation and batch remain on the local worker.
 2. The action bar opens the existing geometry/auxiliary widgets in
    `LOCAL_ONLY`; the existing preview and Generate actions then call the normal
    `/api/convert/preview`, `/api/convert/generate`,
@@ -1083,8 +1097,9 @@ Puzzle status:
   the existing Generate action call `/api/convert/generate-puzzle`. An
   IndexedDB LUT is uploaded as the normal `project_lut` file by a small generic
   bridge resource helper; no puzzle-specific endpoint, Python module, layout
-  code or writer was added. Non-puzzle preview/generation keeps the existing
-  local pipeline worker.
+  code or writer was added. Non-puzzle generation and batch keep the direct
+  local pipeline worker; every user-facing pre-generation preview, including
+  plain raster, uses the bridge preview/GLB/layer-image routes.
 - A measured 2 x 2 UI run on the fresh static port produced a 235,284-byte 3MF
   with seven assemblies after transparent-boundary cleanup, with the bridge
   preview and puzzle overlay both loaded.
@@ -1099,11 +1114,14 @@ The remaining split is intentional:
   input, the geometry and auxiliary features, the extractor/material/
   calibration/gradient-card workbench, five-color routes, and project workflow
   routes.
-- The **direct local pipeline** remains for plain raster preview/generate,
-  per-layer material preview and batch. It calls the same shared Python
-  raster, catalog, cleanup, mesher and FatCat code through the pinned worker
-  overrides; it is not a second algorithm implementation. Its per-layer
-  preview and one-3MF-per-file batch contract have no bridge equivalent.
+- The **direct local pipeline** remains for plain raster generation and
+  batch. It calls the same shared Python raster, catalog, cleanup, mesher and
+  FatCat code through the pinned worker overrides; it is not a second algorithm
+  implementation. Its one-3MF-per-file batch contract has no bridge equivalent.
+  The pre-generation preview is no longer a separate direct path: the existing
+  `/api/convert/preview`, `/api/convert/glb-status/{id}` and
+  `/api/convert/layer-images/{id}` routes supply the 2D map, preview GLB and
+  layer strip through the bridge.
 - **Browser-only infrastructure** (IndexedDB, service worker, ZIP/download,
   GLB construction and worker transport) has no backend replacement.
 
@@ -1255,6 +1273,29 @@ their shared hunks. Release build and deployment steps are in
 - `python scripts/run_vitest.py run src/wasmLocal/__tests__`: 30 files and 293
   tests passed, including the ActionBar vector bridge gating and the
   `LocalScene3DPreview` bridge-URL path.
+- `python -m pytest tests/test_local_runtime_unit.py
+  tests/test_local_runtime_geometry_bridge_unit.py -q`: 17 passed. The
+  material-archive preview session polls `/api/convert/glb-status/{id}` to
+  `ready` and fetches the GLB; the plain-raster LUT test returns five bridge
+  layer images plus a ready GLB through the real local app.
+- `python -m pytest tests/test_project_dependencies_unit.py -q`: 19 passed,
+  including the early empty-bundle-manifest fallback through
+  `stage_project_resources`.
+- `python scripts/run_vitest.py run src/wasmLocal/__tests__
+  src/components/__tests__/Scene3D*`: 32 files and 308 tests passed, covering
+  bridge material/LUT resource staging, the preview panel's default 3D, 2D
+  GLB-error fallback and layer strip, and the export-only material manifest.
+- `pnpm exec tsc -b`, `pnpm build:local` and
+  `node frontend/scripts/sync-wasm-local.mjs --check`: pass. The wasm-local
+  lock records the reviewed `material_package.py` compatibility change.
+- Chromium 156 CDP on fresh static port `19472` (headed, no API proxy):
+  uploaded a 4-color raster and selected four PLA materials; the
+  pre-generation `生成前预览` showed a ready bridge GLB in the existing
+  `Scene3D` canvas (1388 x 1020), 3D mode selected by default, and five layer
+  thumbnails. Switching to dark theme kept the same ready 3D state. Repeating
+  with an imported IndexedDB JSON LUT produced the same ready 3D state.
+  `Network.requestWillBeSent` recorded zero `/api`, `/health`, `/convert` or
+  `/extractor` requests.
 - `bash scripts/build_rawpy_wasm.sh` and
   `bash scripts/build_neroued_vectorizer_wasm.sh` with `EMSDK_DIR`,
   `PYODIDE_ROOT` and `PYODIDE_RUNTIME` build the two wheels listed above.

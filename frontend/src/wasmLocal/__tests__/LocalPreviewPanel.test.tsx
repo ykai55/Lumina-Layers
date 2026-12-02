@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { translations } from "../../i18n/translations";
-import { useConverterStore } from "../../stores/converter";
+import { buildLayerImagesSourceKey, useConverterStore } from "../../stores/converter";
 import { useSettingsStore } from "../../stores/settingsStore";
 import type {
   LocalWasmPreview,
@@ -115,6 +115,13 @@ function setConverterForPanel(materialCount = 4, colorLayers = 5): void {
   useConverterStore.setState({
     imageFile: null,
     imagePreviewUrl: null,
+    sessionId: null,
+    previewImageUrl: null,
+    previewBaseImageUrl: null,
+    previewGlbUrl: null,
+    previewGlbError: null,
+    layerImages: [],
+    layerImagesSourceKey: null,
     selectedMaterialDirNames: MATERIAL_DIRS.slice(0, materialCount),
     target_width_mm: 48,
     target_height_mm: 60,
@@ -126,6 +133,37 @@ function setConverterForPanel(materialCount = 4, colorLayers = 5): void {
     quantize_colors: 48,
     enable_cleanup: true,
     spacer_thick: 1.2,
+  });
+}
+
+function storeBridgePreview({
+  glbUrl = null,
+  glbError = null,
+  layerCount = 5,
+}: {
+  glbUrl?: string | null;
+  glbError?: string | null;
+  layerCount?: number;
+} = {}): void {
+  const layerImages = Array.from({ length: layerCount }, (_, index) => ({
+    layer_index: index,
+    name: `Material ${index + 1}`,
+    url: `blob:bridge-layer-${index + 1}`,
+  }));
+  useConverterStore.setState({
+    imageFile: new File(["image"], "art.png", { type: "image/png" }),
+    imagePreviewUrl: "blob:art-preview",
+    sessionId: "bridge-session",
+    previewImageUrl: "blob:bridge-preview",
+    previewBaseImageUrl: "blob:bridge-base",
+    previewGlbUrl: glbUrl,
+    previewGlbError: glbError,
+    layerImages,
+  });
+  useConverterStore.setState({
+    layerImagesSourceKey: buildLayerImagesSourceKey(
+      useConverterStore.getState(),
+    ),
   });
 }
 
@@ -207,6 +245,91 @@ describe("LocalPreviewPanel", () => {
       "blob:art-preview",
     );
     expect(screen.getByText(zh("local_preview_image_hint"))).toBeInTheDocument();
+  });
+
+  it("defaults a ready bridge preview to the 3D viewer", () => {
+    storeBridgePreview({ glbUrl: "blob:preview.glb" });
+
+    render(<LocalPreviewPanel />);
+
+    expect(screen.getByTestId("local-preview-bridge")).toBeInTheDocument();
+    expect(screen.getByTestId("local-preview-bridge-mode-3d")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("local-preview-3d")).toBeInTheDocument();
+    expect(screen.queryByTestId("local-preview-bridge-base")).not.toBeInTheDocument();
+  });
+
+  it("switches from the pending 2D preview to 3D when the GLB becomes ready", async () => {
+    storeBridgePreview();
+
+    render(<LocalPreviewPanel />);
+
+    expect(screen.getByTestId("local-preview-bridge-base")).toHaveAttribute(
+      "src",
+      "blob:bridge-base",
+    );
+    expect(screen.getByTestId("local-preview-3d-pending")).toHaveTextContent(
+      zh("local_preview_3d_loading"),
+    );
+
+    act(() => {
+      useConverterStore.setState({ previewGlbUrl: "blob:preview.glb" });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("local-preview-3d")).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("local-preview-bridge-mode-3d")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("keeps the real 2D preview and shows the GLB build error", () => {
+    storeBridgePreview({ glbError: "GLB mesh build failed: kernel" });
+
+    render(<LocalPreviewPanel />);
+
+    expect(screen.getByTestId("local-preview-bridge-base")).toHaveAttribute(
+      "src",
+      "blob:bridge-base",
+    );
+    const error = screen.getByTestId("local-preview-3d-error");
+    expect(error).toHaveTextContent(zh("local_preview_3d_failed"));
+    expect(error).toHaveTextContent("GLB mesh build failed: kernel");
+    expect(screen.queryByTestId("local-preview-3d")).not.toBeInTheDocument();
+  });
+
+  it("shows the bridge layer strip and switches the 2D preview by layer", () => {
+    storeBridgePreview({ glbUrl: "blob:preview.glb" });
+
+    render(<LocalPreviewPanel />);
+
+    const strip = screen.getByTestId("local-preview-layer-strip");
+    expect(within(strip).getAllByRole("button")).toHaveLength(5);
+    expect(screen.getByTestId("local-preview-layer-5")).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+
+    fireEvent.click(screen.getByTestId("local-preview-bridge-mode-2d"));
+    fireEvent.click(screen.getByTestId("local-preview-layer-2"));
+
+    expect(screen.getByTestId("local-preview-bridge-mode-2d")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("local-preview-layer-2")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("local-preview-bridge-base")).toHaveAttribute(
+      "src",
+      "blob:bridge-layer-2",
+    );
+    expect(screen.queryByTestId("local-preview-3d")).not.toBeInTheDocument();
   });
 
   it("shows the top-layer preview, metadata and a view-result action", () => {

@@ -358,6 +358,8 @@ export interface ConverterRuntimeState {
 
   // 3D 预览
   previewGlbUrl: string | null;
+  /** Real async GLB build error; the 2D preview remains usable. */
+  previewGlbError: string | null;
   previewPerformanceTiming: PerformanceTiming | null;
   generatePerformanceTiming: PerformanceTiming | null;
   lutMatchMode: string | null;

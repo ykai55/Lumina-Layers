@@ -173,6 +173,73 @@ def test_material_resources_use_session_directory_and_are_cleaned_with_session(
         discard_project_resources(resources)
 
 
+def test_stage_project_resources_ignores_empty_legacy_bundle_manifest(
+    tmp_path: Path,
+) -> None:
+    directory_name = "Brand/cyan"
+    material = {
+        "brand": "Brand",
+        "material_name": "Cyan",
+        "material_summary": {"estimated_rgb": [20, 120, 220]},
+        "stage_a_params_file": "stage_A_parameters.json",
+    }
+    stage_a = {
+        "parameters": {
+            "channels": [{"color_name": "Cyan", "E": [0.1, 0.2, 0.3], "k": [1.0, 1.1, 1.2]}],
+            "substrates": [{"substrate_id": "white", "C0": [1.0, 1.0, 1.0]}],
+        }
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "lumina_material_export.json",
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "kind": "lumina_material_export",
+                    "directory_names": [directory_name],
+                }
+            ),
+        )
+        archive.writestr(
+            "lumina_material_bundle.json",
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "kind": "lumina_material_bundle",
+                    "packages": [],
+                }
+            ),
+        )
+        archive.writestr(
+            f"materials/{directory_name}/material.json",
+            json.dumps(material),
+        )
+        archive.writestr(
+            f"materials/{directory_name}/stage_A_parameters.json",
+            json.dumps(stage_a),
+        )
+
+    resources = asyncio.run(
+        stage_project_resources(
+            None,
+            UploadFile(file=io.BytesIO(buffer.getvalue()), filename="materials.zip"),
+            [directory_name],
+        )
+    )
+    assert resources is not None
+    try:
+        actual = load_materials(
+            [directory_name],
+            materials_dir=resources.materials_dir,
+            use_cache=False,
+        )
+        assert actual[0].name == "Cyan"
+        np.testing.assert_allclose(actual[0].E, [0.1, 0.2, 0.3])
+    finally:
+        discard_project_resources(resources)
+
+
 @pytest.mark.parametrize("name", ["../escape", "/outside", "dependencies/../../escape", "dependencies\\outside"])
 def test_lut_snapshot_rejects_external_paths(tmp_path: Path, name: str) -> None:
     buffer = io.BytesIO()

@@ -55,6 +55,7 @@ describe("converter store: async GLB polling", () => {
     useConverterStore.setState({
       sessionId: "sid-test",
       previewGlbUrl: "/api/files/stale.glb",
+      previewGlbError: null,
     });
     vi.useFakeTimers();
   });
@@ -182,6 +183,9 @@ describe("converter store: async GLB polling", () => {
     expect(useConverterStore.getState().previewGlbUrl).toBe(
       "/api/files/stale.glb",
     );
+    expect(useConverterStore.getState().previewGlbError).toBe(
+      "simulated failure",
+    );
 
     getGlbStatusMock.mockClear();
     await flushAsync();
@@ -295,6 +299,7 @@ describe("converter store: async GLB polling", () => {
     useConverterStore.getState()._pollAsyncGlb();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(getGlbStatusMock).toHaveBeenCalledTimes(1);
+    expect(useConverterStore.getState().previewGlbError).toBe("Terminal error");
     vi.useRealTimers();
   });
 

@@ -1058,15 +1058,18 @@ A10 feasibility and parity:
 Date: 2026-12-02. Branch `ykai55/feat/local-final-audit` from `bdc0f75`.
 
 Verdict: no feature adapter is redundant with the generic bridge at this
-commit. The remaining adapters are the direct browser-local generation path,
-browser-only infrastructure, or the generic bridge transport itself. The
-direct path and the bridge serve different outputs or session contracts;
-deleting either would change product behavior without a parity contract.
+follow-up commit. The remaining adapters are the direct browser-local
+generation path, browser-only infrastructure, or the generic bridge transport
+itself. Pre-generation preview is no longer a separate adapter: the bridge
+`/api/convert/preview`, `/api/convert/glb-status/{id}` and
+`/api/convert/layer-images/{id}` routes provide the 2D map, preview GLB and
+layer strip.
 
 | Entry points | Classification | Evidence / bridge coverage |
 |---|---|---|
-| `localBackendAdapter.ts`, `localBackendClient.ts`, `localBackendWorker.ts`, `localBridgeCapabilities.ts`, `localBridgeLut.ts`, `localBridgeResources.ts` | Generic bridge transport and route/resource staging | These are the bridge itself. The resource helpers stage IndexedDB bytes through existing `/api/lut/upload` and `/api/convert/preview` requests; they contain no feature logic. |
-| `localExport.ts`, `prepareLocalExport.ts`, `localPreview.ts`, `useLocalWasmPlan.ts`, `uiStore.ts`, `LocalPreviewPanel.tsx`, `LocalWasmPreviewCanvas.tsx`, `LocalScene3DPreview.tsx`, `localModelGlb.ts`, `localCapabilities.ts`, `localScale.ts`, `localMaterials.ts`, `localState.ts` | Direct browser-local generation and preview | The direct pipeline builds per-layer material maps before meshing and stops at preview; `/api/convert/preview` returns a flattened image and `/api/convert/glb-status` only exists for a bridge session. The Python path calls the shared raster, cleanup, catalog, mesher and FatCat code; parity coverage is in `localPipelineParity.test.ts`, `localCleanup.test.ts`, `localDynamicRange.test.ts`, `localMeshShared.test.ts`, `localCatalog.test.ts` and `localFatcat.test.ts`. |
+| `localBackendAdapter.ts`, `localBackendClient.ts`, `localBackendWorker.ts`, `localBridgeCapabilities.ts`, `localBridgeLut.ts`, `localBridgeResources.ts` | Generic bridge transport and route/resource staging | These are the bridge itself. The resource helpers stage IndexedDB LUT bytes and the selected material archive through the existing `/api/convert/preview` request; they contain no feature logic. |
+| `localExport.ts`, `prepareLocalExport.ts`, `useLocalWasmPlan.ts`, `uiStore.ts`, `LocalWasmPreviewCanvas.tsx`, `LocalScene3DPreview.tsx`, `localModelGlb.ts`, `localCapabilities.ts`, `localScale.ts`, `localMaterials.ts`, `localState.ts` | Direct browser-local generation and worker-level preview support | Direct generation builds the per-color meshes and 3MF; the worker-level preview op remains available for an explicit fallback. The user-facing pre-generation preview uses the bridge routes above. The Python path calls the shared raster, cleanup, catalog, mesher and FatCat code; parity coverage is in `localPipelineParity.test.ts`, `localCleanup.test.ts`, `localDynamicRange.test.ts`, `localMeshShared.test.ts`, `localCatalog.test.ts` and `localFatcat.test.ts`. |
+| `LocalPreviewPanel.tsx` | Browser preview chrome over bridge and direct results | It renders the bridge 2D preview, async GLB through `LocalScene3DPreview`, bridge layer-image strip, and the direct generated result; it contains no viewer or preview parser. |
 | `localBatch.ts`, `localBatchStore.ts`, `localBatchResult.ts`, `LocalBatchPanel.tsx` | Direct browser-local batch | `/api/convert/batch` merges every item into one 3MF. The local contract is one 3MF plus a manifest entry per successful file, with a nested separate-backing ZIP. There is no bridge route with that output contract. |
 | `localLutBridge.ts`, `localLutTypes.ts`, `localLutCatalog.ts`, `localLutLibraryStore.ts`, `localLutStorage.ts`, `localLutOperations.ts`, `LocalLutLibrary.tsx`, `LocalLutNav.tsx` | Browser LUT library and shared Python LUT manager | IndexedDB is the local storage. The `/api/lut/*` routes operate on uploaded server paths and are already used by the five-color path after staging; they do not cover browser library storage. The loader and matcher call `utils/lut_manager.py`, `match_db_colors` and `HueAwareColorMatcher`. |
 | `localTemplateStorage.ts` | Browser template library | `/api/system/3mf-templates` is a desktop-only route and returns the stable 501 `desktop_only` response in the local runtime. Import still uses the shared `core.custom_3mf_templates.parse_template` parser through `local_template.py`. |
@@ -1090,7 +1093,7 @@ Candidates checked and rejected:
 
 | Candidate | Bridge contract checked | Why it stays |
 |---|---|---|
-| Direct local preview (`localPreview.ts`, `LocalPreviewPanel.tsx`) | `/api/convert/preview` | The bridge preview is a flattened image; the local panel also renders one material map per colour layer from the pre-mesh labels. |
+| Direct local preview (`localPreview.ts`, `LocalPreviewPanel.tsx`) | `/api/convert/preview`, `/api/convert/glb-status`, `/api/convert/layer-images` | Resolved: the bridge now supplies the 2D map, preview GLB and per-layer images. The preview action no longer starts the direct preview pipeline; `localPreview.ts` remains only as an explicit fallback entry point and is not the primary path. |
 | Local batch | `/api/convert/batch` | One merged 3MF versus per-file 3MF + manifest + nested ZIP. |
 | Local LUT manager operations | `/api/lut/info`, `/merge`, `/compare`, `/details` | The routes need staged server paths; the browser library holds IndexedDB bytes and does not boot the bridge worker for these panels. The shared implementation is already used. |
 | Local template import | `/api/system/3mf-templates` | Desktop-only 501 in the local runtime. |

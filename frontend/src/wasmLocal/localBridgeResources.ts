@@ -1,13 +1,14 @@
 /*
  * Bridge resources for browser-local preview sessions.
  *
- * The converter's local preview path runs the pipeline worker directly and
- * does not have a backend session. Routes that need a session, such as puzzle
- * generation, still use the existing `/api/convert/preview` bridge. A LUT that
- * lives only in the IndexedDB library has no project file yet, so this module
- * reads its original bytes and gives the existing route the normal
- * `project_lut` upload. It does not call any route itself and has no puzzle
- * logic.
+ * The existing `/api/convert/preview` route returns the real 2D preview plus
+ * the session that the GLB status route and layer-image route use. The route
+ * needs the same project resources the desktop page uploads, so this module
+ * resolves the selected material archive as `project_materials`, or reads
+ * original IndexedDB LUT bytes for project checkpoints. The preview action
+ * stages a local LUT through the existing LUT upload route and passes the
+ * resolved name; raw LUT bytes are not a valid `project_lut` package. This
+ * module does not call any route itself and has no preview logic.
  */
 
 import type { ConverterState } from "../stores/converter/types";
@@ -36,12 +37,30 @@ export async function readLocalProjectLut(name: string): Promise<File | null> {
 /** Resolve the resource files the existing preview route expects. */
 export async function resolveLocalBridgePreviewResources(
   state: ConverterState,
+  { includeLocalLut = true }: { includeLocalLut?: boolean } = {},
 ): Promise<LocalBridgePreviewResources> {
   const bound = boundProjectResources(state);
   if (bound.lut || bound.materials) {
     return { lut: bound.lut, materials: bound.materials };
   }
-  if (state.source_version !== "legacy" || !state.localLutId) {
+  if (state.source_version === "material") {
+    if (!state.selectedMaterialDirNames.length) {
+      return { lut: null, materials: null };
+    }
+    const { buildSelectedMaterialArchive } = await import("./localMaterials");
+    const archive = await buildSelectedMaterialArchive(state);
+    return {
+      lut: null,
+      materials: new File([archive.bytes], archive.filename, {
+        type: "application/zip",
+      }),
+    };
+  }
+  if (
+    !includeLocalLut ||
+    state.source_version !== "legacy" ||
+    !state.localLutId
+  ) {
     return { lut: null, materials: null };
   }
   const stored = await getLocalLutFile(state.localLutId);

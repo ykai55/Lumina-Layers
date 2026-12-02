@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import time
 import uuid
 import zipfile
 from pathlib import Path
@@ -665,6 +666,35 @@ def test_preview_editing_routes_through_transport(
         )
         assert preview_file["status"] == 200
         assert _body(preview_file)[:8] == b"\x89PNG\r\n\x1a\n"
+
+        deadline = time.monotonic() + 60
+        glb_status: dict = {}
+        while time.monotonic() < deadline:
+            status_response = _run(
+                handle_asgi_request(
+                    app,
+                    _payload(
+                        "GET",
+                        f"/api/convert/glb-status/{session_id}",
+                        tmp_path / "responses",
+                    ),
+                )
+            )
+            assert status_response["status"] == 200
+            glb_status = json.loads(_body(status_response))
+            if glb_status["status"] in {"ready", "error"}:
+                break
+            time.sleep(0.05)
+        assert glb_status["status"] == "ready", glb_status
+        assert glb_status["glb_url"].startswith("/api/files/")
+        glb_file = _run(
+            handle_asgi_request(
+                app,
+                _payload("GET", glb_status["glb_url"], tmp_path / "responses"),
+            )
+        )
+        assert glb_file["status"] == 200
+        assert _body(glb_file)[:4] == b"glTF"
 
         crop = _run(
             handle_asgi_request(

@@ -276,9 +276,10 @@ checks for this release.
 ## 8. Known release limitations
 
 The direct local pipeline and the generic bridge are intentionally both
-present until the remaining gaps are closed: the bridge has no per-layer
-preview maps or per-item batch session, the local batch contract differs from
-`/api/convert/batch`, and the desktop template store is blocked in local mode.
-These are recorded in the final adapter audit in
+present until the remaining gaps are closed: the local batch contract differs
+from `/api/convert/batch`, and the desktop template store is blocked in local
+mode. The user-facing pre-generation preview is not a gap: it uses the bridge
+preview, GLB status and layer-image routes. These are recorded in the final
+adapter audit in
 [`local-web-reuse-audit.md`](local-web-reuse-audit.md). They are product
 boundaries, not reasons to add a second adapter or copy route logic.

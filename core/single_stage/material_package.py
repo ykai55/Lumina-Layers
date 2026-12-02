@@ -363,9 +363,14 @@ def _load_material_bundle_manifest(extracted_root: Path) -> dict[str, Any] | Non
     )
     if str(manifest.get("kind") or "") != "lumina_material_bundle":
         raise ValueError("Material bundle manifest is invalid")
+    packages = manifest.get("packages")
+    if isinstance(packages, list) and not packages:
+        # Early browser-local exports wrote an empty bundle manifest alongside
+        # the export manifest. Treat it as absent so the exporter's
+        # directory_names contract remains importable.
+        return None
     if str(manifest.get("schema_version") or "") != _MATERIAL_PACKAGE_SCHEMA_VERSION:
         raise ValueError("Material bundle manifest schema_version is unsupported")
-    packages = manifest.get("packages")
     if not isinstance(packages, list) or not packages:
         raise ValueError("Material bundle manifest is missing packages")
     return manifest

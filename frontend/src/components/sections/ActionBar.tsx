@@ -23,27 +23,17 @@ import LocalBatchPanel from "../../wasmLocal/LocalBatchPanel"
 import { useLocalBatchStore } from "../../wasmLocal/localBatchStore"
 import { openLocalWasmDialog, useLocalWasmUi } from "../../wasmLocal/uiStore"
 import { useLocalWasmPlan } from "../../wasmLocal/useLocalWasmPlan"
-import { startLocalPreviewRun } from "../../wasmLocal/localPreview"
 import { resolveLocalBridgeCapabilities } from "../../wasmLocal/localBridgeCapabilities"
 
 const EMPTY_LAYER_IMAGES: { layer_index: number; name: string; url: string }[] = []
 
 /**
- * Preview action for the local page. Selected bridge-backed features use the
- * existing store preview action and the generic bridge session; raster output
- * without those features follows the local plan. It stays disabled while a
- * local or bridge run is active.
+ * Preview action for the local page. Every source uses the existing store
+ * preview action, so plain raster previews get the same bridge session,
+ * preview GLB status polling and layer-image route as vector/geometry input.
  */
-function LocalPreviewButton({
-  bridgePreview,
-  canSubmit,
-}: {
-  bridgePreview: boolean;
-  canSubmit: boolean;
-}) {
+function LocalPreviewButton({ canSubmit }: { canSubmit: boolean }) {
   const { t } = useI18n()
-  const { plan } = useLocalWasmPlan()
-  const previewRunning = useLocalWasmUi((state) => state.previewRun.running)
   const isLoading = useConverterStore((s) => s.isLoading)
   const isGenerating = useConverterStore((s) => s.isGenerating)
   const submitPreview = useConverterStore((s) => s.submitPreview)
@@ -52,15 +42,13 @@ function LocalPreviewButton({
       label={t("local_preview_run")}
       variant="secondary"
       title={t("local_preview_run_hint")}
-      onClick={() =>
-        bridgePreview ? void submitPreview() : void startLocalPreviewRun()
-      }
-      disabled={
-        bridgePreview
-          ? !canSubmit || previewRunning || isLoading || isGenerating
-          : !plan.available || previewRunning || isLoading || isGenerating
-      }
-      loading={bridgePreview ? isLoading : previewRunning}
+      onClick={() => {
+        // A new preview supersedes any retained local generation result.
+        useLocalWasmUi.getState().setLastResult(null)
+        void submitPreview()
+      }}
+      disabled={!canSubmit || isLoading || isGenerating}
+      loading={isLoading}
       className="min-h-9 flex-1 px-4 py-2"
       data-testid="local-wasm-preview"
     />
@@ -324,10 +312,7 @@ export default function ActionBar() {
             className="min-h-9 flex-1 px-4 py-2"
             data-testid="local-wasm-open"
           />
-          <LocalPreviewButton
-            bridgePreview={bridgeGenerate}
-            canSubmit={canSubmit}
-          />
+          <LocalPreviewButton canSubmit={localSourceReady} />
           <Button
             label={t("tab.converterColor")}
             variant="secondary"

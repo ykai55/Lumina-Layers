@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import time
 import uuid
 import zipfile
 from pathlib import Path
@@ -178,6 +179,75 @@ def _assert_3mf(download: dict) -> bytes:
         assert "3D/3dmodel.model" in names
         assert "<object " in archive.read("3D/3dmodel.model").decode("utf-8")
     return archive_bytes
+
+
+def test_plain_raster_lut_preview_glb_and_layers_through_bridge(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    app = create_local_app()
+    _isolate_dirs(monkeypatch, tmp_path)
+    responses = tmp_path / "responses"
+    image = _write_raster(tmp_path)
+    lut = _write_lut(tmp_path)
+
+    preview = _call(
+        app,
+        _payload(
+            "POST",
+            "/api/convert/preview",
+            responses,
+            fields=_preview_fields(),
+            files=_files(image, lut),
+        ),
+    )
+    assert preview["status"] == 200, _body(preview).decode("utf-8", "replace")
+    created = json.loads(_body(preview))
+    session_id = created["session_id"]
+    try:
+        preview_file = _call(app, _payload("GET", created["preview_url"], responses))
+        assert preview_file["status"] == 200
+        assert _body(preview_file)[:8] == b"\x89PNG\r\n\x1a\n"
+
+        layers_response = _call(
+            app,
+            _payload("GET", f"/api/convert/layer-images/{session_id}", responses),
+        )
+        assert layers_response["status"] == 200
+        layers = json.loads(_body(layers_response))["layers"]
+        assert len(layers) == 5
+        assert layers[0]["layer_index"] == 0
+        layer_file = _call(app, _payload("GET", layers[0]["url"], responses))
+        assert layer_file["status"] == 200
+        assert _body(layer_file)[:8] == b"\x89PNG\r\n\x1a\n"
+
+        deadline = time.monotonic() + 60
+        glb_status: dict = {}
+        while time.monotonic() < deadline:
+            status_response = _call(
+                app,
+                _payload(
+                    "GET",
+                    f"/api/convert/glb-status/{session_id}",
+                    responses,
+                ),
+            )
+            assert status_response["status"] == 200
+            glb_status = json.loads(_body(status_response))
+            if glb_status["status"] in {"ready", "error"}:
+                break
+            time.sleep(0.05)
+        assert glb_status["status"] == "ready", glb_status
+        assert glb_status["glb_url"].startswith("/api/files/")
+        glb_file = _call(
+            app,
+            _payload("GET", glb_status["glb_url"], responses),
+        )
+        assert glb_file["status"] == 200
+        assert _body(glb_file)[:4] == b"glTF"
+    finally:
+        file_registry.cleanup_session(session_id)
+        session_store.close(session_id)
 
 
 def test_outline_coating_and_loop_generate_through_bridge(

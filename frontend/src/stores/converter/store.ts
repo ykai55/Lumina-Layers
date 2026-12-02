@@ -1556,6 +1556,7 @@ function buildPreviewSessionResetState(
     originalPreviewUrl: null,
     previewBaseImageUrl: null,
     previewGlbUrl: null,
+    previewGlbError: null,
     modelUrl: null,
     previewPerformanceTiming: null,
     generatePerformanceTiming: null,
@@ -2065,6 +2066,7 @@ export const DEFAULT_STATE: ConverterState = {
   heightmapThumbnailUrl: null,
   heightmapUploadSessionId: null,
   previewGlbUrl: null,
+  previewGlbError: null,
   previewPerformanceTiming: null,
   generatePerformanceTiming: null,
   lutMatchMode: null,
@@ -7044,6 +7046,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
         previewAutoRefreshPending: false,
         previewSubmissionSequence: state.previewSubmissionSequence + 1,
         previewWarnings: [],
+        previewGlbError: null,
         // Keep export warnings with the retained download until it is replaced or invalidated.
         ...DEFAULT_LAYER_IMAGES_STATE,
         ...DEFAULT_PUZZLE_PREVIEW_STATE,
@@ -7100,6 +7103,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           return;
         }
         const previewParams = buildPreviewParams(state, useSettingsStore.getState(), sourceParams, previewReplacementRegions);
+        let requestParams = previewParams;
         _logPreviewTimer("request sent");
         _previewClientLog("preview: request sent", {
           source_kind: sourceParams.source_kind,
@@ -7117,14 +7121,35 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
           const { resolveLocalBridgePreviewResources } = await import(
             "../../wasmLocal/localBridgeResources"
           );
-          const localResources = await resolveLocalBridgePreviewResources(state);
+          const localResources = await resolveLocalBridgePreviewResources(
+            state,
+            { includeLocalLut: false },
+          );
           if (localResources.lut) bridgeResources.lut = localResources.lut;
           if (localResources.materials) bridgeResources.materials = localResources.materials;
+          if (
+            !localResources.lut &&
+            state.source_version === "legacy" &&
+            state.localLutId
+          ) {
+            // The preview route reads project LUTs from its own store. Stage
+            // the IndexedDB file through the existing LUT upload route and
+            // pass the resolved name, so the session binds the same bytes the
+            // local library selected.
+            const { ensureLocalLutInBridge } = await import(
+              "../../wasmLocal/localBridgeLut"
+            );
+            const bridgeLutName = await ensureLocalLutInBridge(state.lut_name);
+            requestParams = {
+              ...previewParams,
+              lut_name: bridgeLutName,
+            } as typeof previewParams;
+          }
           if (isStalePreviewRequest()) return;
         }
         const response = await apiConvertPreview(
           imageFile,
-          previewParams,
+          requestParams,
           signal,
           bridgeResources,
         );
@@ -7208,6 +7233,7 @@ export const useConverterStore = create<ConverterState & ConverterActions>()(
               ? { color_height_map: autoReliefHeightMap }
               : {}),
           previewGlbUrl: glbUrl,
+          previewGlbError: null,
           generatePerformanceTiming: null,
           colorRemapMap: shouldReplayGlobalReplacements
             ? state.colorRemapMap

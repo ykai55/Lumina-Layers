@@ -153,6 +153,7 @@ function _startGlbStatusPolling(
     colorContours?: Record<string, number[][][]> | null,
   ) => void,
   getCurrentSessionId: () => string | null,
+  applyGlbError: (message: string | null) => void,
 ): void {
   _glbPollSequence += 1;
   const mySeq = _glbPollSequence;
@@ -181,15 +182,15 @@ function _startGlbStatusPolling(
       if (status.status === "ready" && status.glb_url) {
         const normalized = normalizeResourceUrl(status.glb_url);
         if (normalized) {
+          applyGlbError(null);
           applyGlbResult(normalized, status.color_contours ?? null);
         }
         return;
       }
       if (status.status === "error") {
-        // GLB build failed but the 2D preview already updated; keep the
-        // old 3D preview rather than surfacing a modal — the user can
-        // retry via any replace action to re-trigger a build.
-        // GLB 生成失败时不弹错；2D 已可用，旧 3D 继续显示，再次替换即重试。
+        // The 2D preview is already usable; expose the real build failure to
+        // the local preview panel instead of silently keeping the old GLB.
+        applyGlbError(status.error || "local_preview_3d_failed");
         postClientLog("converter: glb async build failed", {
           scope: "converter",
           phase: "glb-error",
@@ -218,6 +219,8 @@ function _startGlbStatusPolling(
         retrying = true;
         retryDelayMs = Math.min(retryDelayMs * 2, GLB_STATUS_TIMEOUT_MS);
         window.setTimeout(() => { void tick(); }, delay);
+      } else {
+        applyGlbError(err instanceof Error ? err.message : String(err));
       }
     }
   };
@@ -242,15 +245,18 @@ export function createDerivedPreviewActions(
     _pollAsyncGlb: () => {
       const sid = _get().sessionId;
       if (!sid) return;
+      set({ previewGlbError: null });
       _startGlbStatusPolling(
         sid,
         (url, colorContours) =>
           set({
             previewGlbUrl: url,
+            previewGlbError: null,
             modelUrl: null,
             ...(colorContours ? { colorContours } : {}),
           }),
         () => _get().sessionId,
+        (error) => set({ previewGlbError: error }),
       );
     },
     rebuildVectorPreviewRenderer: async (

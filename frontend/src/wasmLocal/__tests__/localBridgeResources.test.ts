@@ -3,10 +3,13 @@ import type { ConverterState } from "../../stores/converter/types";
 import { resolveLocalBridgePreviewResources } from "../localBridgeResources";
 
 const getLocalLutFile = vi.hoisted(() => vi.fn());
+const buildSelectedMaterialArchive = vi.hoisted(() => vi.fn());
 vi.mock("../localLutStorage", () => ({ getLocalLutFile }));
+vi.mock("../localMaterials", () => ({ buildSelectedMaterialArchive }));
 
 beforeEach(() => {
   getLocalLutFile.mockReset();
+  buildSelectedMaterialArchive.mockReset();
 });
 
 function state(overrides: Partial<ConverterState> = {}): ConverterState {
@@ -56,15 +59,51 @@ describe("local bridge preview resources", () => {
     expect(getLocalLutFile).not.toHaveBeenCalled();
   });
 
-  it("does not resolve a LUT for the material-archive source", async () => {
+  it("builds the selected material archive for the material source", async () => {
+    buildSelectedMaterialArchive.mockResolvedValue({
+      bytes: new Uint8Array([7, 8, 9]),
+      filename: "lumina_materials_4.zip",
+      materialTypes: ["PLA", "PLA", "PLA", "PLA"],
+    });
+    const current = state({
+      source_version: "material",
+      selectedMaterialDirNames: ["white", "red", "yellow", "blue"],
+    });
+
+    const resources = await resolveLocalBridgePreviewResources(current);
+
+    expect(buildSelectedMaterialArchive).toHaveBeenCalledWith(current);
+    expect(resources.lut).toBeNull();
+    expect(resources.materials).toBeInstanceOf(File);
+    expect(resources.materials?.name).toBe("lumina_materials_4.zip");
+    expect(Array.from(new Uint8Array(await resources.materials!.arrayBuffer()))).toEqual([
+      7, 8, 9,
+    ]);
+    expect(getLocalLutFile).not.toHaveBeenCalled();
+  });
+
+  it("leaves the raw local LUT out of preview staging", async () => {
     const resources = await resolveLocalBridgePreviewResources(
-      state({
-        source_version: "material",
-        selectedMaterialDirNames: ["white", "red", "yellow", "blue"],
-      }),
+      state({ localLutId: "lut-1" }),
+      { includeLocalLut: false },
     );
 
     expect(resources).toEqual({ lut: null, materials: null });
     expect(getLocalLutFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps a bound material archive without rebuilding it", async () => {
+    const archive = new File([new Uint8Array([8])], "bound-materials.zip");
+    const current = state({
+      source_version: "material",
+      selectedMaterialDirNames: ["white", "red", "yellow", "blue"],
+      projectMaterialArchiveFile: archive,
+    });
+    current.projectSourceKey = converterSourceKey(current);
+
+    const resources = await resolveLocalBridgePreviewResources(current);
+
+    expect(resources.materials).toBe(archive);
+    expect(buildSelectedMaterialArchive).not.toHaveBeenCalled();
   });
 });

@@ -60,19 +60,6 @@ export async function buildSelectedMaterialArchive(
       2,
     ),
   );
-  entries["lumina_material_bundle.json"] = encoder.encode(
-    JSON.stringify(
-      {
-        schema_version: "1.0",
-        kind: "lumina_material_bundle",
-        exported_at: exportedAt,
-        material_count: directories.length,
-        packages: [],
-      },
-      null,
-      2,
-    ),
-  );
   return {
     bytes: zipSync(entries, { level: 6 }),
     filename: `lumina_materials_${directories.length}.zip`,
