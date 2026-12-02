@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Button from "../components/ui/Button";
 import Scene3D from "../components/Scene3D";
 import { useI18n } from "../i18n/context";
@@ -172,6 +172,11 @@ export default function LocalPreviewPanel() {
   const previewRun = useLocalWasmUi((state) => state.previewRun);
   const { plan, result, preview } = useLocalWasmPlan();
   const [mode, setMode] = useState<LocalPreviewMode>("2d");
+  const userChoseMode = useRef(false);
+  const chooseMode = (next: LocalPreviewMode) => {
+    userChoseMode.current = true;
+    setMode(next);
+  };
   const [selectedLayer, setSelectedLayer] = useState<number | null>(null);
   const bridgeCapabilities = resolveLocalBridgeCapabilities({
     imageFile,
@@ -190,13 +195,16 @@ export default function LocalPreviewPanel() {
     bridgeCapabilities.requiresBridge && bridgeSessionId && bridgePreviewBaseUrl,
   );
 
+  const has3dPreview = Boolean(result?.viewerMeshes?.length || bridgePreviewGlbUrl);
   useEffect(() => {
     const previews = result?.layerPreviews ?? preview?.layerPreviews ?? [];
-    setMode("2d");
     setSelectedLayer(
       previews.length > 0 ? previews[previews.length - 1].layer : null,
     );
-  }, [result, preview]);
+    if (!userChoseMode.current) {
+      setMode(has3dPreview ? "3d" : "2d");
+    }
+  }, [result, preview, has3dPreview]);
 
   const layerPreviews = result?.layerPreviews ?? preview?.layerPreviews ?? [];
   const topLayer = layerPreviews.length > 0
@@ -286,7 +294,7 @@ export default function LocalPreviewPanel() {
               variant="ghost"
               size="sm"
               active={mode === "2d"}
-              onClick={() => setMode("2d")}
+              onClick={() => chooseMode("2d")}
               data-testid="local-preview-mode-2d"
             />
             <Button
@@ -294,7 +302,7 @@ export default function LocalPreviewPanel() {
               variant="ghost"
               size="sm"
               active={mode === "3d"}
-              onClick={() => setMode("3d")}
+              onClick={() => chooseMode("3d")}
               data-testid="local-preview-mode-3d"
             />
           </div>
@@ -410,7 +418,7 @@ export default function LocalPreviewPanel() {
                 variant="ghost"
                 size="sm"
                 active={mode === "2d"}
-                onClick={() => setMode("2d")}
+                onClick={() => chooseMode("2d")}
                 data-testid="local-preview-bridge-mode-2d"
               />
               <Button
@@ -418,7 +426,7 @@ export default function LocalPreviewPanel() {
                 variant="ghost"
                 size="sm"
                 active={mode === "3d"}
-                onClick={() => setMode("3d")}
+                onClick={() => chooseMode("3d")}
                 data-testid="local-preview-bridge-mode-3d"
               />
             </div>
