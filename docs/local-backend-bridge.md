@@ -826,6 +826,21 @@ dark theme) using the existing UI:
   zero `/api`, `/health`, `/convert` or `/extractor` network requests. The only
   runtime request family was `/wasm-local/*`.
 
+A second Chromium 156 run on static port `19437` (no API proxy, dark theme)
+used `frontend/scripts/verify-local-project-geometry-cdp.mjs`:
+
+- created a named converter project, imported a project containing outline,
+  keychain loop, relief and a bound heightmap, then saved it through the project
+  toolbar;
+- reloaded and reopened that project from the local project center; the
+  outline, keychain and relief switches were still enabled and `heightmap.png`
+  was still bound;
+- previewed through the bridge and generated a new 807,712-byte 3MF. The ZIP
+  passed `unzip -t` and contains `[Content_Types].xml`, `_rels/.rels`,
+  `3D/3dmodel.model` and `3D/Objects/object_1.model`;
+- the page fetch/XHR probe and CDP request log recorded zero `/api`, `/health`,
+  `/convert` or `/extractor` requests.
+
 Project content keeps the real error rather than a local substitute: a project
 whose converter document requires Workshop runtime content, an editor
 checkpoint or batch files remains outside the local project subset. Outline,
