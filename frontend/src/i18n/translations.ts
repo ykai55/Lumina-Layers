@@ -7107,10 +7107,6 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "使用本地 LUT 的颜色表和材料配方，生成在浏览器内完成。",
     en: "Uses the local LUT's color table and material recipes; generation runs in the browser.",
   },
-  local_image_preview_failed: {
-    zh: "浏览器无法解码这张图片，请换用 PNG、JPG、WebP、GIF 或 BMP。",
-    en: "The browser could not decode this image; use PNG, JPG, WebP, GIF, or BMP.",
-  },
   local_batch_hint: {
     zh: "批量模式：按当前设置依次在浏览器内生成 {count} 张图片，结果打包为一个 ZIP；每张图片使用同一组耗材与参数。",
     en: "Batch mode: generate {count} images sequentially in the browser with the current settings and pack the results into one ZIP; every image uses the same materials and parameters.",

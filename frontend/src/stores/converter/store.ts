@@ -328,17 +328,6 @@ async function recoverBrowserImagePreview(file: File, failedUrl: string): Promis
     return state.imageFile === file && state.imagePreviewUrl === url;
   };
   if (!isCurrent(failedUrl)) return;
-  if (LOCAL_ONLY) {
-    // The pure-browser build has no preview backend; keep the decode failure
-    // local instead of falling back to /api/system/image-preview.
-    useConverterStore.setState({
-      imagePreviewUrl: null,
-      cropModalOpen: false,
-      error: tRuntime("local_image_preview_failed"),
-    });
-    if (failedUrl.startsWith("blob:")) URL.revokeObjectURL(failedUrl);
-    return;
-  }
   try {
     const { preview_url, width, height } = await uploadImagePreview(file);
     if (!isCurrent(failedUrl)) return;

@@ -65,6 +65,8 @@ const PURE_WHEELS = [
   "mapbox_earcut-2.1.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
   "manifold3d-3.5.5-cp313-cp313-pyodide_2025_0_wasm32.whl",
   "resvg_py-0.5.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
+  "rawpy-0.28.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
+  "neroued_vectorizer-0.2.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
 ];
 
 type PyodideRuntime = {

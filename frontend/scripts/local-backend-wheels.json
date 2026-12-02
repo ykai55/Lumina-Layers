@@ -53,6 +53,20 @@
       "file": "resvg_py-0.5.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
       "sha256": "f544082e19158df7a14f460adc506807361d5dacbf697e32082d8dbbd9d10664",
       "license": "MIT (wrapper); resvg/usvg MPL-2.0; tiny-skia BSD-3-Clause"
+    },
+    {
+      "name": "rawpy",
+      "version": "0.28.0",
+      "file": "rawpy-0.28.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
+      "sha256": "49fdd0a32ec462c4ad085d7c82f50c495445d224f711ecd628b84d28bf424e56",
+      "license": "MIT (rawpy); LibRaw LGPL-2.1 or CDDL-1.0"
+    },
+    {
+      "name": "neroued-vectorizer",
+      "version": "0.2.0",
+      "file": "neroued_vectorizer-0.2.0-cp313-cp313-pyodide_2025_0_wasm32.whl",
+      "sha256": "47a7d08fa71125e30cfeebd82e7bffe3ed565327773d395c8de7cd919dca9e5f",
+      "license": "GPL-3.0-or-later; OpenCV Apache-2.0; potrace GPL-2.0-or-later; Clipper2 BSL-1.0; spdlog MIT"
     }
   ]
 }

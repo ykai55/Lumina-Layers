@@ -382,9 +382,10 @@ Remaining differences (verified):
   remaps stay backend-only; `inspectLocalWasm` rejects them.
 - Project workspace: the existing center, save/open, recent catalog and revision
   history are shared UI over generic IndexedDB stores; converter restore uses
-  the bridge preview and local LUT/template resources. Projects that require
-  native model-surface/vector geometry, RAW input, the vectorizer or a Workshop
-  runtime keep the real unsupported-workspace error.
+  the bridge preview and local LUT/template resources. RAW input and the
+  vectorizer now use the real `rawpy` and `neroued_vectorizer` Pyodide wheels;
+  projects that require a Workshop runtime keep the real unsupported-workspace
+  error.
 - SVG: vector and high-fidelity SVG input route through the generic bridge to
   the shared `resvg_py`, `lumina_svg_core`, `mapbox_earcut`, `manifold3d`,
   rasterio and Shapely 2.2 paths. Raster-only batch/local plan validation still
@@ -990,8 +991,10 @@ added no feature-specific `local_*.py`, store branch or copied route logic.
 Their only new browser-side work is the generic backend data archive unpack,
 the generic binary response handling, local error detail, generic LUT/project
 resource staging and the existing navigation/tab/editor entry enablement. RAW
-camera input still needs `rawpy`; the standard-image ColorChecker routes use the
-same bridge, but their RAW decode path has the same native blocker.
+camera input now uses the vendored `rawpy`/LibRaw wheel through the same
+`/api/system/image-preview` and ColorChecker routes as the desktop backend; the
+vectorizer tab uses the real `neroued_vectorizer` wheel through
+`/api/vectorize`.
 
 What is **not** a reimplementation:
 

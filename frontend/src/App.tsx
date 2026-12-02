@@ -739,6 +739,7 @@ function AppReadiness() {
 
 const LOCAL_ONLY_TABS = [
   "converter",
+  "vectorizer",
   "calibration",
   "extractor",
   "material-library",

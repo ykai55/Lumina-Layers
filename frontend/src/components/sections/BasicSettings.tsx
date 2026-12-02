@@ -141,7 +141,9 @@ const GENERIC_HTTP_STATUS_ERROR_RE =
   /(?:Request failed with status code|HTTP(?:\s+error)?|status(?:\s+code)?)\s*\d{3}\b/i;
 const STARTUP_LUT_RETRY_DELAY_MS = 5_000;
 const STARTUP_LUT_ATTEMPT_LIMIT = 2;
-const LOCAL_UPLOAD_ACCEPT = ".png,.jpg,.jpeg,.webp,.gif,.bmp,.lum";
+const LOCAL_UPLOAD_ACCEPT =
+  ".png,.jpg,.jpeg,.webp,.gif,.bmp,.lum," +
+  Array.from(RAW_EXTENSIONS_CONVERTER).join(",");
 
 function isLocalProjectFile(file: File): boolean {
   return /\.lum$/i.test(file.name);
@@ -153,11 +155,6 @@ function localProjectIssueText(
 ): string {
   const text = t(issue.key);
   return issue.detail ? text.replace("{detail}", issue.detail) : text;
-}
-
-function isRawConverterFile(file: File): boolean {
-  const ext = file.name.toLowerCase().slice(file.name.lastIndexOf("."));
-  return RAW_EXTENSIONS_CONVERTER.has(ext);
 }
 
 function dimensionSliderStep(value: number): number {
@@ -709,10 +706,7 @@ export default function BasicSettings() {
       setLocalProjectIssues(null);
       setLocalProjectExportIssues(null);
       setLocalProjectExportResult(null);
-      // RAW decoding is a backend service; the local shell only accepts
-      // formats the browser can decode itself.
-      const browserFiles = files.filter((file) => !isRawConverterFile(file));
-      if (browserFiles.length > 0) handleFilesSelect(browserFiles);
+      if (files.length > 0) handleFilesSelect(files);
     },
     [handleFilesSelect, handleLocalProjectFile, t],
   );
@@ -724,7 +718,6 @@ export default function BasicSettings() {
         return;
       }
       if (!isValidImageType(file.type, file.name)) return;
-      if (LOCAL_ONLY && isRawConverterFile(file)) return;
       setLocalProjectSummary(null);
       setLocalProjectIssues(null);
       setLocalProjectExportIssues(null);

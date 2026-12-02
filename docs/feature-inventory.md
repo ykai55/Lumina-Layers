@@ -23,15 +23,15 @@ Runtime labels:
 - **JS**: React/Zustand/browser APIs.
 - **Pyodide**: CPython in WebAssembly worker, currently NumPy/OpenCV/Pillow.
 - **Rust/WASM**: `neroued-3mf` writer and `lumina_search_kernel`.
-- **C++/native**: CPython extensions or native libraries, not currently WASM.
+- **C++/native**: CPython extensions or native libraries. `rawpy`, `neroued_vectorizer`, `neroued_3mf` and `lumina_svg_core` also have vendored Pyodide wasm32 wheels.
 - **Python backend**: FastAPI/worker process.
 - **External**: BambuStudio, OrcaSlicer, SSO, cloud HTTP services.
 
 Important distinction: the current local path uses Pyodide + Rust/WASM + JS.
-It does **not** mean every backend route is ported. In particular,
-`core/vector_engine.py`, `core/model_surface/` and the vectorizer still depend
-on backend Python/native geometry; `core/puzzle.py` now runs through the
-generic bridge inside Pyodide.
+It does **not** mean every backend route is ported. `core/vector_engine.py`,
+`core/model_surface/` and the vectorizer now run through the generic bridge
+inside Pyodide, including the vendored `rawpy` and `neroued_vectorizer` wheels;
+`core/puzzle.py` also runs through the same bridge.
 
 ## Execution status (2026-12-01)
 
@@ -46,14 +46,14 @@ session does not infer status from the old "current state" wording.
 | P0-4 wire local advanced controls | Partial: isolated cleanup, quantize colors, auto color detection, backing infill, auto dynamic range, separate backing, precise matching, Hue protection and the backend 10 px/mm high-fidelity grid done; 30-layer unlock open |
 | P0-5 local 3D preview | Done |
 | P1-6 6/8-color correctness | Partial: 4-color 5–10, 6-color 5–7, 8-color 5–6 validated; 6x8/8x7 and larger open |
-| P1-7 project import/export | Done: browser `.lum` import and export, the existing project workspace mounted in `LOCAL_ONLY`, recent-project storage, revision history with restore, and reload persistence using generic IndexedDB project/revision stores. Converter restore uses the shared adapter and bridge preview; local LUT/template assets are bound or re-imported as normal project resources. Projects with native model-surface, vector, RAW or Workshop content remain outside the local subset. |
+| P1-7 project import/export | Done: browser `.lum` import and export, the existing project workspace mounted in `LOCAL_ONLY`, recent-project storage, revision history with restore, and reload persistence using generic IndexedDB project/revision stores. Converter restore uses the shared adapter and bridge preview; local LUT/template assets are bound or re-imported as normal project resources. Projects with native model-surface, vector, RAW or Workshop content use the generic bridge where the runtime supports it; Workshop project content remains outside the local subset. |
 | P1-8 batch/multi-image | Done: the existing batch list runs sequentially in the local page and writes a ZIP with one Production 3MF per success plus a per-file manifest; cancel, partial-failure reporting and nested separate-backing ZIP handling are covered |
 | P1-9 LUT management + five-color | Done: browser-local LUT import/list/delete (JSON/NPY/NPZ/MSGPACK, IndexedDB) and 4/5/6/8-color LUT apply, including 5-Color Extended (2468) with six-layer air-padded recipes, run through the shared Python LUT manager, high-fidelity raster quantizer and matcher in Pyodide; Precise color matching (LUT-constrained quantization) and Hue protection use the same shared `LuminaImageProcessor` call as the backend, with the controls persisted in `.lum` and batch manifests. LUT Manager merge, LUT Compare and LUT Details run against the browser-local library through the shared `LUTMerger`/`LUTManager` in Pyodide, and merged LUTs are saved back to IndexedDB as self-describing files. The existing Five-Color Query tab stages the selected local LUT through the existing `/api/lut/upload` route and then loads base colors, queries recipe indices, matches a target hex and generates recipe swatches through the real `/api/five-color/*` routes; the vendored `neroued_3mf` writer produces the swatch package. |
 | P1-10 Orca/other targets + custom templates | Partial: OrcaSlicer targets for the Bambu Lab registry subset and browser-local custom 3MF templates work through the shared FatCat adapter (A11); other OrcaSlicer machine families remain open |
 | P2-11 geometry ports | Partial: the generic local backend bridge runs the real FastAPI app in Pyodide (puzzle layout preview, preview-cache editing, extractor, material library, material workbench, gradient-card Stage A and ColorChecker standard images proven); the vendored `neroued_3mf` side module writes calibration boards, puzzle pieces, material and five-color swatches and single-stage kits through the same routes. See [local-backend-bridge.md](local-backend-bridge.md). |
-| P2-12 vector input | Open |
+| P2-12 vector input | Done: SVG vector/high-fidelity preview and generation run through the existing converter routes with the vendored `lumina_svg_core`, `resvg_py`, `mapbox_earcut`, `manifold3d` and Shapely wheels. |
 | P2-13 calibration/extractor | Partial: the LUT extractor (rotate, white-balance preview, standard-image extraction, manual fix, palette confirmation, install LUT) and the material library list/management routes run unchanged through the generic bridge. The Recipe Query tab previews recipes and writes real swatches; Gamut Coverage computes coverage/contributions; Solver Cache reads cache overview and fixed/dynamic status through the same bridge. The Calibration Board tab generates and downloads a real 3MF board through the vendored writer. ColorChecker standard-image upload, reference list, detect, warp, calibrate, confirm and release run through the same bridge and show the real DeltaE00/patch metrics. The Gradient Generator tab generates and downloads a real single-stage kit ZIP; the Gradient Extractor uploads the kit plus both captures, runs the real Stage A extract route, displays the shared RGB/DeltaE00/RMSE/orientation/sample-box result and warp previews, and saves the archive through the real material route into the MEMFS library. RAW needs `rawpy`; ColorChecker RAW decode uses the same native decoder. |
-| P2-14 vectorizer | Open |
+| P2-14 vectorizer | Done: the local Vectorizer tab calls `neroued_vectorizer` through `/api/vectorize`; its SVG opens in the converter. The default stroke/paint-order output uses the legacy SVG fallback, while stroke-free output uses the native SVG engine for 3MF generation. |
 | P2-15 local editing | Partial: the existing 2D editor runs on a real `/api/convert/preview` session through the generic bridge. Crop, auto-detect colors, color and region replacement, undo/redo, free colors, reset, gradient groups, layer images and editor-project export/restore use their real routes. Material-archive, bound project-LUT and IndexedDB-only local LUT previews work; the bridge reads the IndexedDB bytes as the normal `project_lut` upload. |
 | P3 cloud/workshop/external | Open |
 
@@ -62,9 +62,9 @@ geometry/vector/editing. P1-9 LUT management and the five-color query are
 complete; five-color swatches now use the real bridge routes and writer. The
 extractor standard-image, material-library, material recipe/gamut/cache,
 ColorChecker, gradient-card Stage A, material-save, calibration board,
-single-stage kit, puzzle and swatch routes are bridged. RAW, native SVG/vector
-geometry and the vectorizer remain backend/native. The 30-layer and 6x8/8x7
-questions remain in P1-6 as exact-vs-sampled catalog decisions.
+single-stage kit, puzzle, RAW/DNG, vectorizer and swatch routes are bridged.
+The 30-layer and 6x8/8x7 questions remain in P1-6 as exact-vs-sampled catalog
+decisions.
 
 ## Architecture reuse correction queue
 
@@ -121,8 +121,8 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 | Feature | Current state | Local-only? | Runtime | Cloud/external dependency |
 |---|---|---|---|---|
 | PNG/JPEG/WebP/GIF/BMP single image | Works in the local page | Local now | JS + Pyodide | None |
-| RAW (CR2/NEF/ARW and similar) | Backend `rawpy` | Needs port | Python/native; no browser libraw in the bundle | None |
-| SVG/vector input | Backend `core/vector_engine` | Needs port | Python + shapely/trimesh/cv2; native `lumina-svg-core` | None |
+| RAW (CR2/NEF/ARW and similar) | The local page uploads RAW through `/api/system/image-preview`; the vendored `rawpy`/LibRaw Pyodide wheel decodes it before the existing preview/generate routes run | Local now | Python/Pyodide + `rawpy` wheel | None |
+| SVG/vector input | The local page routes SVG through the existing converter preview/generate routes; native `lumina_svg_core`, `resvg_py`, `mapbox_earcut`, `manifold3d` and Shapely run in Pyodide | Local now | Pyodide bridge + native wheels | None |
 | Crop and rotate | The existing crop dialog runs through the real `/api/convert/crop` route in the local page; the response file is downloaded through the generic `/api/files` blob rewrite | Local now | JS + Pyodide bridge | None |
 | Multiple images / batch | The existing batch file list runs sequentially in the local page; one Production 3MF per successful image, a `manifest.json` with per-file status/errors, and a nested ZIP for separate-backing images | Local now | JS queue + Pyodide/WASM | None |
 | Width, height, aspect, pixel density | Works in the local page | Local now | JS + Pyodide | None |
@@ -143,7 +143,7 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 | LUT library, manager, merge, compare, details | The local page imports, lists, deletes and applies 4/5/6/8-color LUTs from IndexedDB; parsing and recipes come from `utils/lut_manager.py` in Pyodide, and only the original bytes plus UI metadata stay in IndexedDB. LUT Manager merge, LUT Compare and LUT Details use the shared `LUTMerger`/`LUTManager`/`core.lut_details` in Pyodide; merged files are saved back to IndexedDB and offered for download | Local now | JS + IndexedDB + Pyodide | None for local files; cloud sync is separate |
 | LUT cloud sync | Backend registry | External only | HTTP | LUT registry / GitHub |
 | Five-color query, matching and swatches | The existing tab stages the selected IndexedDB LUT through `/api/lut/upload`, then loads base colors, queries recipes and matches hex colors through the real `/api/five-color/*` routes. Swatches use `/api/five-color/generate-swatch` and the vendored `neroued_3mf` writer, so the preview and download are the normal route artifacts | Local now | Python/NumPy + Pyodide bridge | None |
-| Material Stage A, color checker, extractor | LUT extraction runs the real `/api/extractor/*` routes through the generic bridge for standard images: rotate, white-balance preview, extract, resolve cell, manual fix, confirm palette and install LUT. ColorChecker standard-image upload, reference list, detect, warp preview, calibration, confirmation and release use the real `/api/system/preview-resources` and `/api/extractor/colorchecker-*` routes, and the dialog shows the shared DeltaE00/patch/luminance summary. Gradient-card Stage A extraction/save and warp previews use the real `/api/extractor/extract-gradient-card-stage-a` and `/api/extractor/save-gradient-card-material` routes; the single-stage kit generator writes the kit 3MF through the vendored writer. RAW decode still needs `rawpy` | Partial: extractor, ColorChecker, gradient-card Stage A and kit generation local; RAW remains | Python/OpenCV + Pyodide bridge | None for standard images/Stage A/kits; RAW native decoder |
+| Material Stage A, color checker, extractor | LUT extraction runs the real `/api/extractor/*` routes through the generic bridge for standard images: rotate, white-balance preview, extract, resolve cell, manual fix, confirm palette and install LUT. ColorChecker standard-image upload, reference list, detect, warp preview, calibration, confirmation and release use the real `/api/system/preview-resources` and `/api/extractor/colorchecker-*` routes, and the dialog shows the shared DeltaE00/patch/luminance summary. Gradient-card Stage A extraction/save and warp previews use the real `/api/extractor/extract-gradient-card-stage-a` and `/api/extractor/save-gradient-card-material` routes; the single-stage kit generator writes the kit 3MF through the vendored writer. RAW/DNG decode uses the vendored `rawpy`/LibRaw wheel | Local now | Python/OpenCV + Pyodide bridge + `rawpy` wheel | None |
 | Material recipe query, gamut and solver cache | The existing Recipe Query, Gamut Coverage and Solver Cache tabs run through the generic bridge: recipe preview, gamut coverage/contributions, cache overview and fixed/dynamic cache status call the real `/api/extractor/*` routes, with the shared NumPy/SciPy solver and cache helpers running in Pyodide. Recipe swatch generation uses `/api/extractor/generate-material-swatch` and the vendored writer, returning the normal swatch download and legend | Local now | Python/NumPy/SciPy + Pyodide bridge | None |
 | 4-color RYBW/CMYW/BW | Local supports 4-color RYBW; CMYW/BW are not wired | Partial | Pyodide/JS | None |
 | 5/6/8-color | 4/5/6/8-color are local; the 5-Color Extended LUT applies six-layer recipes with five slots and Air members, four materials support 5–10 layers, six 5–7 and eight 5–6, and the 0.08 mm first-layer alignment for every local palette is validated | Local now | Pyodide + tracked runtime overrides | None |
@@ -202,11 +202,11 @@ other OrcaSlicer machine families remain open. Details and reuse targets are in
 |---|---|---|---|---|
 | LUT management page | Local page has a browser-only import/list/delete foundation; hybrid data, merge and details are backend | Partial | JS + IndexedDB + Python | None for local files; cloud sync separate |
 | Five-color page | The existing UI stages the local LUT through `/api/lut/upload` and runs the real `/api/five-color/*` query, match and swatch routes | Local now | JS + Pyodide bridge | None |
-| Vectorizer page | UI is local; `/vectorize` is backend | Needs port | Native `neroued-vectorizer` C++ | None |
+| Vectorizer page | The local tab uploads through `/api/vectorize`, displays the returned SVG and sends it to the converter; the vendored `neroued_vectorizer` wheel runs in Pyodide | Local now | Pyodide bridge + `neroued_vectorizer` wheel | None |
 | Material cloud sync | Backend registry | External only | HTTP | Material registry |
 | LUT cloud sync | Backend registry | External only | HTTP | LUT registry |
 | Creative Workshop | Iframe modules + backend registry/local module process | External/partial | JS iframe + local Python + cloud registry | GitHub registry / mirror |
-| Calibration and extractor | The Calibration Board tab calls the real `/api/calibration/generate` route; board generation writes a watertight 3MF through the vendored writer and shows the normal preview, layer images and download. The LUT Extractor tab runs the real rotate, white-balance preview, extract, resolve-cell, manual-fix, confirm-palette and install-LUT routes through the generic bridge. ColorChecker standard-image upload, reference list, detect, warp, calibrate, confirm and release use the real `/api/system/preview-resources` and `/api/extractor/colorchecker-*` routes. The Gradient Generator tab calls the real single-stage kit route and downloads the normal kit ZIP; the Gradient Extractor tab runs Stage A extraction, warp previews and archive save through the real `/api/extractor/*` routes. The Material Library tab lists and manages the packaged material snapshot plus any saved Stage A archives through the real `/api/extractor/gradient-card-materials*` routes. RAW/ColorChecker RAW remain backend/native | Partial | Python/OpenCV + Pyodide bridge | RAW native decoder; vector/SVG and vectorizer inputs |
+| Calibration and extractor | The Calibration Board tab calls the real `/api/calibration/generate` route; board generation writes a watertight 3MF through the vendored writer and shows the normal preview, layer images and download. The LUT Extractor tab runs the real rotate, white-balance preview, extract, resolve-cell, manual-fix, confirm-palette and install-LUT routes through the generic bridge. ColorChecker standard-image upload, reference list, detect, warp, calibrate, confirm and release use the real `/api/system/preview-resources` and `/api/extractor/colorchecker-*` routes. The Gradient Generator tab calls the real single-stage kit route and downloads the normal kit ZIP; the Gradient Extractor tab runs Stage A extraction, warp previews and archive save through the real `/api/extractor/*` routes. The Material Library tab lists and manages the packaged material snapshot plus any saved Stage A archives through the real `/api/extractor/gradient-card-materials*` routes. RAW/ColorChecker RAW and the vectorizer use their vendored Pyodide wheels | Local now | Python/OpenCV + Pyodide bridge + native wheels | None |
 | Settings, theme, i18n | Mostly frontend; server settings sync is disabled in local mode | Local now / partial | JS | None |
 | Announcements | Static frontend data | Local now | JS | None |
 | Analytics, feedback, error tickets | Optional cloud services | External/partial | HTTP | Umami / launcher |
@@ -445,8 +445,10 @@ optional enhancements, not prerequisites.
       material swatch and five-color swatch writers run through the same
       vendored `neroued_3mf` module.
 14. **Vectorizer**
-    - Build a WASM version of `neroued-vectorizer`, or adopt a browser/JS
-      vectorizer with equivalent quality.
+    - Done: `neroued-vectorizer` is built as a Pyodide wasm32 side module and
+      runs through the existing `/api/vectorize` route. Stroke-free SVG output
+      uses the native SVG engine; the default stroke/paint-order fallback is
+      documented in [local-backend-bridge.md](local-backend-bridge.md).
 15. **Local editing**
     - Selection, region detection, color replacement, recipe overrides and
       undo/redo on top of local preview labels.
@@ -466,10 +468,10 @@ optional enhancements, not prerequisites.
 | `local-device` | P0-3 static device profiles and picker | P0 | None |
 | `local-fixes` | P0-4 material-source controls are wired; LUT precision/Hue are wired through the shared matcher/quantizer; 30-layer exact/sampling remains P1-6 | P0 | P1-9 merge/compare and five-color query |
 | `local-colors` | P1-6 6/8 correctness with limited layers | P1 | Local preview/validation harness |
-| `local-project` | P1-7 project import/export: `.lum` import/export, project workspace, IndexedDB save/list/open and revision history/restore are local; native model/vector/RAW/Workshop project content remains blocked | P1 | Project/IndexedDB + Pyodide bridge |
+| `local-project` | P1-7 project import/export: `.lum` import/export, project workspace, IndexedDB save/list/open and revision history/restore are local; model/vector/RAW content uses the bridge, Workshop project content remains blocked | P1 | Project/IndexedDB + Pyodide bridge |
 | `local-lut` | P1-9 LUT management + five-color | P1 | LUT bundle/local storage |
 | `local-geometry` | P2-11 geometry ports | P2 | Preview/3MF validation |
-| `local-vector` | P2-12/14 vector input and vectorizer | P2 | Native/WASM build work |
+| `local-vector` | P2-12/14 vector input and vectorizer are bridged through the vendored native wheels | P2 | Native/WASM build recipes |
 
 ## Guardrails
 

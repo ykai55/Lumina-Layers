@@ -1,6 +1,6 @@
 # Generic browser-local backend bridge
 
-Date: 2026-12-02. Branch: `ykai55/feat/local-3mf-routes-ui` from `94a832f`.
+Date: 2026-12-02. Branch: `ykai55/feat/local-raw-vectorizer` from `61107c0`.
 
 Status: in use. The existing FastAPI app imports and serves real routes in
 Pyodide through one generic ASGI transport. Puzzle layout preview, the converter
@@ -16,9 +16,11 @@ mode now uses the real native geometry engine, `mapbox_earcut`, `manifold3d`,
 `resvg_py` and Shapely 2.2 for preview, high-fidelity rasterization, 3D/GLB
 preview and generation. Outline, transparent coating, keychain loop, relief,
 fridge-magnet cavities, model-surface overlay and large-format tiling now use
-the existing preview/generate routes through the same bridge. Full feature
-migration is not complete. RAW camera input and the vectorizer still need
-native builds.
+the existing preview/generate routes through the same bridge. RAW camera input
+now decodes through the real `rawpy`/LibRaw Pyodide wheel, and image
+vectorization runs through the real `neroued_vectorizer` Pyodide wheel. Full
+feature migration is not complete; the remaining native/OS blockers are listed
+below.
 
 ## WASM coverage
 
@@ -47,8 +49,8 @@ Coverage by capability:
 | SVG rasterization | Rust `resvg` via `resvg_py` | Covered by a vendored Pyodide wheel built from `resvg-py` 0.5.0 | High-fidelity SVG preview/generation works |
 | Vector geometry | `mapbox_earcut`, `manifold3d` | Covered by vendored Pyodide wheels built from 2.1.0 and 3.5.5 | Vector triangulation, analytic GLB and rasterio+manifold GLB work |
 | Geospatial rasterization | `rasterio` + GDAL | Covered by the pinned Pyodide 0.28 rasterio/GDAL packages | Vector GLB V2 footprint rasterization works |
-| RAW decode | libraw/`rawpy` | No wasm32 build yet | Compile libraw or bridge a WASM decoder |
-| Vectorizer | `neroued_vectorizer` | No wasm32 build yet | Build for Pyodide |
+| RAW decode | libraw/`rawpy` | Covered by a vendored Pyodide wheel built from rawpy 0.28.0 + LibRaw 0.22.2 | Compressed-lossy DNG codec remains disabled; standard and lossless DNG/RAW paths work |
+| Vectorizer | `neroued_vectorizer` | Covered by a vendored Pyodide wheel built from upstream 0.2.0 | Vectorizer output with stroke/paint-order currently falls back to the legacy SVG parser; the stroke-free output uses the native SVG engine |
 | Parallelism | numba/OpenMP/pthreads | Single-thread runtime; numba has NumPy fallback | Single-thread builds, or WASM threads with COOP/COEP |
 | Workshop process management | `subprocess`, `psutil`, `uv` | **Not covered by WASM** | Redesign for OPFS/Pyodide or keep desktop/backend |
 | External slicers, cloud services, printers | OS/network services | **Not covered by WASM** | Keep external/backend; WASM can only call HTTP |
@@ -267,8 +269,8 @@ Build recipe:
    `py.typed` and the AGPL license into the Pyodide wheel.
 
 A clean rebuild takes about 20.5 s on this machine and produces the same
-module hash. The wheel is copied by the existing
-`integration-app/vendor/neroued` directory entry in `sync-wasm-local.mjs`; its
+module hash. The wheel is copied by the existing `integration-app/vendor/neroued`
+directory entry in `sync-wasm-local.mjs`; its
 hash is in `frontend/scripts/wasm-local.lock.json`. The worker loads it before
 `api.app` and reports `neroued_load_ms` in the ready message. In the Node
 Pyodide harness, `loadPackage` of the writer took 18 ms after the base packages;
@@ -405,8 +407,111 @@ Remaining limits in this slice:
 - Vector batch mode remains raster-only because the local batch plan rejects
   SVG. Single-file vector preview and Generate use the bridge; batch parity is
   a separate change.
-- Vectorizer routes and RAW camera input still need `neroued_vectorizer` and
-  `rawpy` native builds.
+- Vectorizer stroke/paint-order output uses the legacy SVG fallback; see the
+  vectorizer wheel section for the Pyodide GEOS limit.
+
+### RAW decoder wheel
+
+`rawpy` and its bundled LibRaw are built as one Pyodide side module. The Python
+package is unchanged; the native `_rawpy` extension statically links
+`libraw_r.a`, so there is no second RAW decoder and no Python-side format
+conversion.
+
+| Item | Value |
+|---|---|
+| Wheel | `vendor/python-packages/rawpy-0.28.0-cp313-cp313-pyodide_2025_0_wasm32.whl` |
+| Wheel SHA-256 | `49fdd0a32ec462c4ad085d7c82f50c495445d224f711ecd628b84d28bf424e56` |
+| Wheel size | 1,387,072 bytes |
+| `_rawpy.so` | 1,318,091 bytes; statically links LibRaw 0.22.2 |
+| Upstream | rawpy 0.28.0 sdist, LibRaw 0.22.2 (`external/LibRaw` in the sdist) |
+| Build | Emscripten 4.0.9, Pyodide 0.28 xbuildenv CPython 3.13.2, Cython 3.0.12 generated against NumPy 2.2.5 |
+| License | rawpy MIT; LibRaw LGPL-2.1 or CDDL-1.0 |
+
+Build recipe: `scripts/build_rawpy_wasm.sh` with `EMSDK_DIR`, `PYODIDE_ROOT`
+and `PYODIDE_RUNTIME` (the Pyodide 0.28 package directory containing the
+NumPy 2.2.5 wheel). The script downloads the rawpy sdist, configures LibRaw
+with `LIBRAW_PATH`, no OpenMP/LCMS/Jasper/JPEG/ZLIB, builds `libraw_r.a`,
+Cythonizes `_rawpy.pyx` with NumPy 2.2.5's `.pxd` files, and links one side
+module with `-sSIDE_MODULE=1 -sWASM_BIGINT -shared`. LibRaw's lossless DNG
+decoder is internal; the optional lossy JPEG DNG codec is disabled. The module
+was checked against the host output on the Kodak DC50 fixture:
+
+| Check | Host rawpy | Pyodide rawpy |
+|---|---|---|
+| `decode_raw_image_bytes` BGR SHA-256 | `d45dd419d5c329394362e8e6f9a933f3b289a474f8ac84c65b59a7e5607142dd` | same |
+| strict linear preview SHA-256 | `786382cb203a33b272382ee62436f2b88663825fc063b77ba1452923e7fa9c76` | same |
+
+The checked-in build script was exercised from a separate work directory. Its
+wheel hash differs because the generated Cython C++ embeds the work path, but
+the module decoded the same fixture to the same hashes. The table records the
+vendored wheel, not a byte-for-byte rebuild guarantee.
+
+### Vectorizer wheel
+
+`neroued_vectorizer` is built from the 0.2.0 sdist as a Pyodide side module.
+The existing `api.workers.vectorizer_workers.worker_vectorize` calls the same
+`VectorizerConfig` and `vectorize()` API; no route or worker branch is added
+for the browser.
+
+| Item | Value |
+|---|---|
+| Wheel | `vendor/python-packages/neroued_vectorizer-0.2.0-cp313-cp313-pyodide_2025_0_wasm32.whl` |
+| Wheel SHA-256 | `47a7d08fa71125e30cfeebd82e7bffe3ed565327773d395c8de7cd919dca9e5f` |
+| Wheel size | 3,583,555 bytes |
+| `_core.so` | 3,539,165 bytes; statically links OpenCV 4.9.0, potrace 1.16, Clipper2, spdlog and image codecs |
+| Upstream | neroued_vectorizer 0.2.0 sdist, OpenCV 4.9.0, potrace 1.16, zlib 1.3.1 |
+| Build | Emscripten 4.0.9 with `-fwasm-exceptions`, Pyodide 0.28 xbuildenv CPython 3.13.2, pybind11 2.13.6 |
+| License | GPL-3.0-or-later; OpenCV Apache-2.0; potrace GPL-2.0-or-later; Clipper2 BSL-1.0; spdlog MIT; image codecs as listed in `vendor/LICENSES.md` |
+
+Build recipe: `scripts/build_neroued_vectorizer_wasm.sh` with `EMSDK_DIR`,
+`PYODIDE_ROOT` and `PYODIDE_RUNTIME`. It configures OpenCV 4.9.0 with only
+`core,imgproc,imgcodecs`, no OpenMP/IPP/TBB/SIMD, and `-fwasm-exceptions`;
+compiles potrace and zlib as PIC static libraries; compiles the vectorizer
+sources and the pybind11 binding with `-std=c++20 -fvisibility=hidden`; then
+links one side module with `-sSIDE_MODULE=1 -sWASM_BIGINT -shared`. The
+cross-compilation edit `-DFMT_CONSTEVAL=` is needed because the bundled
+spdlog/fmt consteval checks do not evaluate under the wasm32 clang frontend.
+The `-fvisibility=hidden` compile/link is required so the side module exports
+only `PyInit__core` and its RTTI, matching the working nanobind/3MF pattern.
+The image-codec objects are compiled with `-fwasm-exceptions`; this maps
+`longjmp` to the `__wasm_longjmp` symbol that Pyodide exports instead of the
+JavaScript-only `emscripten_longjmp` import.
+
+The 64 x 64 three-color fixture produced the same SVG on the host module and
+the wasm module: 17 shapes, 4 resolved colors, 83,908 bytes, SHA-256
+`eb962b00164df535df547001f3645800653d2c5305bba622cf39a04db85bcaed`. A clean
+rebuild from a different work path produced the same module behavior and SVG
+but a different wheel hash, because Cython and the object paths are embedded in
+the side module; the tables above record the vendored artifacts, not a
+byte-for-byte rebuild contract.
+
+Measured Node Pyodide 0.28 route run with the generated `python-app.zip` and
+all wheels:
+
+| Path | Result | Time |
+|---|---|---|
+| `/api/system/image-preview` (iPhone 6s Plus DNG, 4032 x 3024) | HTTP 200, 16,426,395-byte PNG | 8.35 s |
+| `/api/convert/preview` (decoded DNG, 48 mm, 4-color LUT) | HTTP 200, 480 x 480 PNG, 12-color palette payload | 5.14 s |
+| `/api/convert/generate` (decoded DNG) | HTTP 200, 10,493,758-byte 3MF | 49.57 s |
+| `/api/vectorize` (64 x 64 PNG) | HTTP 200, 17 shapes, 4 colors | 303 ms |
+| `/api/convert/preview` (vectorizer SVG, stroke disabled) | HTTP 200, native SVG backend, 480 x 480 PNG | 507 ms |
+| `/api/convert/generate` (vectorizer SVG) | HTTP 200, 190,077-byte 3MF | 1.29 s |
+
+Remaining limits in this slice:
+
+- LibRaw is built without the optional lossy JPEG DNG codec and without
+  LCMS/Jasper. Standard uncompressed/lossless DNG and the common camera RAW
+  formats covered by LibRaw's internal codecs work; lossy DNG input returns
+  the normal decode error.
+- `neroued_vectorizer`'s default stroked output uses
+  `paint-order="stroke fill"`, which `lumina_svg_core` 0.3.0 rejects; the
+  converter then uses its legacy SVG parser. On the current Pyodide GEOS build,
+  that fallback can raise an uncaught GEOS topology exception for complex
+  self-intersecting paths. Stroke-free vectorizer output stays on the native
+  SVG engine and completes image → vector → 3MF end to end; the vectorizer
+  panel exposes the existing stroke toggle.
+- HEIC/HEIF remains an optional `pillow-heif` package; it is not required for
+  RAW or the vectorizer.
 
 ## What ran unchanged
 
@@ -623,8 +728,8 @@ Calibration and ColorChecker through the real ASGI app:
 3. the 4x6 standard-image fixture auto-detected the chart at 99% confidence,
    then ran source upload, warp preview, calibration and confirmation. The
    calibration returned DeltaE00 mean/median/P95/max `0.33/0.13/1.67/2.87` for
-   24 patches. RAW input still uses the same routes and stops at the native
-   `rawpy` decoder.
+   24 patches. RAW/DNG input uses the same routes through the vendored
+   `rawpy`/LibRaw wheel.
 
 Before the writer wheel, the Chromium 156 run on static port `18999` (no API
 proxy) showed the real `neroued_3mf` error and no fake file. The current run on
@@ -927,13 +1032,15 @@ Need generic shims (already provided by the bridge, no feature adapter):
 
 Blocked by native dependencies (the app imports, but the route cannot complete):
 
-- Vectorizer routes: `neroued_vectorizer` native extension.
-- RAW camera input: `rawpy`; HEIC can be enabled by loading the Pyodide
-  `pillow-heif` package if product support is needed. This includes ColorChecker
-  source registration and calibration for RAW/DNG files; the standard-image
-  ColorChecker path is proven.
 - Workshop routes: `psutil` process control plus external `uv`/subprocess
   backends; cloud/feedback routes that require external HTTP services.
+- HEIC/HEIF camera input: optional `pillow-heif` package; RAW/DNG and the
+  vectorizer no longer use this list.
+
+RAW/DNG ColorChecker source registration and calibration now run through the
+real `rawpy` wheel, like the standard-image path. Vectorizer routes run through
+the real `neroued_vectorizer` wheel; the stroke/paint-order fallback limit is
+documented in the vectorizer wheel section above.
 
 Puzzle status:
 
@@ -1123,3 +1230,24 @@ they are generic transport/runtime code, not per-feature adapters.
 - `python scripts/run_vitest.py run src/wasmLocal/__tests__`: 30 files and 293
   tests passed, including the ActionBar vector bridge gating and the
   `LocalScene3DPreview` bridge-URL path.
+- `bash scripts/build_rawpy_wasm.sh` and
+  `bash scripts/build_neroued_vectorizer_wasm.sh` with `EMSDK_DIR`,
+  `PYODIDE_ROOT` and `PYODIDE_RUNTIME` build the two wheels listed above.
+  `scripts/build_neroued_vectorizer_wasm.sh` also builds OpenCV 4.9.0, potrace
+  1.16 and zlib 1.3.1.
+- The real Pyodide 0.28 runtime imported both wheels. `rawpy` decoded the
+  Kodak DC50 fixture to the same BGR and strict-preview hashes as the host
+  (`d45dd4…` and `786382…`); `neroued_vectorizer` returned the same 83,908-byte
+  SVG as the host (`eb962b…`). `node scripts/check_raw_vectorizer_wasm.cjs`
+  repeats the wasm-side import, decode and SVG hash checks against the built
+  runtime.
+- `python -m pytest tests/test_raw_vectorizer_dependencies_unit.py -q`:
+  5 passed. It covers host/wasm parity hashes, `/api/system/image-preview`
+  uploading a real RAW fixture, and `/api/vectorize` returning a real SVG
+  through the worker.
+- Node Pyodide 0.28 route harness with the generated `python-app.zip` and all
+  wheels: an iPhone 6s Plus DNG (4032 x 3024) decoded to a 16,426,395-byte PNG
+  in 8.35 s; its preview returned a 480 x 480 PNG in 5.14 s and a
+  10,493,758-byte 3MF in 49.57 s. `/api/vectorize` returned 17 shapes and 4
+  colors in 303 ms; its stroke-free SVG produced a 480 x 480 native preview in
+  507 ms and a 190,077-byte 3MF in 1.29 s.
