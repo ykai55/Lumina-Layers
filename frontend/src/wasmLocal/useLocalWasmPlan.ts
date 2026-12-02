@@ -4,6 +4,7 @@ import type { ConverterState } from "../stores/converter/types";
 import { useSettingsStore } from "../stores/settingsStore";
 import type { LocalWasmPreviewResult, LocalWasmResult } from "./localExport";
 import { cancelLocalPreview } from "./localExport";
+import { resolveLocalBridgeCapabilities } from "./localBridgeCapabilities";
 import { inspectLocalWasm, type LocalWasmPlan } from "./prepareLocalExport";
 import { useLocalWasmUi } from "./uiStore";
 
@@ -20,7 +21,7 @@ export function localWasmPlanKey(state: ConverterState, plan: LocalWasmPlan): st
     fileIdentity(state.projectLutFile),
     state.localLutId,
     state.lut_name,
-    state.puzzleEnabled,
+    resolveLocalBridgeCapabilities(state).features,
     plan.source,
     plan.localLut?.id ?? "",
     plan.localLut?.colorMode ?? "",

@@ -394,9 +394,11 @@ Remaining differences (verified):
   protection are local; the query stages its IndexedDB LUT through
   `/api/lut/upload`, then uses the real `/api/five-color/*` query, match and
   swatch routes and the vendored writer.
-- Crop/rotate, outline/cloisonné/coating/loop, model surface, relief, puzzle,
-  large format and separate material-archive sources remain outside the local
-  subset.
+- Crop/rotate and separate material-archive sources remain outside the direct
+  local pipeline. Outline, transparent coating, cloisonné, keychain loop,
+  relief, fridge-magnet cavities, model surface, puzzle and large format are
+  selected through the local bridge capability block and run the existing
+  backend preview/generate routes; they are not reimplemented locally.
 - Mesh output contract: the local path writes Production metadata through its
   own mesh worker/FatCat request shape; it is not the backend's native mesh
   writer.

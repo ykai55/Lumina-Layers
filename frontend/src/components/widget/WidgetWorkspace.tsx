@@ -109,11 +109,23 @@ export function WidgetWorkspace({ children }: WidgetWorkspaceProps) {
     () => {
       const subTab: ConverterSubTabId = LOCAL_ONLY ? 'core' : activeConverterSubTab;
       const ids = CONVERTER_SUB_TAB_WIDGET_MAP[subTab];
-      // The browser-local page has no secondary converter tabs. Puzzle
-      // settings keep their existing widget and are mounted in the core set,
-      // because puzzle generation uses the generic bridge preview session.
-      return LOCAL_ONLY && !ids.includes('puzzle-settings')
-        ? [...ids, 'puzzle-settings']
+      // The browser-local page has no secondary converter tabs. Geometry and
+      // auxiliary panels whose existing routes run through the bridge keep
+      // their existing widgets and join the core set.
+      const localBridgeWidgets: readonly WidgetId[] = [
+        'model-surface-settings',
+        'relief-settings',
+        'outline-settings',
+        'coating-settings',
+        'keychain-loop',
+        'fridge-magnet-settings',
+        'puzzle-settings',
+      ];
+      return LOCAL_ONLY
+        ? [
+            ...ids,
+            ...localBridgeWidgets.filter((id) => !ids.includes(id)),
+          ]
         : ids;
     },
     [activeConverterSubTab],

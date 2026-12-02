@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import Button from "../components/ui/Button";
+import Scene3D from "../components/Scene3D";
 import { useI18n } from "../i18n/context";
 import { useConverterStore } from "../stores/converter";
 import LocalScene3DPreview from "./LocalScene3DPreview";
@@ -8,7 +9,7 @@ import type { LocalWasmLayerPreview } from "./localExport";
 import { cancelLocalPreviewRun, startLocalPreviewRun } from "./localPreview";
 import { useLocalWasmPlan } from "./useLocalWasmPlan";
 import { useLocalWasmUi } from "./uiStore";
-import { isSvgImageFile } from "../utils/imageRotation";
+import { resolveLocalBridgeCapabilities } from "./localBridgeCapabilities";
 
 type LocalPreviewMode = "2d" | "3d";
 
@@ -152,6 +153,15 @@ export default function LocalPreviewPanel() {
   const imagePreviewUrl = useConverterStore((state) => state.imagePreviewUrl);
   const imageFile = useConverterStore((state) => state.imageFile);
   const puzzleEnabled = useConverterStore((state) => state.puzzleEnabled);
+  const largeFormatEnabled = useConverterStore((state) => state.largeFormatEnabled);
+  const modelSurfaceEnabled = useConverterStore((state) => state.modelSurfaceEnabled);
+  const enableOutline = useConverterStore((state) => state.enable_outline);
+  const enableCoating = useConverterStore((state) => state.enable_coating);
+  const enableCloisonne = useConverterStore((state) => state.enable_cloisonne);
+  const enableRelief = useConverterStore((state) => state.enable_relief);
+  const addLoop = useConverterStore((state) => state.add_loop);
+  const enableFridgeMagnet = useConverterStore((state) => state.enable_fridge_magnet);
+  const fridgeMagnets = useConverterStore((state) => state.fridge_magnets);
   const bridgeSessionId = useConverterStore((state) => state.sessionId);
   const bridgePreviewBaseUrl = useConverterStore(
     (state) => state.previewBaseImageUrl ?? state.previewImageUrl,
@@ -163,10 +173,21 @@ export default function LocalPreviewPanel() {
   const { plan, result, preview } = useLocalWasmPlan();
   const [mode, setMode] = useState<LocalPreviewMode>("2d");
   const [selectedLayer, setSelectedLayer] = useState<number | null>(null);
+  const bridgeCapabilities = resolveLocalBridgeCapabilities({
+    imageFile,
+    puzzleEnabled,
+    largeFormatEnabled,
+    modelSurfaceEnabled,
+    enable_outline: enableOutline,
+    enable_coating: enableCoating,
+    enable_cloisonne: enableCloisonne,
+    enable_relief: enableRelief,
+    add_loop: addLoop,
+    enable_fridge_magnet: enableFridgeMagnet,
+    fridge_magnets: fridgeMagnets,
+  });
   const bridgePreviewActive = Boolean(
-    (puzzleEnabled || isSvgImageFile(imageFile)) &&
-      bridgeSessionId &&
-      bridgePreviewBaseUrl,
+    bridgeCapabilities.requiresBridge && bridgeSessionId && bridgePreviewBaseUrl,
   );
 
   useEffect(() => {
@@ -226,6 +247,20 @@ export default function LocalPreviewPanel() {
   };
 
   const previewActive = preview != null || previewRun.running || previewRun.error != null;
+
+  // Model surface uses the existing full 3D selector, which owns face picking,
+  // artwork placement and rotation. Its upload/select routes run through the
+  // same generic bridge as the rest of the local page.
+  if (modelSurfaceEnabled) {
+    return (
+      <div
+        data-testid="local-model-surface-scene"
+        className="absolute inset-0"
+      >
+        <Scene3D />
+      </div>
+    );
+  }
 
   return (
     <div

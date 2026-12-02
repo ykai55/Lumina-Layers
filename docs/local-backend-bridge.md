@@ -14,8 +14,11 @@ puzzle pieces, material recipe swatches and five-color swatches now write real
 3MF files through the same backend writer code. SVG input in vector modeling
 mode now uses the real native geometry engine, `mapbox_earcut`, `manifold3d`,
 `resvg_py` and Shapely 2.2 for preview, high-fidelity rasterization, 3D/GLB
-preview and generation. Full feature migration is not complete. RAW camera
-input and the vectorizer still need native builds.
+preview and generation. Outline, transparent coating, keychain loop, relief,
+fridge-magnet cavities, model-surface overlay and large-format tiling now use
+the existing preview/generate routes through the same bridge. Full feature
+migration is not complete. RAW camera input and the vectorizer still need
+native builds.
 
 ## WASM coverage
 
@@ -454,6 +457,45 @@ vector GLB through `/api/convert/glb-status/{id}` and the existing
 `LocalScene3DPreview`; Generate uses `/api/convert/generate` and returns the
 normal 3MF download.
 
+Geometry and auxiliary features through the real ASGI app:
+
+1. `frontend/src/wasmLocal/localBridgeCapabilities.ts` is a data table of
+   selected converter features whose existing routes run through the bridge:
+   vector input, outline, coating, cloisonné, relief, keychain loop,
+   fridge-magnet cavities, puzzle, large format and model surface. The action
+   bar and local preview panel read the same capability block; they do not
+   branch per feature. A plain raster project with none of these features keeps
+   the direct local pipeline.
+2. The action bar opens the existing geometry/auxiliary widgets in
+   `LOCAL_ONLY`; the existing preview and Generate actions then call the normal
+   `/api/convert/preview`, `/api/convert/generate`,
+   `/api/convert/generate-large-format` or `/api/convert/model-surface/*`
+   routes. Outline/coating/loop/relief/fridge settings travel as the same
+   request fields the server page sends.
+3. Model surface keeps the existing `ModelSurfacePanel` and full `Scene3D`
+   selector. Upload and face selection use the real model-surface routes; the
+   preview places the recoloured artwork on the selected face and Generate uses
+   `/api/convert/generate` with the same surface payload.
+4. Large format uses the existing tile controls and
+   `/api/convert/generate-large-format`; the normal `/api/files` blob rewrite
+   serves the tile ZIP.
+
+Measured Chromium 156 CDP runs on a fresh static port (`19621`, no API proxy,
+dark theme) using the existing local UI and the existing backend worker:
+
+| Run | Interaction | Result |
+|---|---|---|
+| outline + keychain loop | preview then Generate | bridge preview with GLB; 126,673-byte 3MF, 6 components |
+| large format | preview then Generate | 90,674-byte ZIP containing one real `art_R1C1.3mf` |
+| model surface | upload box STL, pick a face, preview, Generate | recoloured artwork on the model; 151,704-byte 3MF with model-surface assembly |
+
+The page-level fetch/XHR probe and CDP `Network.requestWillBeSent` recorded
+zero `/api`, `/health`, `/convert` or `/extractor` network requests in all
+three runs. The route-level bridge test also covers outline + coating + loop
+and large-format ZIP generation; its three tests ran in 4.88 s on the host.
+The local path did not add a geometry adapter, copied route logic, writer or
+second UI.
+
 Puzzle layout preview through the real ASGI app:
 
 1. existing converter store `submitPreview()` sends the fixture image and a
@@ -801,6 +843,14 @@ Proven end to end through the bridge:
 - `/api/convert/generate-puzzle` from the existing converter page. Enabling
   puzzle mode makes the normal preview and Generate actions create a bridge
   preview session and call this route; the 3MF has one assembly per piece.
+- `/api/convert/generate` from the same page with outline, transparent coating,
+  relief, keychain loop, fridge-magnet cavities or cloisonné parameters. The
+  existing request fields and writer path are unchanged.
+- `/api/convert/generate-large-format` from the existing large-format controls.
+  It returns the normal tile ZIP and `/api/files` download.
+- `/api/convert/model-surface/upload` and `/api/convert/model-surface/select`
+  from the existing `ModelSurfacePanel` and `Scene3D` selector, followed by
+  `/api/convert/preview` and `/api/convert/generate` with the surface payload.
 - `/api/projects/templates` GET/POST, `/api/projects/revisions`,
   `/api/projects/workflows/{kind}` GET/POST, `/api/projects/lut-context` and
   `/api/projects/colorchecker` from the existing project workspace. Revision

@@ -24,15 +24,15 @@ import { useLocalBatchStore } from "../../wasmLocal/localBatchStore"
 import { openLocalWasmDialog, useLocalWasmUi } from "../../wasmLocal/uiStore"
 import { useLocalWasmPlan } from "../../wasmLocal/useLocalWasmPlan"
 import { startLocalPreviewRun } from "../../wasmLocal/localPreview"
-import { isSvgImageFile } from "../../utils/imageRotation"
+import { resolveLocalBridgeCapabilities } from "../../wasmLocal/localBridgeCapabilities"
 
 const EMPTY_LAYER_IMAGES: { layer_index: number; name: string; url: string }[] = []
 
 /**
- * Preview action for the local page. Puzzle mode and SVG vector input use the
+ * Preview action for the local page. Selected bridge-backed features use the
  * existing store preview action and the generic bridge session; raster output
- * follows the local plan. It stays disabled while a local or bridge run is
- * active.
+ * without those features follows the local plan. It stays disabled while a
+ * local or bridge run is active.
  */
 function LocalPreviewButton({
   bridgePreview,
@@ -117,6 +117,13 @@ export default function ActionBar() {
   const puzzleEnabled = useConverterStore((s) => s.puzzleEnabled)
   const puzzleResolvedPieceCount = useConverterStore((s) => s.puzzleResolvedPieceCount)
   const modelSurfaceEnabled = useConverterStore((s) => s.modelSurfaceEnabled)
+  const enableOutline = useConverterStore((s) => s.enable_outline)
+  const enableCoating = useConverterStore((s) => s.enable_coating)
+  const enableCloisonne = useConverterStore((s) => s.enable_cloisonne)
+  const enableRelief = useConverterStore((s) => s.enable_relief)
+  const addLoop = useConverterStore((s) => s.add_loop)
+  const enableFridgeMagnet = useConverterStore((s) => s.enable_fridge_magnet)
+  const fridgeMagnets = useConverterStore((s) => s.fridge_magnets)
 
   const batchMode = useConverterStore((s) => s.batchMode)
   const batchFiles = useConverterStore((s) => s.batchFiles)
@@ -250,19 +257,33 @@ export default function ActionBar() {
   }, [activeLayerImages])
 
   if (LOCAL_ONLY) {
-    const bridgeVector = isSvgImageFile(imageFile);
-    const bridgeGenerate = (puzzleEnabled || bridgeVector) && !batchFiles.length;
+    const bridgeCapabilities = resolveLocalBridgeCapabilities({
+      imageFile,
+      puzzleEnabled,
+      largeFormatEnabled,
+      modelSurfaceEnabled,
+      enable_outline: enableOutline,
+      enable_coating: enableCoating,
+      enable_cloisonne: enableCloisonne,
+      enable_relief: enableRelief,
+      add_loop: addLoop,
+      enable_fridge_magnet: enableFridgeMagnet,
+      fridge_magnets: fridgeMagnets,
+    });
+    const bridgeGenerate = bridgeCapabilities.requiresBridge && !batchFiles.length;
     const localMaterialCount = selectedMaterialDirNames.length;
     const localMaterialsReady = localSupportsMaterialCount(localMaterialCount);
     const localLutSource = sourceVersion === "legacy";
     const localSourceReady = bridgeGenerate
-      ? canSubmit
+      ? canSubmit && !largeFormatModelSurfaceConflict
       : localLutSource
         ? localPlan.available
         : canSubmit && localMaterialsReady;
     const localBatchActive = batchFiles.length > 0;
     const localIssueKey = bridgeGenerate
-      ? singleSubmitHintKey
+      ? largeFormatModelSurfaceConflict
+        ? "large_format_model_surface_conflict"
+        : singleSubmitHintKey
       : localLutSource
         ? localPlan.issues[0]?.key ?? "local_wasm_issue_lut_selection"
         : localMaterialCount > 0 && !localMaterialsReady
@@ -319,7 +340,8 @@ export default function ActionBar() {
         </div>
         {bridgeGenerate && downloadUrl && (
           <section
-            data-testid={bridgeVector ? "local-vector-result" : "local-puzzle-result"}
+            data-testid="local-bridge-result"
+            data-bridge-features={bridgeCapabilities.features.join(",")}
             className="flex flex-col gap-2 rounded-xl border border-[var(--surface-card-outline)] bg-[var(--surface-card)] p-3"
           >
             {puzzleEnabled && (

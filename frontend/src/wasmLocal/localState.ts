@@ -67,17 +67,10 @@ export function localConverterStatePatch(
   }
   // Separate backing is a local print-role split now; keep the user's setting
   // and both output modes instead of resetting them on mount.
-  if (state.modelSurfaceEnabled) patch.modelSurfaceEnabled = false;
+  // Geometry and auxiliary features whose existing routes run through the
+  // bridge keep their persisted state; the action bar selects the route from
+  // the same capability block as the server page.
   if (state.model_enable) patch.model_enable = false;
-  if (state.enable_relief) patch.enable_relief = false;
-  if (state.enable_outline) patch.enable_outline = false;
-  if (state.enable_cloisonne) patch.enable_cloisonne = false;
-  if (state.enable_coating) patch.enable_coating = false;
-  if (state.add_loop) patch.add_loop = false;
-  if (state.enable_fridge_magnet) patch.enable_fridge_magnet = false;
-  if (state.fridge_magnets.length > 0) patch.fridge_magnets = [];
-  if (state.puzzleEnabled) patch.puzzleEnabled = false;
-  if (state.largeFormatEnabled) patch.largeFormatEnabled = false;
 
   if (state.replacement_regions.length > 0) patch.replacement_regions = [];
   if (state.recipe_overrides.length > 0) patch.recipe_overrides = [];

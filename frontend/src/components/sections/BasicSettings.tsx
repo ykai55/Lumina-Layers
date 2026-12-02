@@ -2018,18 +2018,16 @@ export default function BasicSettings() {
             )}
           </div>
 
-          {!LOCAL_ONLY && (
-            <div className="[&>div]:py-1">
-              <Checkbox
-                label={t("basic_large_format")}
-                checked={largeFormatEnabled}
-                onChange={setLargeFormatEnabled}
-                disabled={puzzleEnabled || enable_fridge_magnet || (modelSurfaceEnabled && !largeFormatEnabled)}
-                tooltip={t("basic_large_format_hint")}
-                wikiPath={WIKI_DOCS.largeFormat}
-              />
-            </div>
-          )}
+          <div className="[&>div]:py-1">
+            <Checkbox
+              label={t("basic_large_format")}
+              checked={largeFormatEnabled}
+              onChange={setLargeFormatEnabled}
+              disabled={puzzleEnabled || enable_fridge_magnet || (modelSurfaceEnabled && !largeFormatEnabled)}
+              tooltip={t("basic_large_format_hint")}
+              wikiPath={WIKI_DOCS.largeFormat}
+            />
+          </div>
         </div>
 
         {puzzleEnabled && !largeFormatEnabled && (
@@ -2062,7 +2060,7 @@ export default function BasicSettings() {
           </StatusBanner>
         ) : null}
 
-        {!LOCAL_ONLY && largeFormatEnabled && (
+        {largeFormatEnabled && (
           <div className={dependentGroupClass}>
             <Slider
               label={t("basic_tile_width")}
