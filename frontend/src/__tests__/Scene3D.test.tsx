@@ -469,6 +469,38 @@ beforeEach(() => {
       expect(config.far).toBeGreaterThan(config.maxDistance);
       expect(config.near).toBeGreaterThanOrEqual(0.1);
     });
+
+    it("frames the loaded preview bounds and moves the orbit target to the model center", () => {
+      const controls = createMockControls();
+      const threeState = getMockThreeState();
+      threeState.controls = controls;
+      useConverterStore.setState({
+        previewGlbUrl: "/api/files/material-preview.glb",
+        modelBounds: null,
+      });
+
+      render(<Scene3D />);
+
+      act(() => {
+        useConverterStore.setState({
+          modelBounds: {
+            minX: -30,
+            maxX: 30,
+            minY: -20,
+            maxY: 20,
+            maxZ: 2,
+          },
+        });
+      });
+
+      // The mocked computeFitDistance returns 100: camera = [0, -42, 91].
+      expect(threeState.camera.position.x).toBeCloseTo(0);
+      expect(threeState.camera.position.y).toBeCloseTo(-42);
+      expect(threeState.camera.position.z).toBeCloseTo(91);
+      expect(controls.target.x).toBeCloseTo(0);
+      expect(controls.target.y).toBeCloseTo(0);
+      expect(controls.target.z).toBeCloseTo(0);
+    });
   });
 
   describe("loading overlay (Req 1.4)", () => {

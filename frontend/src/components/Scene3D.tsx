@@ -418,6 +418,7 @@ function PreviewCameraRangeBridge({
 
     if (controls) {
       const orbitControls = controls as unknown as {
+        target?: THREE.Vector3;
         minDistance?: number;
         maxDistance?: number;
         update?: () => void;
@@ -427,6 +428,33 @@ function PreviewCameraRangeBridge({
         config.minDistance,
       );
       orbitControls.maxDistance = config.maxDistance;
+      orbitControls.update?.();
+    }
+
+    // Frame the loaded preview/generated model, not only the bed. The camera
+    // is otherwise left at the bed fit pose, which makes a small model tiny
+    // when its bounds arrive after the bed has already fitted the view.
+    const displayBounds = createPreviewSpace(modelBounds, scaleX, scaleY).displayBounds;
+    const centerX = (displayBounds.minX + displayBounds.maxX) / 2;
+    const centerY = (displayBounds.minY + displayBounds.maxY) / 2;
+    const fitDistance = computeFitDistance(
+      Math.max(computeScaledPreviewBounds(modelBounds, scaleX, scaleY).radius, 1),
+      perspectiveCamera.fov || 45,
+    );
+    perspectiveCamera.position.set(
+      centerX,
+      centerY - fitDistance * 0.42,
+      fitDistance * 0.91,
+    );
+    perspectiveCamera.lookAt(centerX, centerY, 0);
+    perspectiveCamera.updateProjectionMatrix();
+
+    if (controls) {
+      const orbitControls = controls as unknown as {
+        target?: THREE.Vector3;
+        update?: () => void;
+      };
+      orbitControls.target?.set(centerX, centerY, 0);
       orbitControls.update?.();
     }
     invalidate();

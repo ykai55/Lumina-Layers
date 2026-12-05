@@ -878,7 +878,11 @@ layout:
 - the center is the shared `Scene3D`. `browserLocal` skips client-log relay,
   scene transition snapshots and native bed geometry, while keeping the normal
   store-backed preview GLB, generated GLB, session, layer images, model-surface
-  selector and layer overlays.
+  selector and layer overlays. When the loaded GLB bounds arrive,
+  `PreviewCameraRangeBridge` frames them with the shared
+  `createPreviewSpace`/`computeScaledPreviewBounds`/`computeFitDistance` tools
+  and moves the orbit target to the model centre; it no longer leaves the
+  camera at the bed-only pose.
 - `ActionBar` keeps its original preview, batch, layer-strip and output
   controls. `SlicerSelector` gains the generic `browserDownloadOnly` mode, so
   the local page generates through `/api/convert/preview` plus
@@ -909,6 +913,14 @@ the material runs). The page-level fetch/XHR probe and CDP
 `/extractor` requests in all four runs. The screenshots show the upstream
 header tabs, converter sub-tabs, project toolbar, left `BasicSettings` dock,
 right `ActionBar` dock and centered bed scene.
+
+Camera framing for the 60 x 33.7 x 1.6 mm preview/generated model before and
+after generation: position `[0, -45.32, 98.19]`, orbit target `[0, 0, 0]`,
+FOV 45. A pointer drag moved the camera while keeping the target; a wheel zoom
+reduced the orbit distance; clicking a layer thumbnail opened
+`LayerMaskViewerDialog`; the color sub-tab opened `Color2DOverlay`. All of that
+ran with zero backend requests. The previous bed-only pose was
+`[0, -247.94, 537.21]`, which made the same model tiny in the 256 mm bed.
 
 ## Native 3MF writing through the bridge
 
@@ -1322,9 +1334,10 @@ their shared hunks. Release build and deployment steps are in
   src/__tests__/basic-settings-local-layout.test.tsx
   src/__tests__/app-local-layout.test.tsx
   src/__tests__/local-desktop-boundary.test.tsx
-  src/__tests__/local-desktop-boundary-bed.test.tsx`: 78 tests passed, covering
-  the shared `Scene3D` browser-local mode, the shared `ActionBar` browser
-  download path, the upstream `BasicSettings` cards, and local tab filtering.
+  src/__tests__/local-desktop-boundary-bed.test.tsx`: 79 tests passed, covering
+  the shared `Scene3D` browser-local mode and model framing, the shared
+  `ActionBar` browser download path, the upstream `BasicSettings` cards, and
+  local tab filtering.
 - `python -m pytest tests/test_local_runtime_unit.py
   tests/test_local_runtime_geometry_bridge_unit.py -q`: 17 passed. The
   material-archive preview session polls `/api/convert/glb-status/{id}` to
