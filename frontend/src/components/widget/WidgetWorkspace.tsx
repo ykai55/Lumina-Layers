@@ -48,10 +48,9 @@ import { ConverterDropIntentBanner, useConverterDropRouting } from '../../hooks/
 import { useConverterDataInit } from '../../hooks/useConverterDataInit';
 import { useWorkspaceMode } from '../../hooks/useWorkspaceMode';
 import { useI18n } from '../../i18n/context';
-import type { WidgetId, ConverterSubTabId } from '../../types/widget';
+import type { WidgetId } from '../../types/widget';
 import type { ReactNode, ComponentType } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { LOCAL_ONLY } from '../../wasmLocal/localMode';
 
 /**
  * Map from WidgetId to its content component.
@@ -106,28 +105,7 @@ export function WidgetWorkspace({ children }: WidgetWorkspaceProps) {
   // Converter 二级 sub-tab（核心 / 高级）进一步收窄可见 widget 集合；
   // 被收起的 widget 保留持久化状态但不占用 dock 空间。
   const converterWidgetIds = useMemo<readonly WidgetId[]>(
-    () => {
-      const subTab: ConverterSubTabId = LOCAL_ONLY ? 'core' : activeConverterSubTab;
-      const ids = CONVERTER_SUB_TAB_WIDGET_MAP[subTab];
-      // The browser-local page has no secondary converter tabs. Geometry and
-      // auxiliary panels whose existing routes run through the bridge keep
-      // their existing widgets and join the core set.
-      const localBridgeWidgets: readonly WidgetId[] = [
-        'model-surface-settings',
-        'relief-settings',
-        'outline-settings',
-        'coating-settings',
-        'keychain-loop',
-        'fridge-magnet-settings',
-        'puzzle-settings',
-      ];
-      return LOCAL_ONLY
-        ? [
-            ...ids,
-            ...localBridgeWidgets.filter((id) => !ids.includes(id)),
-          ]
-        : ids;
-    },
+    () => CONVERTER_SUB_TAB_WIDGET_MAP[activeConverterSubTab],
     [activeConverterSubTab],
   );
   const activeWidgetIds = converterWidgetIds;

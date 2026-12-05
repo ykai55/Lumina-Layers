@@ -244,13 +244,12 @@ optional enhancements, not prerequisites.
      pipeline run and are invalidated with the result when the plan changes.
    - Done: a pre-generation preview action uses the existing
      `/api/convert/preview` bridge route with the selected material archive or
-     an IndexedDB LUT staged through the existing upload route. It shows the
-     top-layer 2D map immediately, defaults to the bridge preview GLB in
-     `LocalScene3DPreview` when `/api/convert/glb-status` reports ready, and
-     builds the layer strip from `/api/convert/layer-images`. If the GLB build
-     fails, the real 2D preview stays visible with the build error; the action
-     never creates a download. Direct local generation keeps its own worker and
-     cache path.
+     an IndexedDB LUT staged through the existing upload route. The shared
+     `Scene3D` renders the bridge preview GLB when `/api/convert/glb-status`
+     reports ready, and the shared `ActionBar` builds the layer strip from
+     `/api/convert/layer-images`. The 2D color sub-tab keeps the layer-map
+     editing view. Direct local generation remains for batch and the optional
+     direct-pipeline export.
 3. **Local device picker**
    - Done: the local action bar has a compact BambuStudio printer, nozzle and
      plate picker backed by a static subset of `machine_registry/registry.json`

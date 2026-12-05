@@ -24,6 +24,8 @@ vi.mock("../i18n/context", () => ({
   useI18n: () => ({ t: (key: string) => key, lang: "zh" as const }),
 }));
 
+vi.mock("../wasmLocal/localMode", () => ({ LOCAL_ONLY: false }));
+
 vi.mock("../hooks/useWorkspaceMode", () => ({
   useWorkspaceMode: () => ({ isCompact: false }),
 }));

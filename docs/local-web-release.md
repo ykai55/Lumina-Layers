@@ -139,9 +139,10 @@ The browser-local build supports these paths without a conversion backend:
   the shared 10 px/mm raster grid, precise matching and Hue protection.
 - Production 3MF export for the direct local pipeline, including separate
   backing and custom 3MF templates stored in IndexedDB.
-- Direct local color/layer preview and generated-result 2D/3D preview, batch
-  ZIP with per-file 3MF and manifest, and `.lum` import/export for the
-  supported converter subset.
+- Bridge pre-generation preview in the shared `Scene3D`, the `ActionBar`
+  layer strip and the `Color2DOverlay` editor, generated 3D in the same
+  `Scene3D`, direct local batch ZIP with per-file 3MF and manifest, and `.lum`
+  import/export for the supported converter subset.
 - The generic bridge routes for SVG/vector input, outline, coating, cloisonné,
   relief, keychain loop, fridge magnets, puzzle, large format and model
   surface.

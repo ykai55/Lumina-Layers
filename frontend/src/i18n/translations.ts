@@ -13119,6 +13119,18 @@ export const translations: Record<string, Record<"zh" | "en", string>> = {
     zh: "生成过程不会上传图片、网格或耗材文件。",
     en: "Generation does not upload the image, mesh or material files.",
   },
+  local_data_source_advanced: {
+    zh: "高级：模板与直接管线导出",
+    en: "Advanced: template and direct pipeline export",
+  },
+  local_direct_export: {
+    zh: "本地直接管线导出…",
+    en: "Direct local pipeline export…",
+  },
+  local_direct_export_hint: {
+    zh: "使用浏览器内的完整本地管线直接生成 3MF；常规生成请使用上方按钮。",
+    en: "Build a 3MF with the complete in-browser pipeline; use the button above for normal generation.",
+  },
   local_lut_open: {
     zh: "本地 LUT 库",
     en: "Local LUTs",

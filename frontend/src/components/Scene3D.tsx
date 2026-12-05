@@ -87,6 +87,12 @@ interface Scene3DProps {
    * keeping the same renderer, controls, lighting and GLB loading path.
    */
   localOnly?: boolean;
+  /**
+   * Browser-local mode: keep the normal store-backed preview/generate GLB,
+   * session and model-surface flow, but skip backend-only scene logging,
+   * transition snapshots and native bed geometry.
+   */
+  browserLocal?: boolean;
   /** Model extent used to frame the local camera; the GLB is centred on load. */
   localModelBounds?: PreviewModelBounds | null;
 }
@@ -818,6 +824,7 @@ function Scene3D({
   deferInitialization = false,
   suspended = false,
   localOnly = false,
+  browserLocal = false,
   localModelBounds = null,
 }: Scene3DProps) {
   const { t } = useI18n();
@@ -838,8 +845,8 @@ function Scene3D({
     };
   }, [localModelBounds, localOnly]);
   const logScene = useCallback((label: string, options: ClientLogOptions) => {
-    if (!localOnly) postClientLog(label, options);
-  }, [localOnly]);
+    if (!localOnly && !browserLocal) postClientLog(label, options);
+  }, [browserLocal, localOnly]);
   const getTransitionKey = useCallback(() => {
     if (localOnly) return "local-preview";
     const settings = resolveConverterSettings({ projectSettings }, useSettingsStore.getState());
@@ -850,7 +857,7 @@ function Scene3D({
   }, [localOnly, modelUrl, projectSettings]);
   const transitionKey = getTransitionKey();
   const [transitionSnapshot, setTransitionSnapshot] = useState(
-    () => localOnly ? null : getSceneTransitionSnapshot(transitionKey),
+    () => localOnly || browserLocal ? null : getSceneTransitionSnapshot(transitionKey),
   );
   const snapshotCanvasRef = useRef<HTMLCanvasElement>(null);
   const captureTransitionRef = useRef<(() => void) | null>(null);
@@ -1692,7 +1699,7 @@ function Scene3D({
         }}
       >
         <ScreenshotHelper onGlReady={handleGlReady} />
-        {!localOnly && (
+        {!localOnly && !browserLocal && (
           <SceneTransitionBridge
             snapshotKey={transitionKey}
             getCurrentKey={getTransitionKey}
@@ -1748,7 +1755,7 @@ function Scene3D({
         <BedPlatform
           surfaceModelActive={showModelSurfaceSelector}
           gridVisible={showModelSurfaceSelector ? modelSurfaceBedGridVisible : true}
-          nativeGeometryEnabled={!localOnly}
+          nativeGeometryEnabled={!localOnly && !browserLocal}
           autoFit={!localOnly}
           onReadyChange={setBedReady}
         />
@@ -1818,7 +1825,7 @@ function Scene3D({
               puzzleOverlayUrl={puzzleOverlayUrl}
               colorLayerHeightMm={colorLayerHeightMm}
               publishModelBounds={!localOnly}
-              reportClientLogs={!localOnly}
+              reportClientLogs={!localOnly && !browserLocal}
               onPreviewCanvasBoundsChange={handlePreviewCanvasBoundsChange}
             />
             <SceneAssetReady onReadyChange={handleModelReadyChange} />
@@ -1846,6 +1853,7 @@ function Scene3D({
               puzzleOverlayEnabled={puzzleEnabled && Boolean(puzzleOverlayUrl)}
               puzzleOverlayUrl={puzzleOverlayUrl}
               colorLayerHeightMm={colorLayerHeightMm}
+              reportClientLogs={!localOnly && !browserLocal}
               onPreviewCanvasBoundsChange={handlePreviewCanvasBoundsChange}
               heightmapReliefUrl={heightmapReliefUrl}
               heightmapArtworkUrl={heightmapArtworkUrl}

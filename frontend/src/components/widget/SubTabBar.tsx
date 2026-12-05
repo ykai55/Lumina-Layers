@@ -8,6 +8,7 @@
  */
 import { useI18n } from '../../i18n/context';
 import type { TabId, ConverterSubTabId } from '../../types/widget';
+import { LOCAL_ONLY } from '../../wasmLocal/localMode';
 import { resolvePrimaryTab } from './TabNavBar';
 import { useWidgetStore } from '../../stores/widgetStore';
 import { motion } from 'framer-motion';
@@ -135,25 +136,43 @@ const CONVERTER_SUB_TAB_LIST: { id: ConverterSubTabId; titleKey: string }[] = [
   { id: 'advanced', titleKey: 'tab.converterAdvanced' },
 ];
 
-const LUT_SECONDARY_TAB_LIST: { id: LutSubTabId; titleKey: string }[] = [
-  { id: 'lut-library', titleKey: 'tab.lutLibrary' },
-  { id: 'lut-cloud-sync', titleKey: 'tab.lutCloudSync' },
+interface SecondaryTabEntry<T extends TabId> {
+  id: T;
+  titleKey: string;
+  /** Cloud stores and the desktop LUT library are not browser-local pages. */
+  localHidden?: boolean;
+  /** The browser-local LUT merge page has no desktop navigation entry. */
+  localOnly?: boolean;
+}
+
+const LUT_SECONDARY_TAB_LIST: SecondaryTabEntry<LutSubTabId>[] = [
+  { id: 'lut-library', titleKey: 'tab.lutLibrary', localHidden: true },
+  { id: 'lut-cloud-sync', titleKey: 'tab.lutCloudSync', localHidden: true },
   { id: 'calibration', titleKey: 'tab.calibration' },
   { id: 'extractor', titleKey: 'tab.extractor' },
+  { id: 'lut-manager', titleKey: 'tab.lutManager', localOnly: true },
   { id: 'lut-details', titleKey: 'tab.lutDetails' },
   { id: 'lut-compare', titleKey: 'tab.lutCompare' },
   { id: 'five-color', titleKey: 'tab.fiveColor' },
 ];
 
-const MATERIAL_SECONDARY_TAB_LIST: { id: MaterialSubTabId; titleKey: string }[] = [
+const MATERIAL_SECONDARY_TAB_LIST: SecondaryTabEntry<MaterialSubTabId>[] = [
   { id: 'material-library', titleKey: 'tab.materialLibrary' },
-  { id: 'material-cloud-sync', titleKey: 'tab.materialCloudSync' },
+  { id: 'material-cloud-sync', titleKey: 'tab.materialCloudSync', localHidden: true },
   { id: 'gradient-card-generate', titleKey: 'tab.gradientCardGenerate' },
   { id: 'gradient-card-extract', titleKey: 'tab.gradientCardExtract' },
   { id: 'material-recipe', titleKey: 'tab.materialRecipe' },
   { id: 'material-gamut', titleKey: 'tab.materialGamut' },
   { id: 'material-cache', titleKey: 'tab.materialCache' },
 ];
+
+function visibleSecondaryTabs<T extends TabId>(
+  entries: SecondaryTabEntry<T>[],
+): SecondaryTabEntry<T>[] {
+  return LOCAL_ONLY
+    ? entries.filter((entry) => !entry.localHidden)
+    : entries.filter((entry) => !entry.localOnly);
+}
 
 interface SubTabBarProps {
   activeTab: TabId;
@@ -176,9 +195,9 @@ export default function SubTabBar({ activeTab, onTabChange, compact = false }: S
   }
 
   const secondaryTabList = showLutSubTabs
-    ? LUT_SECONDARY_TAB_LIST
+    ? visibleSecondaryTabs(LUT_SECONDARY_TAB_LIST)
     : showMaterialSubTabs
-      ? MATERIAL_SECONDARY_TAB_LIST
+      ? visibleSecondaryTabs(MATERIAL_SECONDARY_TAB_LIST)
       : null;
 
   return (

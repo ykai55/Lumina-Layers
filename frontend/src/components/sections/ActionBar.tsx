@@ -13,47 +13,13 @@ import { StatusBanner } from "../ui/panelPrimitives"
 import { useI18n } from "../../i18n/context"
 import { useProjectExportStore } from "../../project/generationExport"
 import { useWorkspaceMode } from "../../hooks/useWorkspaceMode"
-import { useWidgetStore } from "../../stores/widgetStore"
 import { LOCAL_ONLY } from "../../wasmLocal/localMode"
-import { localSupportsMaterialCount } from "../../wasmLocal/localCapabilities"
 import LocalDevicePicker from "../../wasmLocal/LocalDevicePicker"
-import LocalLutLibrary from "../../wasmLocal/LocalLutLibrary"
 import Custom3mfTemplateSettings from "../settings/Custom3mfTemplateSettings"
 import LocalBatchPanel from "../../wasmLocal/LocalBatchPanel"
-import { useLocalBatchStore } from "../../wasmLocal/localBatchStore"
 import { openLocalWasmDialog, useLocalWasmUi } from "../../wasmLocal/uiStore"
-import { useLocalWasmPlan } from "../../wasmLocal/useLocalWasmPlan"
-import { resolveLocalBridgeCapabilities } from "../../wasmLocal/localBridgeCapabilities"
 
 const EMPTY_LAYER_IMAGES: { layer_index: number; name: string; url: string }[] = []
-
-/**
- * Preview action for the local page. Every source uses the existing store
- * preview action, so plain raster previews get the same bridge session,
- * preview GLB status polling and layer-image route as vector/geometry input.
- */
-function LocalPreviewButton({ canSubmit }: { canSubmit: boolean }) {
-  const { t } = useI18n()
-  const isLoading = useConverterStore((s) => s.isLoading)
-  const isGenerating = useConverterStore((s) => s.isGenerating)
-  const submitPreview = useConverterStore((s) => s.submitPreview)
-  return (
-    <Button
-      label={t("local_preview_run")}
-      variant="secondary"
-      title={t("local_preview_run_hint")}
-      onClick={() => {
-        // A new preview supersedes any retained local generation result.
-        useLocalWasmUi.getState().setLastResult(null)
-        void submitPreview()
-      }}
-      disabled={!canSubmit || isLoading || isGenerating}
-      loading={isLoading}
-      className="min-h-9 flex-1 px-4 py-2"
-      data-testid="local-wasm-preview"
-    />
-  )
-}
 
 export default function ActionBar() {
   const { t } = useI18n()
@@ -102,25 +68,13 @@ export default function ActionBar() {
   const generateWarnings = useConverterStore((s) => s.generateWarnings)
   const sessionId = useConverterStore((s) => s.sessionId)
   const largeFormatEnabled = useConverterStore((s) => s.largeFormatEnabled)
-  const puzzleEnabled = useConverterStore((s) => s.puzzleEnabled)
-  const puzzleResolvedPieceCount = useConverterStore((s) => s.puzzleResolvedPieceCount)
   const modelSurfaceEnabled = useConverterStore((s) => s.modelSurfaceEnabled)
-  const enableOutline = useConverterStore((s) => s.enable_outline)
-  const enableCoating = useConverterStore((s) => s.enable_coating)
-  const enableCloisonne = useConverterStore((s) => s.enable_cloisonne)
-  const enableRelief = useConverterStore((s) => s.enable_relief)
-  const addLoop = useConverterStore((s) => s.add_loop)
-  const enableFridgeMagnet = useConverterStore((s) => s.enable_fridge_magnet)
-  const fridgeMagnets = useConverterStore((s) => s.fridge_magnets)
 
   const batchMode = useConverterStore((s) => s.batchMode)
   const batchFiles = useConverterStore((s) => s.batchFiles)
   const batchLoading = useConverterStore((s) => s.batchLoading)
   const batchResult = useConverterStore((s) => s.batchResult)
   const submitBatch = useConverterStore((s) => s.submitBatch)
-  const localBatchRunning = useLocalBatchStore((s) => s.running)
-  const { plan: localPlan } = useLocalWasmPlan()
-  const openColor2DOverlay = useWidgetStore((s) => s.openColor2DOverlay)
 
   const fetchLayerImages = useConverterStore((s) => s.fetchLayerImages)
   const layerImagesLoading = useConverterStore((s) => s.layerImagesLoading)
@@ -244,122 +198,10 @@ export default function ActionBar() {
     })
   }, [activeLayerImages])
 
-  if (LOCAL_ONLY) {
-    const bridgeCapabilities = resolveLocalBridgeCapabilities({
-      imageFile,
-      puzzleEnabled,
-      largeFormatEnabled,
-      modelSurfaceEnabled,
-      enable_outline: enableOutline,
-      enable_coating: enableCoating,
-      enable_cloisonne: enableCloisonne,
-      enable_relief: enableRelief,
-      add_loop: addLoop,
-      enable_fridge_magnet: enableFridgeMagnet,
-      fridge_magnets: fridgeMagnets,
-    });
-    const bridgeGenerate = bridgeCapabilities.requiresBridge && !batchFiles.length;
-    const localMaterialCount = selectedMaterialDirNames.length;
-    const localMaterialsReady = localSupportsMaterialCount(localMaterialCount);
-    const localLutSource = sourceVersion === "legacy";
-    const localSourceReady = bridgeGenerate
-      ? canSubmit && !largeFormatModelSurfaceConflict
-      : localLutSource
-        ? localPlan.available
-        : canSubmit && localMaterialsReady;
-    const localBatchActive = batchFiles.length > 0;
-    const localIssueKey = bridgeGenerate
-      ? largeFormatModelSurfaceConflict
-        ? "large_format_model_surface_conflict"
-        : singleSubmitHintKey
-      : localLutSource
-        ? localPlan.issues[0]?.key ?? "local_wasm_issue_lut_selection"
-        : localMaterialCount > 0 && !localMaterialsReady
-          ? "local_only_need_materials"
-          : singleSubmitHintKey;
-    return (
-      <div className="flex flex-col gap-3">
-        <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
-          {t("local_only_action_hint")}
-        </p>
-        <LocalDevicePicker />
-        <Custom3mfTemplateSettings />
-        <LocalLutLibrary />
-        {!localSourceReady && !localBatchActive && (
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            {localIssueKey ? t(localIssueKey) : null}
-          </p>
-        )}
-        {error && (
-          <p role="alert" className="text-xs text-red-500 dark:text-red-400">{t(error)}</p>
-        )}
-        <div className="flex flex-wrap gap-2">
-          <Button
-            label={t("slicer_generate_download_3mf")}
-            variant="primary"
-            onClick={() =>
-              bridgeGenerate
-                ? void submitFullPipeline()
-                : openLocalWasmDialog(true)
-            }
-            disabled={
-              !localSourceReady ||
-              isLoading ||
-              isGenerating ||
-              localBatchRunning
-            }
-            loading={bridgeGenerate && (isLoading || isGenerating)}
-            className="min-h-9 flex-1 px-4 py-2"
-            data-testid="local-wasm-open"
-          />
-          <LocalPreviewButton canSubmit={localSourceReady} />
-          <Button
-            label={t("tab.converterColor")}
-            variant="secondary"
-            title={t("local_color_edit_hint")}
-            onClick={openColor2DOverlay}
-            disabled={!imageFile || !localSourceReady || isLoading || isGenerating}
-            className="min-h-9 px-4 py-2"
-            data-testid="local-color-edit"
-          />
-        </div>
-        {bridgeGenerate && downloadUrl && (
-          <section
-            data-testid="local-bridge-result"
-            data-bridge-features={bridgeCapabilities.features.join(",")}
-            className="flex flex-col gap-2 rounded-xl border border-[var(--surface-card-outline)] bg-[var(--surface-card)] p-3"
-          >
-            {puzzleEnabled && (
-              <p className="text-xs leading-5 text-slate-600 dark:text-slate-300">
-                {t("puzzle_summary_piece_count")}: {puzzleResolvedPieceCount ?? "—"}
-              </p>
-            )}
-            {generateWarnings.includes("wipe_tower_manual_adjustment_required") && (
-              <StatusBanner tone="warning" title={t("wipe_tower_manual_adjustment_title")}>
-                {t("wipe_tower_manual_adjustment_warning")}
-              </StatusBanner>
-            )}
-            <a
-              data-testid="local-puzzle-download"
-              href={downloadUrl}
-              download
-              className="inline-flex min-h-9 items-center justify-center rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
-            >
-              {t("slicer_download_3mf")}
-            </a>
-          </section>
-        )}
-        {localBatchActive && <LocalBatchPanel />}
-        <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
-          {t("local_only_action_note")}
-        </p>
-      </div>
-    )
-  }
-
   return (
     <div className="flex flex-col gap-3">
       {batchMode ? (
+        LOCAL_ONLY ? <LocalBatchPanel /> : (
         <>
           {hasCustomTemplate && (
             <StatusBanner tone="warning" title={t(CONVERTER_ERROR_KEYS.batchCustomTemplateUnsupported)}>
@@ -398,6 +240,7 @@ export default function ActionBar() {
 
           {batchResult && <BatchResultSummary result={batchResult} />}
         </>
+        )
       ) : (
         <>
           {contentCommitStatus === "unknown" && (
@@ -425,7 +268,11 @@ export default function ActionBar() {
               <Button
                 label={t(isLoading && sourceSelection.isMaterial && autoReplaceGradientBanding ? "action_preview_with_gradient" : "action_preview")}
                 variant="primary"
-                onClick={submitPreview}
+                onClick={() => {
+                  // A new bridge preview supersedes any retained direct export.
+                  if (LOCAL_ONLY) useLocalWasmUi.getState().setLastResult(null)
+                  void submitPreview()
+                }}
                 disabled={!canSubmit || isLoading}
                 loading={isLoading}
                 className="w-full"
@@ -468,7 +315,34 @@ export default function ActionBar() {
         <div className="text-xs text-red-500 dark:text-red-400">{t(error)}</div>
       )}
 
-      <BedSizeSelector />
+      {LOCAL_ONLY ? (
+        <div className="flex flex-col gap-3">
+          <LocalDevicePicker />
+          <details
+            data-testid="local-data-source"
+            className="rounded-[10px] border border-[var(--surface-card-outline)] bg-[var(--surface-card)] px-3 py-2"
+          >
+            <summary className="cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-200">
+              {t("local_data_source_advanced")}
+            </summary>
+            <div className="pt-2">
+              <Custom3mfTemplateSettings />
+              <Button
+                label={t("local_direct_export")}
+                variant="secondary"
+                className="mt-3 w-full"
+                onClick={() => openLocalWasmDialog(true)}
+                data-testid="local-direct-export"
+              />
+              <p className="mt-2 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+                {t("local_direct_export_hint")}
+              </p>
+            </div>
+          </details>
+        </div>
+      ) : (
+        <BedSizeSelector />
+      )}
 
       <LayerMaskViewerDialog
         open={zoomedLayerIdx !== null && !!activeLayerImages[zoomedLayerIdx]}
@@ -486,6 +360,7 @@ export default function ActionBar() {
             {t("action_layers_title")}
           </h4>
           <div
+            data-testid="action-layer-strip"
             className={`grid gap-2 ${workspace.isCompact ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-3 sm:grid-cols-4 md:grid-cols-5"}`}
           >
             {activeLayerImages.map((layer, idx) => (
@@ -537,6 +412,7 @@ export default function ActionBar() {
         <SlicerSelector
           threemfDiskPath={threemfDiskPath}
           downloadUrl={downloadUrl}
+          browserDownloadOnly={LOCAL_ONLY}
           generationPending={batchMode ? batchLoading : isGenerating}
           canSubmit={!nativeMaterialSelectionLoading && (batchMode ? canBatchSubmit && !batchLoading : canSubmitSlicerOutput && !isLoading && !replacePreviewLoading && contentCommitStatus !== "unknown")}
           largeFormat={batchMode ? false : largeFormatEnabled || (separatedBacking && backingOutput === "separate_project")}

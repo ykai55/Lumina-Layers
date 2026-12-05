@@ -1781,30 +1781,26 @@ export default function BasicSettings() {
               {!LOCAL_ONLY && <MaterialCacheStatusLine />}
             </div>
             {LOCAL_ONLY && (
-              <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-700/70 dark:bg-slate-900/40">
-                <p className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
-                  <span>{t("basic_color_mode_label")}</span>
-                  <span className="inline-flex items-center gap-1.5">
-                    {localColorMode ? (
-                      <>
-                        <ColorModeDots mode={localColorMode} />
-                        <span>
-                          {localColorMode === ColorMode.FOUR_COLOR_RYBW
-                            ? t("basic_lut_color_mode_4color_rybw")
-                            : localColorMode === ColorMode.SIX_COLOR
-                              ? t("basic_lut_color_mode_6color_cmywgk")
-                              : t("basic_lut_color_mode_8color_max")}
-                        </span>
-                      </>
-                    ) : (
-                      <span>{t("local_only_need_materials")}</span>
-                    )}
-                  </span>
-                </p>
-                <p className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
-                  {t("local_only_color_mode_fixed")}
-                </p>
-              </div>
+              <p className="flex flex-wrap items-center gap-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
+                <span>{t("basic_color_mode_label")}</span>
+                <span className="inline-flex items-center gap-1.5 font-medium text-slate-600 dark:text-slate-300">
+                  {localColorMode ? (
+                    <>
+                      <ColorModeDots mode={localColorMode} />
+                      <span>
+                        {localColorMode === ColorMode.FOUR_COLOR_RYBW
+                          ? t("basic_lut_color_mode_4color_rybw")
+                          : localColorMode === ColorMode.SIX_COLOR
+                            ? t("basic_lut_color_mode_6color_cmywgk")
+                            : t("basic_lut_color_mode_8color_max")}
+                      </span>
+                    </>
+                  ) : (
+                    <span>{t("local_only_need_materials")}</span>
+                  )}
+                </span>
+                <span>· {t("local_only_color_mode_fixed")}</span>
+              </p>
             )}
           </div>
         ) : LOCAL_ONLY && source_version === "legacy" ? (

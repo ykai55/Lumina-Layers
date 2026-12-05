@@ -12,6 +12,7 @@ import type { Ref } from 'react';
 import { useI18n } from '../../i18n/context';
 import type { TabId } from '../../types/widget';
 import { motion } from 'framer-motion';
+import { LOCAL_ONLY } from '../../wasmLocal/localMode';
 import NavTabStrip from './NavTabStrip';
 import {
   NAV_TAB_INDICATOR_CLASS,
@@ -73,14 +74,21 @@ const PRIMARY_TAB_ICONS: Record<PrimaryTabId, React.ReactNode> = {
   )
 };
 
-const PRIMARY_TAB_LIST: { id: PrimaryTabId; titleKey: string }[] = [
+const PRIMARY_TAB_LIST: {
+  id: PrimaryTabId;
+  titleKey: string;
+  localHidden?: boolean;
+}[] = [
   { id: 'converter', titleKey: 'tab.converter' },
   { id: 'material-management', titleKey: 'tab.materialManagement' },
   { id: 'lut-management', titleKey: 'tab.lutManagement' },
   { id: 'vectorizer', titleKey: 'tab.vectorizer' },
-  { id: 'workshop', titleKey: 'tab.workshop' },
-  { id: 'settings', titleKey: 'tab.settings' },
+  { id: 'workshop', titleKey: 'tab.workshop', localHidden: true },
+  { id: 'settings', titleKey: 'tab.settings', localHidden: true },
 ];
+
+/** Browser-local LUT landing page; desktop keeps the LUT library page. */
+const LOCAL_LUT_DEFAULT_TAB: TabId = 'calibration';
 
 export function isLutSubTab(tab: TabId): tab is LutSubTabId {
   return LUT_SUB_TAB_IDS.includes(tab as LutSubTabId);
@@ -113,11 +121,14 @@ interface TabNavBarProps {
 export default function TabNavBar({ activeTab, onTabChange, onIndicatorAnimationComplete, compact = false, navRef }: TabNavBarProps) {
   const { t } = useI18n();
   const activePrimaryTab = resolvePrimaryTab(activeTab);
+  const tabs = LOCAL_ONLY
+    ? PRIMARY_TAB_LIST.filter((tab) => !tab.localHidden)
+    : PRIMARY_TAB_LIST;
 
   return (
     // Only the strip is no-drag, so the empty title bar around it still moves the window.
     <NavTabStrip navRef={navRef} tutorialAnchor="primary-tabs" className="desktop-titlebar-controls">
-      {PRIMARY_TAB_LIST.map(({ id, titleKey }) => {
+      {tabs.map(({ id, titleKey }) => {
         const isActive = id === activePrimaryTab;
         return (
           <button
@@ -127,7 +138,13 @@ export default function TabNavBar({ activeTab, onTabChange, onIndicatorAnimation
             data-tutorial={`nav-${id}`}
             onClick={() => {
               if (id === 'lut-management') {
-                onTabChange(isLutSubTab(activeTab) ? activeTab : 'lut-library');
+                onTabChange(
+                  isLutSubTab(activeTab)
+                    ? activeTab
+                    : LOCAL_ONLY
+                      ? LOCAL_LUT_DEFAULT_TAB
+                      : 'lut-library',
+                );
                 return;
               }
               if (id === 'material-management') {

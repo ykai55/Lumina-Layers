@@ -554,16 +554,16 @@ The same request against the host backend with the 0.3.4 wheel returned a
 The existing local converter page also reaches the same code. `setImageFile`
 selects vector modeling mode for SVG, the existing local LUT library supplies
 its normal project LUT, and the preview action routes SVG through the bridge
-instead of the raster local plan. The existing `LocalPreviewPanel` displays
-the returned `preview_raw_url` as `生成前预览`. Measured Chromium 156 run on a
-fresh static port (`19446`, no API proxy, dark theme): importing a 4-color
-`.npz` LUT and a 3-paint SVG, then clicking `本地预览`, produced a 600 x 480
-bridge preview in 5.1 s. The page-level fetch/XHR probe and CDP
-`Network.requestWillBeSent` recorded zero `/api`, `/health`, `/convert` or
-`/extractor` network requests. The same bridge session now exposes the analytic
-vector GLB through `/api/convert/glb-status/{id}` and the existing
-`LocalScene3DPreview`; Generate uses `/api/convert/generate` and returns the
-normal 3MF download.
+instead of the raster local plan. The page uses the same `Scene3D` center as
+the hybrid page; the bridge preview session supplies `preview_glb_url` through
+`/api/convert/glb-status/{id}`, and the original `ActionBar` shows the bridge
+layer images. Measured Chromium 156 run on a fresh static port (`19446`, no API
+proxy, dark theme): importing a 4-color `.npz` LUT and a 3-paint SVG, then
+clicking `预览`, produced a 600 x 480 bridge preview in 5.1 s. The page-level
+fetch/XHR probe and CDP `Network.requestWillBeSent` recorded zero `/api`,
+`/health`, `/convert` or `/extractor` network requests. The same bridge session
+exposes the analytic vector GLB to `Scene3D`; Generate uses
+`/api/convert/generate` and returns the normal 3MF download.
 
 Plain-raster previews use the same bridge preview action. For a material
 source, the selected materials are packaged by the existing local material
@@ -573,24 +573,24 @@ ignores an early empty bundle marker. For an IndexedDB LUT, its original bytes
 are staged through the existing LUT upload route and the preview request uses
 the resolved LUT name. `/api/convert/preview` returns the real 2D preview and
 binds the session used by `/api/convert/glb-status/{id}` and
-`/api/convert/layer-images/{id}`. `LocalPreviewPanel` defaults to the existing
-`LocalScene3DPreview` once the preview GLB is ready, keeps the 2D preview as
-the toggle/fallback, and builds the layer strip from the bridge layer-image
-URLs. Direct local generation and batch still use the local worker; they are
-not a separate preview implementation and do not add a route.
+`/api/convert/layer-images/{id}`. The shared `Scene3D` renders the preview GLB,
+the shared `ActionBar` fetches and shows the layer-image strip, and the
+`Color2DOverlay` sub-tab provides the 2D editing view. Single-image Generate
+uses the normal `/api/convert/generate` route through the bridge. Batch keeps
+the existing local queue and worker pipeline because its one-3MF-per-image ZIP
+contract has no bridge session per item.
 
 Geometry and auxiliary features through the real ASGI app:
 
 1. `frontend/src/wasmLocal/localBridgeCapabilities.ts` is a data table of
    selected converter features whose existing routes run through the bridge:
    vector input, outline, coating, cloisonné, relief, keychain loop,
-   fridge-magnet cavities, puzzle, large format and model surface. The action
-   bar and local preview panel read the same capability block; they do not
-   branch per feature. Plain raster preview uses the same bridge preview route;
-   direct local generation and batch remain on the local worker.
-2. The action bar opens the existing geometry/auxiliary widgets in
-   `LOCAL_ONLY`; the existing preview and Generate actions then call the normal
-   `/api/convert/preview`, `/api/convert/generate`,
+   fridge-magnet cavities, puzzle, large format and model surface. It remains
+   part of the local direct-export plan identity; the shared action bar does
+   not branch per feature.
+2. The shared converter sub-tabs expose the existing geometry/auxiliary
+   widgets in `LOCAL_ONLY`; the existing preview and Generate actions then call
+   the normal `/api/convert/preview`, `/api/convert/generate`,
    `/api/convert/generate-large-format` or `/api/convert/model-surface/*`
    routes. Outline/coating/loop/relief/fridge settings travel as the same
    request fields the server page sends.
@@ -865,6 +865,50 @@ pipeline plan, which has no bridge session per item, so a batch that selects
 those geometry features reports the same per-file validation error instead of
 silently dropping them. Native model/vector project content is no longer
 blocked.
+
+## Converter layout
+
+`LOCAL_ONLY` uses the hybrid converter page shell, not a local-specific
+layout:
+
+- the primary tabs and converter/material/LUT secondary tabs come from the
+  shared `TabNavBar` and `SubTabBar`; local filtering hides Workshop, Settings,
+  the cloud stores and the desktop LUT library, and adds the browser-local LUT
+  merge page. Navigation state still lives in `useWidgetStore`.
+- the center is the shared `Scene3D`. `browserLocal` skips client-log relay,
+  scene transition snapshots and native bed geometry, while keeping the normal
+  store-backed preview GLB, generated GLB, session, layer images, model-surface
+  selector and layer overlays.
+- `ActionBar` keeps its original preview, batch, layer-strip and output
+  controls. `SlicerSelector` gains the generic `browserDownloadOnly` mode, so
+  the local page generates through `/api/convert/preview` plus
+  `/api/convert/generate` and downloads in the browser instead of probing or
+  launching a desktop slicer. Batch keeps `LocalBatchPanel` inside the same
+  action-bar surface.
+- `BasicSettings` keeps its original cards. The local material picker and local
+  LUT library are data adapters inside the existing color-source card; local
+  layer-height and backing constraints stay as short notes.
+- `LocalDevicePicker` replaces `BedSizeSelector` in the action bar, and the
+  local 3MF template picker plus optional direct-pipeline export sit in a
+  collapsed advanced section of the same action bar.
+
+Removed local-only layout code: `LocalPreviewPanel.tsx`, `LocalLutNav.tsx`
+and `LocalScene3DPreview.tsx`. The deleted components were the parallel center,
+navigation and result viewer; no second layout or viewer remains. The
+browser-only data adapters that remain are IndexedDB LUT/template storage, the
+local device table, the local material archive builder, the direct worker
+pipeline used for batch/advanced export, and the generic bridge transport.
+
+Measured Chromium 156 CDP runs on fresh static port `19446` (no API proxy, dark
+theme, 1440 x 900) selected 4, 6 and 8 offline materials and separately
+imported a 4-color `.npz` LUT. Each run previewed through the bridge, rendered
+the preview in the shared `Scene3D` canvas, fetched the `分层预览` layer strip,
+then generated and downloaded a valid 3MF (4-, 6- and 8-component models for
+the material runs). The page-level fetch/XHR probe and CDP
+`Network.requestWillBeSent` recorded zero `/api`, `/health`, `/convert` or
+`/extractor` requests in all four runs. The screenshots show the upstream
+header tabs, converter sub-tabs, project toolbar, left `BasicSettings` dock,
+right `ActionBar` dock and centered bed scene.
 
 ## Native 3MF writing through the bridge
 
@@ -1270,9 +1314,17 @@ their shared hunks. Release build and deployment steps are in
   7,752-byte GLB, vector generation 1.18 s (126,076-byte 3MF), and
   high-fidelity SVG preview 1.62 s. The same run loaded the complete
   33-package backend set in 16.6 s.
-- `python scripts/run_vitest.py run src/wasmLocal/__tests__`: 30 files and 293
-  tests passed, including the ActionBar vector bridge gating and the
-  `LocalScene3DPreview` bridge-URL path.
+- `python scripts/run_vitest.py run src/wasmLocal/__tests__`: 29 files and 276
+  tests passed, covering bridge material/LUT resource staging, the generic
+  bridge, the local pipeline and the export-only material manifest.
+- `python scripts/run_vitest.py run src/__tests__/Scene3D.test.tsx
+  src/__tests__/action-bar-local-layout.test.tsx
+  src/__tests__/basic-settings-local-layout.test.tsx
+  src/__tests__/app-local-layout.test.tsx
+  src/__tests__/local-desktop-boundary.test.tsx
+  src/__tests__/local-desktop-boundary-bed.test.tsx`: 78 tests passed, covering
+  the shared `Scene3D` browser-local mode, the shared `ActionBar` browser
+  download path, the upstream `BasicSettings` cards, and local tab filtering.
 - `python -m pytest tests/test_local_runtime_unit.py
   tests/test_local_runtime_geometry_bridge_unit.py -q`: 17 passed. The
   material-archive preview session polls `/api/convert/glb-status/{id}` to
@@ -1281,10 +1333,6 @@ their shared hunks. Release build and deployment steps are in
 - `python -m pytest tests/test_project_dependencies_unit.py -q`: 19 passed,
   including the early empty-bundle-manifest fallback through
   `stage_project_resources`.
-- `python scripts/run_vitest.py run src/wasmLocal/__tests__
-  src/components/__tests__/Scene3D*`: 32 files and 308 tests passed, covering
-  bridge material/LUT resource staging, the preview panel's default 3D, 2D
-  GLB-error fallback and layer strip, and the export-only material manifest.
 - `pnpm exec tsc -b`, `pnpm build:local` and
   `node frontend/scripts/sync-wasm-local.mjs --check`: pass. The wasm-local
   lock records the reviewed `material_package.py` compatibility change.

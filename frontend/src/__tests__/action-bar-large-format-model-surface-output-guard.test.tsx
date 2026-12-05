@@ -37,6 +37,7 @@ vi.mock("../api/slicer", async () => {
   return { ...actual, detectSlicers: mocks.detectSlicers, launchSlicer: mocks.launchSlicer };
 });
 
+vi.mock("../wasmLocal/localMode", () => ({ LOCAL_ONLY: false }));
 vi.mock("../components/sections/BedSizeSelector", () => ({ default: () => null }));
 vi.mock("../components/ui/CanvasPreviewSurface", () => ({ default: () => null }));
 

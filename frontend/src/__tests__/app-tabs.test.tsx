@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import type { ComponentProps } from "react";
+
+vi.mock("../wasmLocal/localMode", () => ({ LOCAL_ONLY: false }));
 import type { TabId } from "../types/widget";
 import App from "../App";
 import { useWidgetStore } from "../stores/widgetStore";

@@ -25,8 +25,6 @@ import LoadingSpinner from "./components/LoadingSpinner";
 import AnnouncementDialog from "./components/ui/AnnouncementDialog";
 import NativeMaterialSelectionDialog from "./components/ui/NativeMaterialSelectionDialog";
 import LocalWasmExportDialog from "./components/sections/LocalWasmExportDialog";
-import LocalPreviewPanel from "./wasmLocal/LocalPreviewPanel";
-import LocalLutNav from "./wasmLocal/LocalLutNav";
 import { LOCAL_ONLY } from "./wasmLocal/localMode";
 import { useLocalWasmUi } from "./wasmLocal/uiStore";
 import { I18nProvider, useI18n } from "./i18n/context";
@@ -513,6 +511,7 @@ function AppContent({ connected }: { connected: boolean | null }) {
         >
           {LOCAL_ONLY ? (
             <>
+              <WidgetToggles />
               <LanguageToggle />
               <ThemeToggle />
             </>
@@ -529,26 +528,22 @@ function AppContent({ connected }: { connected: boolean | null }) {
           )}
         </div>
 
-        {!LOCAL_ONLY && (
-          <div className={primaryTabsCellClass(headerNavAlignment, headerNavFit.singleRow)}>
-            <AlignedNavStrip
-              alignment={headerNavAlignment}
-              centerShift={primaryTabsCellShift(headerNavFit)}
-            >
-              <TabNavBar
-                navRef={primaryTabsRef}
-                activeTab={activeTab}
-                onTabChange={handleTabChange}
-                onIndicatorAnimationComplete={handleIndicatorAnimationComplete}
-                compact={workspace.isCompact}
-              />
-            </AlignedNavStrip>
-          </div>
-        )}
+        <div className={primaryTabsCellClass(headerNavAlignment, headerNavFit.singleRow)}>
+          <AlignedNavStrip
+            alignment={headerNavAlignment}
+            centerShift={primaryTabsCellShift(headerNavFit)}
+          >
+            <TabNavBar
+              navRef={primaryTabsRef}
+              activeTab={activeTab}
+              onTabChange={handleTabChange}
+              onIndicatorAnimationComplete={handleIndicatorAnimationComplete}
+              compact={workspace.isCompact}
+            />
+          </AlignedNavStrip>
+        </div>
       </header>
-      {LOCAL_ONLY && <ProjectWorkspace collapseWhenEmpty className={headerPaddingXClass} />}
-      {LOCAL_ONLY && <LocalLutNav />}
-      {!LOCAL_ONLY && !reproMode.enabled && <div inert={infoOpen} aria-hidden={infoOpen || undefined} className="shrink-0">
+      {!reproMode.enabled && <div inert={infoOpen} aria-hidden={infoOpen || undefined} className="shrink-0">
         <ProjectWorkspace className={headerPaddingXClass} style={
           headerNavAlignment === "left"
             ? { paddingLeft: headerNavFit.primaryTabsInsetPx }
@@ -578,21 +573,21 @@ function AppContent({ connected }: { connected: boolean | null }) {
         {activeTab === 'converter' && (
           <div className="h-full min-h-0">
             <WidgetWorkspace>
-              {LOCAL_ONLY ? (
-                <LocalPreviewPanel />
-              ) : (
-                <SceneErrorBoundary
-                  fallback={
-                    <div className="absolute inset-0 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
-                      <p className="text-red-400 text-sm">{t("app_3d_scene_error")}</p>
-                    </div>
-                  }
-                >
-                  <Suspense fallback={<LoadingSpinner />}>
-                    <Scene3D deferInitialization={deferredConverterEntry !== null} suspended={infoOpen} />
-                  </Suspense>
-                </SceneErrorBoundary>
-              )}
+              <SceneErrorBoundary
+                fallback={
+                  <div className="absolute inset-0 flex items-center justify-center bg-slate-50 dark:bg-slate-950">
+                    <p className="text-red-400 text-sm">{t("app_3d_scene_error")}</p>
+                  </div>
+                }
+              >
+                <Suspense fallback={<LoadingSpinner />}>
+                  <Scene3D
+                    deferInitialization={deferredConverterEntry !== null}
+                    suspended={infoOpen}
+                    browserLocal={LOCAL_ONLY}
+                  />
+                </Suspense>
+              </SceneErrorBoundary>
             </WidgetWorkspace>
           </div>
         )}

@@ -384,38 +384,47 @@ if (!restored.heightmapAsset) {
   throw new Error("Heightmap filename is not visible after project reopen");
 }
 
-// Wait for a new bridge preview, not a pre-existing local preview image.
-const previousPreviewUrl = await evaluate(
-  `document.querySelector('[data-testid="local-preview-image"]')?.src ?? ""`,
+// Use the shared ActionBar preview and wait for its bridge layer strip.
+const previousLayerImages = await evaluate(
+  `document.querySelectorAll('[data-testid="action-layer-strip"] img').length`,
 );
-await evaluate(
-  `document.querySelector('[data-testid="local-wasm-preview"]')?.click()`,
-);
+await evaluate(`(() => {
+  const preview = [...document.querySelectorAll('[data-tutorial="preview-button"] button')].find(
+    (button) => button.innerText.replace(/\\s+/g, ' ').trim() === '预览'
+  );
+  preview?.click();
+})()`);
 await waitFor(
-  "!!document.querySelector('[data-testid=\"local-preview-bridge\"]')",
+  `document.querySelectorAll('[data-testid="action-layer-strip"] img').length > ${previousLayerImages} || document.querySelectorAll('[data-testid="action-layer-strip"] img').length > 0`,
   600_000,
-  "new bridge preview",
+  "new bridge preview layer strip",
 );
 const preview = await evaluate(`(() => ({
-  bridge: Boolean(document.querySelector('[data-testid="local-preview-bridge"]')),
-  imageUrl: document.querySelector('[data-testid="local-preview-image"]')?.src ?? "",
-  status: document.querySelector('[data-testid="local-preview-run-status"]')?.innerText ?? "",
-  body: document.querySelector('[data-testid="local-preview-panel"]')?.innerText ?? "",
+  scene: Boolean(document.querySelector('[data-testid="scene3d-container"]')),
+  canvas: Boolean(document.querySelector('[data-testid="scene3d-container"] canvas')),
+  layers: document.querySelectorAll('[data-testid="action-layer-strip"] img').length,
+  alerts: [...document.querySelectorAll('[role="alert"]')].map((item) => item.innerText),
 }))()`);
-if (!preview.bridge) throw new Error("Bridge preview did not activate");
-if (preview.imageUrl && preview.imageUrl === previousPreviewUrl) {
-  throw new Error("Preview URL did not change");
-}
+if (!preview.scene || !preview.canvas) throw new Error("Shared Scene3D center did not mount");
+if (preview.alerts.length > 0) throw new Error(`Preview reported an error: ${preview.alerts.join(' | ')}`);
 
 await waitFor(
-  "!document.querySelector('[data-testid=\"local-wasm-open\"]')?.disabled",
+  `(() => {
+    const button = [...document.querySelectorAll('[data-tutorial="print-output"] button')].find(
+      (item) => /生成并下载|下载 3MF/.test(item.innerText)
+    );
+    return Boolean(button && !button.disabled);
+  })()`,
   120_000,
   "generate enabled",
 );
 const existingDownloads = new Set(await fs.readdir(downloads).catch(() => []));
-await evaluate(
-  `document.querySelector('[data-testid="local-wasm-open"]')?.click()`,
-);
+await evaluate(`(() => {
+  const button = [...document.querySelectorAll('[data-tutorial="print-output"] button')].find(
+    (item) => /生成并下载|下载 3MF/.test(item.innerText)
+  );
+  button?.click();
+})()`);
 let generated = null;
 for (let attempt = 0; attempt < 1_800; attempt += 1) {
   const files = (await fs.readdir(downloads).catch(() => [])).filter(
@@ -433,14 +442,16 @@ for (let attempt = 0; attempt < 1_800; attempt += 1) {
   }
   if (attempt === 60) {
     const resultLink = await evaluate(`(() => {
-      const link = document.querySelector('[data-testid="local-puzzle-download"]');
+      const link = [...document.querySelectorAll('a[download]')].find(
+        (item) => /下载|Download/.test(item.innerText)
+      );
       if (!link) return null;
       const href = link.getAttribute('href') ?? '';
       if (!href || href === '#') return null;
       link.click();
       return href;
     })()`);
-    if (resultLink) console.log("clicked bridge result download", resultLink);
+    if (resultLink) console.log("clicked retained download", resultLink);
   }
   await new Promise((resolve) => setTimeout(resolve, 500));
 }
@@ -478,9 +489,10 @@ const report = {
     heightmapAsset: restored.heightmapAsset,
   },
   preview: {
-    bridge: preview.bridge,
-    imageUrl: preview.imageUrl,
-    status: preview.status,
+    scene: preview.scene,
+    canvas: preview.canvas,
+    layers: preview.layers,
+    alerts: preview.alerts,
   },
   generated,
   pageBackend,

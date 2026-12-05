@@ -169,6 +169,8 @@ interface SlicerSelectorProps {
   generationPending?: boolean;
   onAutoGenerate: () => Promise<string | null>;
   largeFormat?: boolean;
+  /** Generate and download in the browser; do not detect or launch a desktop slicer. */
+  browserDownloadOnly?: boolean;
   getLatestDownloadUrl?: () => string | null;
   getLatestThreemfDiskPath?: () => string | null;
   onArtifactAction?: () => void;
@@ -181,6 +183,7 @@ export default function SlicerSelector({
   generationPending = false,
   onAutoGenerate,
   largeFormat,
+  browserDownloadOnly = false,
   getLatestDownloadUrl,
   getLatestThreemfDiskPath,
   onArtifactAction,
@@ -217,10 +220,12 @@ export default function SlicerSelector({
     setDropdownPos({ top: rect.top, left: rect.left, width: rect.width });
   }, []);
 
-  // Auto-detect slicers on mount
+  // Auto-detect slicers on mount. Browser-local output never probes the
+  // desktop slicer routes; it always generates and downloads in the browser.
   useEffect(() => {
+    if (browserDownloadOnly) return;
     void detectSlicers();
-  }, [detectSlicers]);
+  }, [browserDownloadOnly, detectSlicers]);
 
   // Auto-clear messages after 5 seconds
   useEffect(() => {
@@ -256,8 +261,10 @@ export default function SlicerSelector({
     };
   }, [isDropdownOpen, updateDropdownPos]);
 
-  const hasSlicers = slicers.length > 0;
-  const preferredDetectedSlicerId = getDetectedSlicerIdForSoftware(slicerSoftware);
+  const hasSlicers = !browserDownloadOnly && slicers.length > 0;
+  const preferredDetectedSlicerId = browserDownloadOnly
+    ? null
+    : getDetectedSlicerIdForSoftware(slicerSoftware);
   const preferredInstalledSlicer = preferredDetectedSlicerId
     ? slicers.find((slicer) => slicer.id === preferredDetectedSlicerId) ?? null
     : null;
@@ -277,7 +284,7 @@ export default function SlicerSelector({
     preferredDetectedSlicerId,
   );
   const activeSlicerId = activeSlicer?.id ?? null;
-  const canOpenInSlicer = activeSlicer !== null;
+  const canOpenInSlicer = !browserDownloadOnly && activeSlicer !== null;
   const brandSlicerId = activeSlicerId;
   const brandStyle = brandSlicerId
     ? getSlicerBrandStyle(brandSlicerId)
@@ -293,7 +300,7 @@ export default function SlicerSelector({
     activeSlicer?.display_name ?? null,
     t,
   );
-  const outputHint = !isDetecting && !largeFormat
+  const outputHint = !browserDownloadOnly && !isDetecting && !largeFormat
     ? slicerLinkHint ?? (!hasSlicers ? t("slicer_not_detected") : null)
     : null;
   const resolveLatestDownloadUrl =
@@ -408,9 +415,9 @@ export default function SlicerSelector({
   };
 
   const actionBusy = isLaunching || generationPending || isAutoGenerating || isDownloading;
-  const isDisabled = !canSubmit || isDetecting || actionBusy;
+  const isDisabled = !canSubmit || (!browserDownloadOnly && isDetecting) || actionBusy;
   useApplicationMenuCommand('export', () => { void handleDownloadFromMenu(); }, Boolean(downloadUrl) && !isDisabled);
-  const showActiveSlicerLogo = !largeFormat && activeSlicerId !== null;
+  const showActiveSlicerLogo = !browserDownloadOnly && !largeFormat && activeSlicerId !== null;
 
   const mainButtonLabel = getButtonLabel(
     largeFormat ? hasSlicers : canOpenInSlicer,
@@ -516,7 +523,7 @@ export default function SlicerSelector({
         </div>
       ) : (
         <div className="flex items-center gap-2">
-          {isDetecting ? (
+          {!browserDownloadOnly && isDetecting ? (
             <p className="text-xs text-slate-400">{t("slicer_detecting")}</p>
           ) : (
             <>

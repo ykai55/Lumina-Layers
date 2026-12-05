@@ -1110,6 +1110,27 @@ beforeEach(() => {
     });
   });
 
+  describe("browser-local scene mode", () => {
+    it("keeps the bridge preview while skipping native bed geometry and client-log relay", () => {
+      useConverterStore.setState({
+        sessionId: "local-session",
+        previewGlbUrl: "/api/files/local-preview.glb",
+      });
+
+      render(<Scene3D browserLocal />);
+
+      expect(capturedInteractiveViewerProps).toMatchObject({
+        url: "/api/files/local-preview.glb",
+        sourceRole: "quick-preview",
+        reportClientLogs: false,
+      });
+      expect(capturedBedPlatformProps).toMatchObject({
+        nativeGeometryEnabled: false,
+        autoFit: true,
+      });
+    });
+  });
+
   describe("model source role wiring", () => {
     it("marks segmented GLB URLs as quick previews", () => {
       useConverterStore.setState({

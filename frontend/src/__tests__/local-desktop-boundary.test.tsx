@@ -2,7 +2,8 @@ import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import CalibrationPanel from "../components/CalibrationPanel";
-import LocalLutNav from "../wasmLocal/LocalLutNav";
+import TabNavBar from "../components/widget/TabNavBar";
+import SubTabBar from "../components/widget/SubTabBar";
 import GeneratedFileDirectorySetting from "../components/settings/GeneratedFileDirectorySetting";
 import InterfaceScaleSetting from "../components/settings/InterfaceScaleSetting";
 import { translations } from "../i18n/translations";
@@ -92,11 +93,21 @@ describe("browser-local desktop boundary", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("keeps Workshop and Settings out of the browser-local navigation", () => {
-    render(<LocalLutNav />);
+  it("keeps Workshop and Settings out of the browser-local primary navigation", () => {
+    render(<TabNavBar activeTab="converter" onTabChange={() => undefined} />);
 
     expect(screen.queryByText(translations["tab.workshop"].zh)).not.toBeInTheDocument();
     expect(screen.queryByText(translations["tab.settings"].zh)).not.toBeInTheDocument();
     expect(screen.getByText(translations["tab.converter"].zh)).toBeInTheDocument();
+    expect(screen.getByText(translations["tab.lutManagement"].zh)).toBeInTheDocument();
+  });
+
+  it("registers the local LUT pages in the shared secondary tab bar", () => {
+    render(<SubTabBar activeTab="calibration" onTabChange={() => undefined} />);
+
+    expect(screen.getByText(translations["tab.calibration"].zh)).toBeInTheDocument();
+    expect(screen.getByText(translations["tab.lutManager"].zh)).toBeInTheDocument();
+    expect(screen.queryByText(translations["tab.lutLibrary"].zh)).not.toBeInTheDocument();
+    expect(screen.queryByText(translations["tab.lutCloudSync"].zh)).not.toBeInTheDocument();
   });
 });
